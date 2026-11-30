@@ -311,14 +311,18 @@ void Delay3Control::serializeTo(ASTSerializer& serializer) const {
 TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
                                               const SignalEventExpressionSyntax& syntax,
                                               const ASTContext& context) {
-    vams::checkEventEdge(context, syntax.edge);
-    auto edge = SemanticFacts::getEdgeKind(syntax.edge.kind);
     auto& expr = vams::bindSignalEventOperand(*syntax.expr, context, ASTFlags::AllowClockingBlock);
 
     const Expression* iffCond = nullptr;
     if (syntax.iffClause)
         iffCond = &vams::bindSignalEventOperand(*syntax.iffClause->expr, context);
 
+    if (auto event = vams::bindDriverUpdate(syntax.edge, expr, iffCond, context,
+                                            syntax.sourceRange())) {
+        return *event;
+    }
+
+    auto edge = SemanticFacts::getEdgeKind(syntax.edge.kind);
     return fromExpr(compilation, edge, expr, iffCond, context, syntax.sourceRange());
 }
 

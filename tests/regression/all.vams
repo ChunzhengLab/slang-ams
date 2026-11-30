@@ -109,8 +109,6 @@ module analog_all(a, b);
             vout = a.potential.abstol + idt(V(a), 0) + limexp(V(b));
         vout = V(inst.branch(a, b)) + I(inst.branch(<a>));
     end
-
-    always @(driver_update vout) q = 0;
 endmodule
 
 paramset nch analog_all;
@@ -132,6 +130,8 @@ connectmodule a2d(d, a);
     output a;
     \logic d;
     electrical a;
+    integer drivers;
+    always @(driver_update d) drivers = $driver_count(d);
 endmodule
 
 connectrules mixedsignal;

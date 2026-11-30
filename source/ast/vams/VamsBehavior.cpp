@@ -11,6 +11,7 @@
 #include "slang/ast/ASTContext.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
+#include "slang/ast/SystemSubroutine.h"
 #include "slang/ast/symbols/MemberSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/ast/vams/VamsAccess.h"
@@ -108,6 +109,19 @@ public:
 
     void handle(const NamedValueExpression& expr) { checkValue(expr); }
     void handle(const HierarchicalValueExpression& expr) { checkValue(expr); }
+
+    void handle(const CallExpression& call) {
+        auto info = std::get_if<CallExpression::SystemCallInfo>(&call.subroutine);
+        if (!info) {
+            visitDefault(call);
+            return;
+        }
+        size_t index = 0;
+        for (auto arg : call.arguments()) {
+            if (!info->subroutine->isArgUnevaluated(index++))
+                arg->visit(*this);
+        }
+    }
 
     void handle(const IntegerLiteral& expr) { checkBits(expr, expr.getValue()); }
     void handle(const UnbasedUnsizedIntegerLiteral& expr) { checkBits(expr, expr.getValue()); }
@@ -233,6 +247,8 @@ void diagnose(const ProceduralBlockSymbol& block) {
     auto& scope = *block.getParentScope();
     if (block.isAnalog()) {
         checkContinuousBody(block.getBody(), scope);
+        if (block.procedureKind == ProceduralBlockKind::AnalogInitial)
+            checkAnalogAliasGuards(block.getBody(), scope);
     }
     else if (hasDisciplines(scope)) {
         DigitalNetChecks checks(scope);

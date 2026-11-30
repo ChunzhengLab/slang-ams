@@ -205,7 +205,7 @@ public:
     /// An optional condition controlling triggering.
     const Expression* iffCondition;
 
-    /// An optional edge (posedge, negedge) of the expression to trigger on.
+    /// An optional edge or Verilog-AMS driver update to trigger on.
     EdgeKind edge;
 
     SignalEventControl(EdgeKind edge, const Expression& expr, const Expression* iffCondition,
