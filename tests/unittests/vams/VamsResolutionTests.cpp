@@ -319,3 +319,81 @@ module top; leaf l(); electrical l.n; endmodule
     };
     checkCounterexamples(declarations, cases);
 }
+
+TEST_CASE("VAMS basic and detailed discipline resolution") {
+    // The hierarchy of LRM figure 7-6: digital blocks driving cmos1 outputs, two
+    // of them below an intermediate module, and a mixed module next to them.
+    // Where the connect modules go is what the two algorithms differ in [7.8.1].
+    constexpr std::string_view design = R"(
+discipline cmos1; domain discrete; enddiscipline
+connectmodule cmos_d2a(i, o); input i; output o; cmos1 i; electrical o; endmodule
+connectrules rules; connect cmos_d2a; endconnectrules
+module blk(out); output out; cmos1 out; reg r; assign out = r; endmodule
+module ablk(out); output out; electrical out; analog V(out) <+ 0; endmodule
+module twoblks(out); output out; blk blk3(out); blk blk4(out); endmodule
+module digital_blk(out); output out; blk blk1(out); blk blk2(out); twoblks two(out); endmodule
+module mix(out); output out; blk blk2(out); ablk a(out); endmodule
+module top; wire netD; digital_blk digital(netD); mix m(netD); endmodule
+)";
+
+    auto insertionsFor = [&](ResolutionMode mode) {
+        Compilation compilation;
+        compilation.getVamsState().setResolutionMode(mode);
+        compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, design)));
+        NO_COMPILATION_ERRORS;
+
+        std::vector<std::string> paths;
+        for (auto& insertion :
+             compilation.getVamsState().getResolution(compilation).getInsertions()) {
+            CHECK(insertion.rule);
+            paths.push_back(insertion.instancePath);
+        }
+        std::ranges::sort(paths);
+        return paths;
+    };
+
+    // Basic: the domains meet as high up as possible.
+    CHECK(insertionsFor(ResolutionMode::Basic) ==
+          std::vector<std::string>{"top.digital", "top.m.blk2"});
+
+    // Detailed: the continuous discipline goes back down to every digital block.
+    CHECK(insertionsFor(ResolutionMode::Detailed) ==
+          std::vector<std::string>{"top.digital.blk1", "top.digital.blk2", "top.digital.two.blk3",
+                                   "top.digital.two.blk4", "top.m.blk2"});
+}
+
+TEST_CASE("VAMS and SystemVerilog modules instantiate each other") {
+    // Each file keeps its own keyword set [D2]: `logic` is a type in the SV file
+    // and only an identifier in the Verilog-AMS one. The `default_discipline in
+    // the first file still covers the SV modules that follow it [10.2].
+    auto vams = parseVams(fmt::format("`default_discipline ddiscrete\n{}\n{}", declarations, R"(
+module load(a); input a; electrical a; analog V(a) <+ 0; endmodule
+module mixed_top; wire w; driver drv(w); load ld(w); endmodule
+connectrules rules; connect d2a; endconnectrules
+)"));
+    auto sv = SyntaxTree::fromText(R"(
+module driver(output logic q); initial q = 0; endmodule
+module sv_top; mixed_top m(); endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(vams);
+    compilation.addSyntaxTree(sv);
+    NO_COMPILATION_ERRORS;
+
+    // The SV variable drives the Verilog-AMS wire that the analog load is on.
+    auto& resolution = compilation.getVamsState().getResolution(compilation);
+    auto wire = resolution.findSegment("sv_top.m.w");
+    REQUIRE(wire);
+    CHECK(wire->discipline->name == "electrical");
+
+    auto driver = resolution.findSegment("sv_top.m.drv.q");
+    REQUIRE(driver);
+    CHECK(driver->source == DisciplineSource::Default);
+
+    auto insertions = resolution.getInsertions();
+    REQUIRE(insertions.size() == 1);
+    CHECK(insertions[0].instancePath == "sv_top.m.drv");
+    REQUIRE(insertions[0].rule);
+    CHECK(insertions[0].rule->module->name == "d2a");
+}

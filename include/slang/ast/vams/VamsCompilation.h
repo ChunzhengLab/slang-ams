@@ -11,6 +11,7 @@
 #include <span>
 #include <string_view>
 
+#include "slang/ast/vams/VamsResolution.h"
 #include "slang/util/FlatMap.h"
 #include "slang/util/SmallVector.h"
 
@@ -28,7 +29,6 @@ class VariableSymbol;
 
 namespace slang::ast::vams {
 
-class DisciplineResolution;
 class WrealConnections;
 
 /// The Verilog-AMS declarations and analyses that span a whole compilation
@@ -70,6 +70,10 @@ public:
     /// The discipline resolution of the elaborated design [7.4], computed on first use.
     const DisciplineResolution& getResolution(Compilation& compilation);
 
+    /// Chooses the discipline resolution algorithm, which the LRM leaves to the tool
+    /// [7.4.4]. It takes effect only before the resolution is first computed.
+    void setResolutionMode(ResolutionMode mode) { resolutionMode = mode; }
+
     /// Records that an input text declares at least one wreal net or port.
     void noteWrealNets() { anyWrealNets = true; }
 
@@ -88,6 +92,7 @@ private:
     flat_hash_map<std::string_view, SmallVector<const ParamsetSymbol*>> paramsets;
     flat_hash_map<const VariableSymbol*, const DisciplineSymbol*> variableDisciplines;
     std::unique_ptr<DisciplineResolution> resolution;
+    ResolutionMode resolutionMode = ResolutionMode::Basic;
     std::unique_ptr<WrealConnections> wrealConnections;
     bool anyWrealNets = false;
 };

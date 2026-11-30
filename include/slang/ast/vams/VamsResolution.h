@@ -27,6 +27,10 @@ namespace slang::ast::vams {
 #define DISCIPLINE_SOURCE(x) x(Declared) x(Resolved) x(Default) x(Unknown)
 SLANG_ENUM(DisciplineSource, DISCIPLINE_SOURCE)
 #undef DISCIPLINE_SOURCE
+
+#define RESOLUTION_MODE(x) x(Basic) x(Detailed)
+SLANG_ENUM(ResolutionMode, RESOLUTION_MODE)
+#undef RESOLUTION_MODE
 // clang-format on
 
 /// A net at one place in the elaborated hierarchy, or a variable on the inside of
@@ -65,8 +69,11 @@ struct SLANG_EXPORT ConnectInsertion {
 };
 
 /// The disciplines of the segments of every signal that reaches the continuous
-/// domain, resolved by the default algorithm of Annex F.2.1, and the ports where
-/// those signals cross between domains. Purely discrete signals are left out.
+/// domain, and the ports where those signals cross between domains. Purely
+/// discrete signals are left out. The basic algorithm [7.4.4.1, F.2.1] meets the
+/// domains as high in the hierarchy as it can; the detailed one [7.4.4.2, F.2.2]
+/// carries continuous disciplines back down to digital code, so that connect
+/// modules go lower.
 class SLANG_EXPORT DisciplineResolution {
 public:
     std::span<const NetSegment> getSegments() const { return segments; }
@@ -77,7 +84,8 @@ public:
     std::span<const ConnectInsertion> getInsertions() const { return insertions; }
 
     /// Resolves the elaborated design, reporting errors through its scopes.
-    explicit DisciplineResolution(Compilation& compilation);
+    explicit DisciplineResolution(Compilation& compilation,
+                                  ResolutionMode mode = ResolutionMode::Basic);
 
 private:
     std::vector<NetSegment> segments;

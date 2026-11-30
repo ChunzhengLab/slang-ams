@@ -128,7 +128,8 @@ std::string instanceName(const InstanceSymbol& instance) {
 // signals get paths and results, so large digital designs cost little.
 class Resolver {
 public:
-    explicit Resolver(Compilation& compilation) : compilation(compilation) {}
+    Resolver(Compilation& compilation, ResolutionMode mode) :
+        compilation(compilation), mode(mode) {}
 
     void run(std::vector<NetSegment>& segments, std::vector<ConnectInsertion>& insertions) {
         for (auto& tree : compilation.getSyntaxTrees())
@@ -151,8 +152,11 @@ public:
         applyOutOfContextDeclarations();
 
         for (size_t i = 0; i < nodes.size(); i++) {
-            if (!nodes[i].hasParent && reachesContinuous(i))
+            if (!nodes[i].hasParent && reachesContinuous(i)) {
                 resolve(i);
+                if (mode == ResolutionMode::Detailed)
+                    resolveDown(i);
+            }
         }
 
         // Only resolved segments are reported, renumbered in order.
@@ -216,6 +220,7 @@ private:
     using Children = std::vector<std::pair<const InstanceSymbol*, size_t>>;
 
     Compilation& compilation;
+    ResolutionMode mode;
     std::vector<Node> nodes;
     std::vector<Port> ports;
     std::vector<OutOfContext> outOfContext;
@@ -542,6 +547,27 @@ private:
         return nullptr;
     }
 
+    // The top-down pass of the detailed algorithm [F.2.2 step 5]: below a
+    // continuous segment, a segment that no declaration made discrete and that
+    // digital code doesn't use is continuous too, with its parent's discipline.
+    void resolveDown(size_t index) {
+        auto& parent = nodes[index];
+        for (auto port : parent.children) {
+            auto& child = nodes[ports[port].lower];
+            const bool undecided = child.source != DisciplineSource::Declared &&
+                                   (!child.discipline ||
+                                    child.domain == DisciplineDomain::Discrete);
+            if (undecided && parent.domain == DisciplineDomain::Continuous &&
+                !isUsedDigitally(child)) {
+                child.domain = DisciplineDomain::Continuous;
+                child.discipline = parent.discipline;
+                child.source = parent.discipline ? DisciplineSource::Resolved
+                                                 : DisciplineSource::Unknown;
+            }
+            resolveDown(ports[port].lower);
+        }
+    }
+
     // Applies `default_discipline to a segment whose children give it none [10.2].
     void applyDefault(Node& node) {
         auto it = defaults.atModule.find(node.body->getDefinition().getSyntax());
@@ -603,8 +629,8 @@ private:
 
 } // namespace
 
-DisciplineResolution::DisciplineResolution(Compilation& compilation) {
-    Resolver(compilation).run(segments, insertions);
+DisciplineResolution::DisciplineResolution(Compilation& compilation, ResolutionMode mode) {
+    Resolver(compilation, mode).run(segments, insertions);
 
     // Built last: the views point into the segments' own path strings.
     for (size_t i = 0; i < segments.size(); i++)
