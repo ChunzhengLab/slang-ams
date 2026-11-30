@@ -7,6 +7,7 @@ only hold macros or code fragments are skipped, since they are parsed through
 the models that include them.
 
 Usage: python3 vams/corpus.py <slang> <corpus-dir> [-I <dir>]... [-D <macro>]...
+                              [--elaborate] [--quiet]
 
 Pass -I vams/include for the standard disciplines.vams / constants.vams.
 Some models include simulator-specific names (discipline.h, constants.h) or
@@ -17,6 +18,7 @@ import argparse
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 MODULE_RE = re.compile(rb"^\s*module\s", re.MULTILINE)
@@ -29,39 +31,69 @@ def find_models(corpus):
             yield path
 
 
+def error_lines(output):
+    return [line for line in output.splitlines() if ": error: " in line]
+
+
+def error_category(line):
+    # Collapse quoted names so that errors of the same kind are counted together.
+    message = line.split(": error: ", 1)[1]
+    return re.sub(r"'[^']*'", "'X'", message)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("slang")
     parser.add_argument("corpus", type=Path)
     parser.add_argument("-I", dest="includes", action="append", default=[])
     parser.add_argument("-D", dest="defines", action="append", default=[])
+    parser.add_argument(
+        "--elaborate",
+        action="store_true",
+        help="elaborate instead of only parsing, and summarize the most common errors",
+    )
+    parser.add_argument(
+        "-q", "--quiet", action="store_true", help="only print the summary"
+    )
     args = parser.parse_args()
 
+    mode = (
+        ["--error-limit=0"] if args.elaborate else ["--parse-only", "--error-limit=3"]
+    )
     extra = [f"-I{d}" for d in args.includes] + [f"-D{d}" for d in args.defines]
+
     models = list(find_models(args.corpus))
     failures = 0
+    categories = Counter()
     for model in models:
         proc = subprocess.run(
-            [args.slang, "--parse-only", "--error-limit=3", "--color-diagnostics=false"]
-            + extra
-            + [str(model)],
+            [args.slang, "--color-diagnostics=false", *mode, *extra, str(model)],
             capture_output=True,
             text=True,
             errors="replace",
             check=False,
         )
         name = model.relative_to(args.corpus)
+        errors = error_lines(proc.stdout + proc.stderr)
+        categories.update({error_category(line) for line in errors})
         if proc.returncode == 0:
-            print(f"ok    {name}")
+            if not args.quiet:
+                print(f"ok    {name}")
             continue
 
         failures += 1
-        print(f"FAIL  {name}")
-        output = proc.stdout + proc.stderr
-        for line in [line for line in output.splitlines() if ": error: " in line][:3]:
-            print("        " + line.replace(str(args.corpus) + "/", ""))
+        if not args.quiet:
+            print(f"FAIL  {name}")
+            for line in errors[:3]:
+                print("        " + line.replace(str(args.corpus) + "/", ""))
 
-    print(f"--- {len(models) - failures} of {len(models)} models parse cleanly")
+    if args.elaborate and categories:
+        print("--- most common errors (number of models affected):")
+        for category, count in categories.most_common(15):
+            print(f"  {count:4}  {category[:120]}")
+
+    verb = "elaborate" if args.elaborate else "parse"
+    print(f"--- {len(models) - failures} of {len(models)} models {verb} cleanly")
     sys.exit(1 if failures else 0)
 
 
