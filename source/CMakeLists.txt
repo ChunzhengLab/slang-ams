@@ -104,9 +104,11 @@ add_library(
   parsing/Preprocessor.cpp
   parsing/Preprocessor_macros.cpp
   parsing/Preprocessor_pragmas.cpp
+  parsing/Preprocessor_vams.cpp
   parsing/Token.cpp
   syntax/CSTSerializer.cpp
   syntax/SyntaxFacts.cpp
+  syntax/SyntaxFacts_vams.cpp
   syntax/SyntaxNode.cpp
   syntax/SyntaxPrinter.cpp
   syntax/SyntaxTree.cpp

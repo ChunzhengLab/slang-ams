@@ -1211,8 +1211,10 @@ void Driver::addParseOptions(Bag& bag) const {
 
     // Verilog-AMS source files use the AMS keyword set by default. These come
     // after the user's mappings so that an explicit mapping takes precedence.
-    ppoptions.keywordMapping.emplace_back(".../*.vams", KeywordVersion::vams_2023);
-    ppoptions.keywordMapping.emplace_back(".../*.va", KeywordVersion::vams_2023);
+    // The default is the LRM 2.x set: existing models use names that VAMS-2023
+    // later reserved (e.g. their own expm1 function), so opt into it explicitly.
+    ppoptions.keywordMapping.emplace_back(".../*.vams", KeywordVersion::vams_2_3);
+    ppoptions.keywordMapping.emplace_back(".../*.va", KeywordVersion::vams_2_3);
     if (options.maxIncludeDepth.has_value())
         ppoptions.maxIncludeDepth = *options.maxIncludeDepth;
     for (const auto& d : options.ignoreDirectives)

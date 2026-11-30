@@ -1349,6 +1349,7 @@ error ExpectedDisciplineItem "expected a potential, flow, or domain binding"
 error ScaleFactorInDelay "scale factors are not allowed in digital delays"
 error ExpectedParamSetItem "expected a declaration, parameter assignment, or statement in paramset"
 error ExpectedConnectRulesItem "expected a connect statement"
+warning nonstandard-line-continuation NonstandardLineContinuation "line continuation outside of a macro definition is not standard Verilog-AMS"
 
 group default = { real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
                   unconnected-output-port unconnected-inout-port null-port
@@ -1397,7 +1398,7 @@ group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-
 
 group pedantic = { empty-pattern implicit-net-port nonstandard-escape-code nonstandard-generate format-multibit-strength
                    nonstandard-sys-func nonstandard-foreach nonstandard-dist nonstandard-randomize isunbounded-param-arg udp-coverage
-                   nested-solve-before solve-before-type }
+                   nested-solve-before solve-before-type nonstandard-line-continuation }
 
 group conversion = { width-trunc width-expand port-width-trunc port-width-expand implicit-conv
                      constant-conversion sign-conversion float-bool-conv int-bool-conv float-int-conv

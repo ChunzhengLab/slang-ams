@@ -433,20 +433,29 @@ x
 
 TEST_CASE("VAMS standard attribute names") {
     // 'units' is reserved in AMS but is also a standard attribute name [2.9.2].
+    // Compact models put it first, as in the CMC parameter macros below.
     auto tree = SyntaxTree::fromText(withKeywords("VAMS-2023", R"(
+`define IPRco(nam, def, uni, lwr, upr, des) (*units=uni, type="instance", ask="yes", desc=des*) parameter real nam=def from[lwr:upr);
 module m;
+    `IPRco( w, 1.0e-05, "m", 1.0e-9, inf, "design width of channel")
     (* desc="effective resistance", units="Ohms", op="yes" *) parameter real r = 1.0;
 endmodule
 )"));
+    CHECK(report(tree->diagnostics()) == "");
+
     Compilation compilation;
     compilation.addSyntaxTree(tree);
-    NO_COMPILATION_ERRORS;
 
-    auto& r = compilation.getRoot().lookupName<ParameterSymbol>("m.r");
-    auto attrs = compilation.getAttributes(r);
-    REQUIRE(attrs.size() == 3);
-    CHECK(attrs[1]->name == "units");
-    CHECK(attrs[1]->getValue().convertToStr().str() == "Ohms");
+    auto unitsOf = [&](std::string_view name) {
+        auto& param = compilation.getRoot().lookupName<ParameterSymbol>(name);
+        for (auto attr : compilation.getAttributes(param)) {
+            if (attr->name == "units")
+                return attr->getValue().convertToStr().str();
+        }
+        return std::string();
+    };
+    CHECK(unitsOf("m.w") == "m");
+    CHECK(unitsOf("m.r") == "Ohms");
 }
 
 TEST_CASE("VAMS files are mapped to the AMS keyword set by default") {
@@ -474,6 +483,49 @@ TEST_CASE("VAMS files are mapped to the AMS keyword set by default") {
     // and the .sv file returns to SystemVerilog keywords ('sin') after including
     // AMS text.
     CHECK(driver.reportParseDiags());
+}
+
+TEST_CASE("VAMS files default to the LRM 2.x keyword set") {
+    // Existing models define names that VAMS-2023 later reserved, such as their
+    // own expm1 function, so files are parsed with VAMS-2.3 keywords unless a
+    // newer set is requested explicitly.
+    TempFile model(R"(
+module m;
+    analog function real expm1;
+        input x; real x;
+        expm1 = exp(x) - 1.0;
+    endfunction
+endmodule
+)",
+                   ".va");
+
+    auto parse = [&](std::string extraArgs) {
+        auto guard = OS::captureOutput();
+        Driver driver;
+        driver.addStandardArgs();
+        auto args = fmt::format("testfoo \"{}\" {}", model.path.generic_string(), extraArgs);
+        REQUIRE(driver.parseCommandLine(args));
+        REQUIRE(driver.processOptions());
+        REQUIRE(driver.parseAllSources());
+        return driver.reportParseDiags();
+    };
+
+    CHECK(parse(""));
+    CHECK(!parse("--map-keyword-version \"VAMS-2023+.../*.va\""));
+}
+
+TEST_CASE("VAMS line continuations outside macros") {
+    // Accepted in AMS text with a pedantic warning; still an error otherwise.
+    auto text = "module m;\n    wire a, \\\n        b;\nendmodule\n";
+
+    lexAll(withKeywords("VAMS-2023", text));
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics[0].code == diag::NonstandardLineContinuation);
+    CHECK(!diagnostics[0].isError());
+
+    lexAll(text);
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics[0].code == diag::MacroOpsOutsideDefinition);
 }
 
 TEST_CASE("VAMS default mapping yields to explicit mappings") {

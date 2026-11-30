@@ -986,7 +986,7 @@ Parser::AttrList Parser::parseAttributes() {
         Token closeParen, openStar, closeStar;
 
         SeparatedSyntaxList<AttributeSpecSyntax> list;
-        parseList<isIdentifierOrComma, isEndOfAttribute>(
+        parseList<isPossibleAttributeSpec, isEndOfAttribute>(
             TokenKind::Star, TokenKind::Star, TokenKind::Comma, openStar, list, closeStar,
             RequireItems::True, diag::ExpectedAttribute, [this] { return &parseAttributeSpec(); });
 

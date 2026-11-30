@@ -117,6 +117,10 @@ public:
     /// attribute reference (net.potential.abstol).
     static bool isNatureAccessSelector(TokenKind kind);
 
+    /// Returns true if the token can start an attribute spec (or is a comma).
+    /// Verilog-AMS reserves 'units' but also defines it as a standard attribute.
+    static bool isPossibleAttributeSpec(TokenKind kind);
+
     /// @return true if the given token represents a port direction.
     static bool isPortDirection(TokenKind kind);
 

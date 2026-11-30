@@ -9,6 +9,7 @@
 
 #include "slang/diagnostics/LexerDiags.h"
 #include "slang/diagnostics/PreprocessorDiags.h"
+#include "slang/diagnostics/VamsDiags.h"
 #include "slang/parsing/TokenKind.h"
 #include "slang/syntax/AllSyntax.h"
 #include "slang/text/Glob.h"
@@ -303,25 +304,6 @@ void Preprocessor::undefineAll() {
         undefine(undef);
 }
 
-void Preprocessor::syncVamsMacros(KeywordVersion version) {
-    // Verilog-AMS requires these to be defined while parsing AMS source text [10.5].
-    const bool wantDefined = LF::isVamsKeywordVersion(version);
-    if (wantDefined == vamsMacrosDefined)
-        return;
-
-    vamsMacrosDefined = wantDefined;
-    for (auto name : {"__VAMS_ENABLE__"sv, "__VAMS_COMPACT_MODELING__"sv}) {
-        auto it = macros.find(name);
-        if (wantDefined) {
-            if (it == macros.end())
-                createBuiltInMacro(name, 1);
-        }
-        else if (it != macros.end() && it->second.builtIn) {
-            macros.erase(it);
-        }
-    }
-}
-
 bool Preprocessor::isDefined(std::string_view name) {
     return !name.empty() && macros.find(name) != macros.end();
 }
@@ -433,7 +415,16 @@ Token Preprocessor::handleDirectives(Token token) {
                 SmallVector<Token> tokens;
                 tokens.push_back(token);
                 trivia.push_back(Trivia(TriviaKind::SkippedTokens, tokens.copy(alloc)));
-                addDiag(diag::MacroOpsOutsideDefinition, token.range());
+
+                // Some Verilog-AMS compact models continue long declarations with a
+                // backslash; accept that with a pedantic warning.
+                if (token.kind == TokenKind::LineContinuation &&
+                    LF::isVamsKeywordVersion(getCurrentKeywordVersion())) {
+                    addDiag(diag::NonstandardLineContinuation, token.range());
+                }
+                else {
+                    addDiag(diag::MacroOpsOutsideDefinition, token.range());
+                }
                 break;
             }
             case TokenKind::EmptyMacroArgument:
@@ -1494,57 +1485,6 @@ Trivia Preprocessor::handleDefaultDecayTimeDirective(Token directive) {
         time = expect(TokenKind::IntegerLiteral);
 
     auto result = alloc.emplace<DefaultDecayTimeDirectiveSyntax>(directive, time);
-    return Trivia(TriviaKind::Directive, result);
-}
-
-Trivia Preprocessor::handleDefaultDisciplineDirective(Token directive) {
-    // `default_discipline [discipline_identifier [qualifier]] [10.2]
-    Token discipline, qualifier;
-    if (peekSameLine() && peek().kind == TokenKind::Identifier) {
-        discipline = consume();
-        if (peekSameLine()) {
-            switch (peek().kind) {
-                case TokenKind::IntegerKeyword:
-                case TokenKind::RealKeyword:
-                case TokenKind::RegKeyword:
-                case TokenKind::WRealKeyword:
-                case TokenKind::WireKeyword:
-                case TokenKind::TriKeyword:
-                case TokenKind::WAndKeyword:
-                case TokenKind::TriAndKeyword:
-                case TokenKind::WOrKeyword:
-                case TokenKind::TriOrKeyword:
-                case TokenKind::TriRegKeyword:
-                case TokenKind::Tri0Keyword:
-                case TokenKind::Tri1Keyword:
-                case TokenKind::Supply0Keyword:
-                case TokenKind::Supply1Keyword:
-                    qualifier = consume();
-                    break;
-                default:
-                    break;
-            }
-        }
-    }
-
-    auto result = alloc.emplace<DefaultDisciplineDirectiveSyntax>(directive, discipline, qualifier);
-    return Trivia(TriviaKind::Directive, result);
-}
-
-Trivia Preprocessor::handleDefaultTransitionDirective(Token directive) {
-    // `default_transition transition_time [10.3]; the time is a constant
-    // expression, so keep the rest of the line for later evaluation.
-    checkOutsideDesignElement(directive);
-
-    SmallVector<Token> tokens;
-    while (peekSameLine() && peek().kind != TokenKind::EndOfFile)
-        tokens.push_back(consume());
-
-    if (tokens.empty())
-        addDiag(diag::ExpectedExpression, directive.location() + directive.rawText().length());
-
-    auto result = alloc.emplace<DefaultTransitionDirectiveSyntax>(directive,
-                                                                  syntax::TokenList(alloc, tokens));
     return Trivia(TriviaKind::Directive, result);
 }
 
