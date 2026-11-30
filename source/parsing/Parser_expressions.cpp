@@ -267,6 +267,11 @@ ExpressionSyntax& Parser::parseBinaryExpression(ExpressionSyntax* left,
 ExpressionSyntax& Parser::parsePrimaryExpression(bitmask<ExpressionOptions> options) {
     TokenKind kind = peek().kind;
 
+    if (inParamset && kind == TokenKind::Dot) {
+        auto dot = consume();
+        return factory.paramsetOutputReference(dot, expect(TokenKind::Identifier));
+    }
+
     // Verilog-AMS builtins are keywords; 'cross' is shared with covergroups,
     // so only treat it as a call when an argument list follows.
     if (isAnalogBuiltinFunction(kind) &&

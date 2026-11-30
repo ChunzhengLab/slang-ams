@@ -816,7 +816,7 @@ static bool canLookupByName(SymbolKind kind) {
         case SymbolKind::ConfigBlock:
             return false;
         default:
-            return true;
+            return vams::canLookupInScope(kind);
     }
 }
 

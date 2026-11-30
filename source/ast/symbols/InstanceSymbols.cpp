@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/symbols/InstanceSymbols.h"
 
+#include "../vams/VamsElaboration.h"
 #include "ParameterBuilder.h"
 
 #include "slang/ast/ASTSerializer.h"
@@ -596,7 +597,8 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
     // instance will be created, otherwise all instances in the original syntax
     // node will be created in one go.
     auto createInstances = [&](const Compilation::DefinitionLookupResult& defResult,
-                               const HierarchicalInstanceSyntax* specificInstance) {
+                               const HierarchicalInstanceSyntax* specificInstance,
+                               const vams::ParamsetBinding* paramset = nullptr) {
         auto def = defResult.definition;
         if (!def) {
             createUninstantiated(specificInstance);
@@ -671,7 +673,7 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
         }
 
         ParameterBuilder paramBuilder(*context.scope, definition);
-        if (syntax.parameters)
+        if (!vams::applyParamsetBinding(paramBuilder, paramset) && syntax.parameters)
             paramBuilder.setAssignments(*syntax.parameters, /* isFromConfig */ false);
 
         auto localConfig = resolvedConfig;
@@ -745,6 +747,12 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
                 createInstances(defResult, instSyntax);
             return;
         }
+    }
+
+    if (vams::instantiateParamsets(syntax, context, [&](const auto& instance, const auto& binding) {
+            createInstances({binding.module}, &instance, &binding);
+        })) {
+        return;
     }
 
     // Simple case: look up the definition and create all instances in one go.
@@ -1280,6 +1288,7 @@ InstanceBodySymbol& InstanceBodySymbol::fromDefinition(Compilation& comp,
                                                        bitmask<InstanceFlags> flags) {
     auto overrideNode = paramBuilder.getOverrides();
     auto result = comp.emplace<InstanceBodySymbol>(comp, definition, overrideNode, flags);
+    result->paramset = vams::cloneParamset(paramBuilder.getParamset());
 
     auto& declSyntax = definition.getSyntax()->as<ModuleDeclarationSyntax>();
     result->setSyntax(declSyntax);
@@ -1466,6 +1475,7 @@ bool InstanceBodySymbol::hasSameType(const InstanceBodySymbol& other) const {
 
 void InstanceBodySymbol::serializeTo(ASTSerializer& serializer) const {
     serializer.writeLink("definition", definition);
+    vams::serializeParamset(*this, serializer);
 }
 
 std::string_view InstanceArraySymbol::getArrayName() const {

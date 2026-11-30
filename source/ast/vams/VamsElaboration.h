@@ -7,9 +7,12 @@
 //------------------------------------------------------------------------------
 #pragma once
 
+#include <utility>
+
 #include "slang/parsing/Token.h"
 #include "slang/syntax/SyntaxFwd.h"
 #include "slang/syntax/SyntaxKind.h"
+#include "slang/util/Function.h"
 #include "slang/util/SmallVector.h"
 
 namespace slang::syntax {
@@ -30,6 +33,10 @@ class BranchSymbol;
 class ConnectRulesSymbol;
 class NetSymbol;
 class ParameterSymbol;
+class ParameterBuilder;
+class ParamsetSymbol;
+class InstanceBodySymbol;
+enum class SymbolKind : int;
 class ProceduralBlockSymbol;
 class PortSymbol;
 class DefinitionSymbol;
@@ -124,5 +131,56 @@ std::string_view canonicalParameterName(const DefinitionSymbol* definition, std:
 
 /// Returns true for AMS statements that have no child statements.
 bool isLeafStatement(syntax::SyntaxKind kind);
+
+// Paramsets [6.4].
+
+/// Registers an overloadable paramset declaration in the compilation-wide namespace.
+void declareParamset(Scope& scope, const syntax::ParamSetDeclarationSyntax& syntax);
+
+/// Paramsets are looked up through the compilation-wide overload set.
+bool canLookupInScope(SymbolKind kind);
+
+/// Checks a paramset declaration's associated definition.
+void diagnose(const ParamsetSymbol& symbol);
+
+/// The selected module, paramset scope and parameter assignments for one instance.
+struct ParamsetBinding {
+    const DefinitionSymbol* module = nullptr;
+    const ParamsetSymbol* scope = nullptr;
+    const ASTContext* context = nullptr;
+    SmallVector<std::pair<std::string_view, const syntax::ExpressionSyntax*>> assignments;
+};
+
+/// Selects and visits each instance of an overloadable paramset, if the type names one [6.4.2].
+bool instantiateParamsets(
+    const syntax::HierarchyInstantiationSyntax& syntax, const ASTContext& context,
+    function_ref<void(const syntax::HierarchicalInstanceSyntax&, const ParamsetBinding&)> create);
+
+/// Applies selected paramset assignments in the paramset scope instead of the caller's scope.
+bool applyParamsetBinding(ParameterBuilder& builder, const ParamsetBinding* binding);
+
+/// Materializes instance-specific paramset metadata from a selected parameter scope.
+ParamsetSymbol* cloneParamset(const ParamsetSymbol* selected);
+
+/// Binds the selected paramset's statements and effective outputs once the module is elaborated.
+void finalizeParamset(const InstanceBodySymbol& module);
+
+/// Allows hierarchical references to local parameters in paramset constant expressions [6.4.1].
+bool isParamsetLocalConstant(const Symbol& symbol, const ASTContext& context);
+
+/// Rejects defparam statements in or under a paramset instance [6.3.1].
+bool checkParamsetDefparam(const ASTContext& context, const Symbol* target,
+                           const syntax::NameSyntax& name);
+
+/// Reports unsupported statistical function calls in paramset expressions [6.4.1].
+bool reportUnsupportedParamsetSystemCall(std::string_view name, SourceRange range,
+                                         const ASTContext& context);
+
+/// Serializes the selected paramset scope alongside the associated module instance.
+void serializeParamset(const InstanceBodySymbol& module, ASTSerializer& serializer);
+
+/// Binds a dot reference to an output of the module associated with the containing paramset.
+Expression& bindParamsetOutput(const syntax::ParamsetOutputReferenceSyntax& syntax,
+                               const ASTContext& context);
 
 } // namespace slang::ast::vams

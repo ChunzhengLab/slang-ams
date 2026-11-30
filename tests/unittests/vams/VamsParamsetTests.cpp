@@ -1,0 +1,212 @@
+// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-License-Identifier: MIT
+
+#include "VamsTest.h"
+
+#include "slang/ast/symbols/CompilationUnitSymbols.h"
+#include "slang/ast/symbols/InstanceSymbols.h"
+#include "slang/ast/symbols/ParameterSymbols.h"
+#include "slang/ast/vams/ParamsetSymbol.h"
+
+using namespace slang::ast;
+
+TEST_CASE("VAMS paramset chains supply module parameters and effective outputs") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module core(inout wire terminal);
+    parameter real gain = 1.0 from (0:inf);
+    (* desc = "base" *) real sample, hidden, replace;
+endmodule
+paramset inner core;
+    parameter real size = 2.0;
+    (* desc = "twice the sample" *) real amplified;
+    real hidden;
+    (* desc = "replacement" *) real replace;
+    .gain = size * 2.0;
+    .sample = size;
+    amplified = .sample * 2.0;
+    replace = .replace + 1.0;
+endparamset
+paramset outer inner;
+    parameter real width = 3.0;
+    aliasparam w = width;
+    .size = width + 1.0;
+    .$mfactor = 2.0;
+endparamset
+module top;
+    wire x;
+    outer #(.w(4.0)) chosen(.terminal(x));
+endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+    auto& root = compilation.getRoot();
+    REQUIRE(root.topInstances.size() == 1);
+    auto& inst = root.topInstances[0]->body.find<InstanceSymbol>("chosen");
+    CHECK(inst.getDefinition().name == "core");
+    CHECK(inst.body.find<ParameterSymbol>("gain").getValue().real() == 10.0);
+    REQUIRE(inst.body.paramset);
+    auto& card = *inst.body.paramset;
+    CHECK(card.find<ParameterSymbol>("width").getValue().real() == 4.0);
+    CHECK(card.declaration == compilation.getParamsets("outer").front());
+    REQUIRE(card.associatedParamset);
+    CHECK(card.associatedParamset->find<ParameterSymbol>("size").getValue().real() == 5.0);
+    REQUIRE(card.outputs.size() == 3);
+    CHECK(std::ranges::none_of(card.outputs, [](const auto& output) {
+        return output.variable->name == "hidden";
+    }));
+    CHECK(std::ranges::any_of(card.outputs, [&](const auto& output) {
+        return output.variable == card.associatedParamset->find("replace");
+    }));
+    CHECK(std::ranges::any_of(card.outputs, [](const auto& output) {
+        return output.variable->name == "sample" && output.assignment;
+    }));
+    REQUIRE(card.systemParameters.size() == 1);
+    CHECK(card.systemParameters.front().first == "$mfactor");
+}
+
+TEST_CASE("VAMS paramset selection uses range, override count, and port names") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module smallDevice(input wire x); parameter integer id = 0; endmodule
+module largeDevice(input wire x, input wire y); parameter integer id = 0; endmodule
+paramset card smallDevice; parameter integer n = 1 from [0:3]; .id = 1; endparamset
+paramset card largeDevice; parameter integer n = 4 from [4:9]; .id = 2; endparamset
+paramset card largeDevice; parameter integer n = 1 from [0:3], extra = 0; .id = 3; endparamset
+module top;
+    wire x, y;
+    card #(.n(2)) first(.x(x));
+    card #(6) second(x, y);
+    card #(2) third(.x(x), .y(y));
+endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+    auto& top = compilation.getRoot().topInstances[0]->body;
+    auto value = [&](std::string_view name) {
+        return top.find<InstanceSymbol>(name).body.find<ParameterSymbol>("id").getValue().integer();
+    };
+    CHECK(value("first") == 1);
+    CHECK(value("second") == 2);
+    CHECK(value("third") == 3);
+}
+
+TEST_CASE("VAMS paramset counterexamples") {
+    const Counterexample cases[] = {
+        {"missing associated module [6.4]",
+         "paramset card missing; parameter real p = 1.0; .p = p; endparamset",
+         {diag::InvalidParamsetTarget}},
+        {"cycle [6.4]",
+         "paramset a b; endparamset paramset b a; endparamset module top; a inst(); endmodule",
+         {diag::RecursiveParamset}},
+        {"ambiguity [6.4.2]",
+         "paramset a core; .p = 1.0; endparamset paramset a core; .p = 2.0; endparamset "
+         "module top; a inst(); endmodule",
+         {diag::AmbiguousParamset}},
+        {"out-of-range instance parameter [6.4.2]",
+         "paramset a core; parameter real p = 1.0 from (0:inf); .p = p; endparamset "
+         "module top; a #(.p(0.0)) inst(); endmodule",
+         {diag::NoMatchingParamset}},
+        {"unknown override [6.4.2]",
+         "paramset a core; .p = 1.0; endparamset "
+         "module top; a #(.missing(1.0)) inst(); endmodule",
+         {diag::NoMatchingParamset}},
+        {"type parameter [6.4]",
+         "paramset a core; parameter reg p = 0; .p = p; endparamset",
+         {diag::InvalidParamsetDeclaration}},
+        {"defparam under the selected module [6.3.1]",
+         "module wrapper; core dut(); defparam dut.p = 2.0; endmodule "
+         "paramset a wrapper; endparamset module top; a inst(); endmodule",
+         {diag::DefparamUnderParamset}},
+        {"defparam overriding a selected paramset [6.3.1]",
+         "paramset a core; parameter real scale = 1.0; .p = scale; endparamset "
+         "module top; a inst(); defparam inst.scale = 2.0; endmodule",
+         {diag::VamsNotYetSupported}},
+        {"duplicate assignment [6.4.1]",
+         "paramset a core; .p = 1.0; .p = 2.0; endparamset",
+         {diag::DuplicateParamAssignment}},
+        {"paramset variable used as a parameter value [6.4.1]",
+         "paramset a core; real signalValue = 2.0; .p = signalValue; endparamset "
+         "module top; a inst(); endmodule",
+         {diag::ConstEvalNonConstVariable}},
+        {"paramset selects by its own ranges before checking module ranges [6.4.2]",
+         "paramset a core; parameter real q = 1.0 from (0:inf); .p = -q; endparamset "
+         "module top; a inst(); endmodule",
+         {diag::VamsParameterOutOfRange}},
+        {"named block in paramset statement [6.4.1]",
+         "paramset a core; real v; .p = 1.0; begin : label v = 2.0; end endparamset "
+         "module top; a inst(); endmodule",
+         {diag::AnalogConstructInRestrictedContext}},
+        {"event control in paramset statement [6.4.1]",
+         "paramset a core; real v; .p = 1.0; @(initial_step) v = 2.0; endparamset "
+         "module top; a inst(); endmodule",
+         {diag::AnalogConstructInRestrictedContext}},
+        {"statistical parameter expression pending simulation support [6.4.1]",
+         "paramset a core; .p = $rdist_normal(1, 0.0, 1.0); endparamset "
+         "module top; a inst(); endmodule",
+         {diag::VamsNotYetSupported}},
+        {"unknown assignment [6.4.1]",
+         "paramset a core; .missing = 1.0; endparamset module top; a inst(); endmodule",
+         {diag::UnknownParamsetAssignment}},
+        {"unknown output [6.4.3]",
+         "paramset a core; real out; out = .missing; endparamset "
+         "module top; a inst(); endmodule",
+         {diag::UnknownParamsetOutput}},
+    };
+    checkCounterexamples("module core; parameter real p = 1.0 from (0:inf); endmodule", cases);
+}
+
+TEST_CASE("VAMS paramset selection ranks ranged locals before unused ports") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module one(output wire x); parameter integer id = 0; endmodule
+module two(output wire x, output wire y); parameter integer id = 0; endmodule
+paramset chooseRange one;
+    parameter integer n = 1;
+    .id = 1;
+endparamset
+paramset chooseRange two;
+    parameter integer n = 1;
+    localparam integer active = n from [1:3];
+    .id = 2;
+endparamset
+paramset choosePort one; .id = 3; endparamset
+paramset choosePort two; .id = 4; endparamset
+module top;
+    wire a, b, c;
+    chooseRange #(1) ranged(.x(a));
+    chooseRange #(4) fallback(.x(b));
+    choosePort fewest(.x(c));
+endmodule
+)"));
+    auto& diags = compilation.getAllDiagnostics();
+    CHECK(std::ranges::none_of(diags, &Diagnostic::isError));
+    auto& top = compilation.getRoot().topInstances[0]->body;
+    auto value = [&](std::string_view name) {
+        return top.find<InstanceSymbol>(name).body.find<ParameterSymbol>("id").getValue().integer();
+    };
+    CHECK(value("ranged") == 2);
+    CHECK(value("fallback") == 1);
+    CHECK(value("fewest") == 3);
+}
+
+TEST_CASE("VAMS paramset constants can reference another module's local parameter") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module settings;
+    localparam real scale = 4.0;
+endmodule
+module implementation;
+    parameter real gain = 1.0;
+endmodule
+paramset scaled implementation;
+    parameter real nominal = 2.0;
+    .gain = settings.scale * nominal;
+endparamset
+module top;
+    scaled inst();
+endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+    auto& body = compilation.getRoot().find<InstanceSymbol>("top").body;
+    CHECK(body.find<InstanceSymbol>("inst").body.find<ParameterSymbol>("gain").getValue().real() ==
+          8.0);
+}

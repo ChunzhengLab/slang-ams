@@ -194,7 +194,8 @@ const Symbol* elaborateParameterAlias(const Scope& scope, const SyntaxNode& synt
     auto target = scope.find(alias->target.valueText());
     auto parameter = target ? target->as_if<ParameterSymbol>() : nullptr;
     if (!parameter || parameter->isLocalParam() ||
-        scope.asSymbol().kind != SymbolKind::InstanceBody ||
+        (scope.asSymbol().kind != SymbolKind::InstanceBody &&
+         scope.asSymbol().kind != SymbolKind::Paramset) ||
         parameter->getParentScope() != &scope || parameter->name != alias->target.valueText()) {
         scope.addDiag(diag::InvalidVamsParameterAlias, alias->target.range())
             << alias->target.valueText();

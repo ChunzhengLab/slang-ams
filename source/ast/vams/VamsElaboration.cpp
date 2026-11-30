@@ -41,15 +41,6 @@ namespace {
 // Names used in diag::VamsNotYetSupported. An empty result means the kind is not
 // an AMS construct of that category.
 
-std::string_view describeMember(SyntaxKind kind) {
-    switch (kind) {
-        case SyntaxKind::ParamSetDeclaration:
-            return "paramset declarations";
-        default:
-            return {};
-    }
-}
-
 std::string_view describeExpression(SyntaxKind kind) {
     switch (kind) {
         case SyntaxKind::PortBranchExpression:
@@ -74,16 +65,6 @@ bool isGenvarLoop(const ForLoopStatementSyntax& loop, const ASTContext& context)
         }
     }
     return false;
-}
-
-// Declarations are reported at their keyword rather than across their whole
-// body or at leading attributes; the keyword is the first direct token child.
-SourceRange keywordRange(const SyntaxNode& syntax) {
-    for (size_t i = 0; i < syntax.getChildCount(); i++) {
-        if (auto token = syntax.childToken(i))
-            return token.range();
-    }
-    return syntax.sourceRange();
 }
 
 template<typename TDiagTarget>
@@ -114,6 +95,10 @@ bool Scope::addVamsMembers(const SyntaxNode& syntax) {
             }
             return true;
         }
+        case SyntaxKind::ParamSetDeclaration:
+            if (asSymbol().kind == SymbolKind::CompilationUnit)
+                vams::declareParamset(*this, syntax.as<ParamSetDeclarationSyntax>());
+            return true;
         case SyntaxKind::AliasParamDeclaration:
             addDeferredMembers(syntax);
             needsPrepass = true;
@@ -153,13 +138,7 @@ bool Scope::addVamsMembers(const SyntaxNode& syntax) {
         default:
             break;
     }
-
-    auto what = describeMember(syntax.kind);
-    if (what.empty())
-        return false;
-
-    reportNotYetSupported(*this, keywordRange(syntax), what);
-    return true;
+    return false;
 }
 
 ProceduralBlockSymbol& ProceduralBlockSymbol::fromSyntax(Scope& scope,
@@ -178,6 +157,8 @@ Expression* Expression::createVams(Compilation& compilation, const ExpressionSyn
             return compilation.emplace<RealLiteral>(compilation.getRealType(),
                                                     std::numeric_limits<double>::infinity(),
                                                     syntax.sourceRange());
+        case SyntaxKind::ParamsetOutputReference:
+            return &vams::bindParamsetOutput(syntax.as<ParamsetOutputReferenceSyntax>(), context);
         case SyntaxKind::NatureAttributeReference:
             return &vams::bindNatureAttribute(syntax.as<NatureAttributeReferenceSyntax>(), context);
         case SyntaxKind::AnalogBuiltinCallExpression: {
@@ -264,8 +245,18 @@ void reportRestricted(const ASTContext& context, SourceRange range, std::string_
     std::string_view where = "analog blocks"sv;
     if (!context.flags.has(ASTFlags::Analog))
         where = "digital code"sv;
-    else if (context.flags.has(ASTFlags::Function))
+    else if (context.flags.has(ASTFlags::Function)) {
         where = "analog functions"sv;
+        for (const Scope* scope = context.scope; scope;
+             scope = scope->asSymbol().getParentScope()) {
+            if (scope->asSymbol().kind == SymbolKind::Paramset) {
+                where = "paramsets"sv;
+                break;
+            }
+            if (scope->asSymbol().kind == SymbolKind::Subroutine)
+                break;
+        }
+    }
     else if (context.flags.has(ASTFlags::AnalogInitial))
         where = "analog initial blocks"sv;
     context.addDiag(diag::AnalogConstructInRestrictedContext, range) << what << where;
@@ -310,7 +301,8 @@ bool checkAnalogVariable(const Symbol& symbol, const ASTContext& context, Source
         return true;
 
     auto function = context.scope.get();
-    while (function && function->asSymbol().kind != SymbolKind::Subroutine)
+    while (function && function->asSymbol().kind != SymbolKind::Subroutine &&
+           function->asSymbol().kind != SymbolKind::Paramset)
         function = function->asSymbol().getParentScope();
 
     for (auto scope = symbol.getParentScope(); scope; scope = scope->asSymbol().getParentScope()) {

@@ -44,6 +44,7 @@ class InterfacePortSymbol;
 class MethodPrototypeSymbol;
 class ModportSymbol;
 class NatureSymbol;
+class ParamsetSymbol;
 class PackageSymbol;
 class PrimitiveSymbol;
 class PortConnection;
@@ -540,6 +541,10 @@ public:
     /// Gets the base nature that declares the given Verilog-AMS access function.
     const NatureSymbol* getVamsAccessNature(std::string_view name) const;
 
+    /// Returns the Verilog-AMS paramset declarations sharing the given name [6.4].
+    std::span<const ParamsetSymbol* const> getParamsets(std::string_view name) const;
+    void addParamset(const ParamsetSymbol& paramset);
+
     /// Registers a Verilog-AMS nature or discipline declared in a compilation unit.
     /// Returns the one registered earlier with the same name, if any, in which case
     /// the new one is not registered.
@@ -1033,6 +1038,8 @@ private:
     flat_hash_map<std::string_view, const Symbol*> vamsGlobals;
     flat_hash_map<std::string_view, const NatureSymbol*> vamsAccessNatures;
     std::unique_ptr<vams::DisciplineResolution> vamsResolution;
+    flat_hash_map<std::string_view, SmallVector<const ParamsetSymbol*>> paramsets;
+    void noteParamsetModules();
 
     // A cache of vector types, keyed on various properties such as bit width.
     flat_hash_map<uint32_t, const Type*> vectorTypeCache;

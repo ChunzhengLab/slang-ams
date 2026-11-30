@@ -136,7 +136,12 @@ SNIPPETS = [
         '`begin_keywords "VAMS-2.3"\nmodule m; endmodule\n`end_keywords',
     ),
     ("`ifdef __VAMS_ENABLE__", "`ifdef __VAMS_ENABLE__\nmodule m; endmodule\n`endif"),
-    ("paramset", "paramset nch my_nmos; parameter real l = 1u; .l = l; endparamset"),
+    (
+        "paramset",
+        """module model; parameter real length = 1u; endmodule
+paramset card model; parameter real size = 1u; .length = size; endparamset
+module top; card #(.size(2u)) device(); endmodule""",
+    ),
     (
         "connectrules",
         STANDARD_DISCIPLINES

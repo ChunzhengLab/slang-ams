@@ -2514,6 +2514,10 @@ ParamValueRangeExpression base=Expression
 Expression expr
 list<ParamValueRange> ranges
 
+ParamsetOutputReference base=Expression
+token dot
+token name
+
 ParamSetAssignment
 token dot
 token name
