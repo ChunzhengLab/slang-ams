@@ -143,3 +143,13 @@ TEST_CASE("VAMS behavioral interaction counterexamples") {
     };
     checkCounterexamples(disciplines, cases);
 }
+
+TEST_CASE("VAMS system functions stay unknown to SystemVerilog designs") {
+    // Without any Verilog-AMS declaration, SystemVerilog keeps its own behavior.
+    Compilation compilation;
+    compilation.addSyntaxTree(
+        SyntaxTree::fromText("module m; real t; initial t = $abstime; endmodule"));
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::UnknownSystemName);
+}

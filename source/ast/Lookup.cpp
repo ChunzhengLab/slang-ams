@@ -1225,7 +1225,7 @@ void Lookup::name(const NameSyntax& syntax, const ASTContext& context, bitmask<L
             }
 
             if (!result.systemSubroutine)
-                result.systemSubroutine = vams::findBuiltin(nameToken.valueText(), context);
+                result.systemSubroutine = vams::findSystemName(nameToken.valueText(), context);
 
             if (!result.systemSubroutine &&
                 !vams::reportUnsupportedParamsetSystemCall(nameToken.valueText(), nameToken.range(),

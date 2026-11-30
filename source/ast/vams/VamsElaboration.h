@@ -102,6 +102,11 @@ const PortSymbol* resolvePortBranch(const syntax::NameSyntax& name, const ASTCon
 
 const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& context);
 
+/// Finds the Verilog-AMS system function or task for a system name that
+/// SystemVerilog doesn't know [9]. Compilations without Verilog-AMS
+/// declarations keep SystemVerilog's behavior.
+const SystemSubroutine* findSystemName(std::string_view name, const ASTContext& context);
+
 bool isAnalogFunction(const syntax::SyntaxNode& function);
 bool checkAnalogCall(const SubroutineSymbol& function, const ASTContext& context,
                      SourceRange range);

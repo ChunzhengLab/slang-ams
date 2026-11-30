@@ -18,6 +18,7 @@
 #include "slang/ast/symbols/PortSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/ast/vams/VamsAccess.h"
+#include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/VamsDiags.h"
 #include "slang/syntax/AllSyntax.h"
 
@@ -275,6 +276,13 @@ private:
 };
 
 } // namespace
+
+const SystemSubroutine* findSystemName(std::string_view name, const ASTContext& context) {
+    auto& comp = context.getCompilation();
+    if (!context.flags.has(ASTFlags::Analog) && !comp.getVamsState().hasGlobals())
+        return nullptr;
+    return findBuiltin(name, context);
+}
 
 const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& context) {
     // Share the existing math implementations, including their constant evaluation.
