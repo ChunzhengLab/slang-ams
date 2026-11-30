@@ -685,6 +685,11 @@ const NatureSymbol* getBranchNature(const DisciplineSymbol& first, const Discipl
     return nature;
 }
 
+DisciplineDomain getNetDomain(const NetSymbol& net) {
+    auto domain = net.discipline ? net.discipline->getDomain() : std::nullopt;
+    return domain.value_or(DisciplineDomain::Discrete);
+}
+
 bool isGround(const NetSymbol& net) {
     return net.isGround;
 }

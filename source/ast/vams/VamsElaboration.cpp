@@ -419,8 +419,7 @@ void diagnose(const ProceduralBlockSymbol& block) {
 
         void check(const ValueExpressionBase& expr) {
             auto net = expr.symbol.as_if<NetSymbol>();
-            if (net && net->discipline &&
-                net->discipline->getDomain() == DisciplineDomain::Continuous) {
+            if (net && getNetDomain(*net) == DisciplineDomain::Continuous) {
                 scope.addDiag(diag::AnalogNetReadDirectly, expr.sourceRange) << net->name;
             }
         }

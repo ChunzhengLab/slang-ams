@@ -235,6 +235,10 @@ SLANG_EXPORT const NatureSymbol* getBranchNature(const DisciplineSymbol& first,
                                                  const DisciplineSymbol* second,
                                                  PotentialOrFlow which);
 
+/// The domain in which behavioral code sees a net: that of its discipline, or
+/// discrete for a net without one or with a domainless discipline [3.6.2.4].
+SLANG_EXPORT DisciplineDomain getNetDomain(const NetSymbol& net);
+
 /// True for a net declared with `ground` [3.6.4]: the global reference node.
 SLANG_EXPORT bool isGround(const NetSymbol& net);
 

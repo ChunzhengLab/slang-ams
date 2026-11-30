@@ -40,6 +40,36 @@ inline std::vector<DiagCode> compileCodes(const std::shared_ptr<SyntaxTree>& tre
     return codes;
 }
 
+/// The error codes from elaborating the given source, in order.
+inline std::vector<DiagCode> errorCodes(std::string_view source) {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(source));
+
+    std::vector<DiagCode> codes;
+    for (auto& diag : compilation.getAllDiagnostics()) {
+        if (diag.isError())
+            codes.push_back(diag.code);
+    }
+    return codes;
+}
+
+/// A source that breaks one semantic rule, and the errors it must produce.
+struct Counterexample {
+    std::string_view rule;
+    std::string_view source;
+    std::vector<DiagCode> expected;
+};
+
+/// Checks that each source, appended to the shared declarations, produces
+/// exactly its expected errors, so that no rule cascades into others.
+inline void checkCounterexamples(std::string_view declarations,
+                                 std::span<const Counterexample> cases) {
+    for (auto& c : cases) {
+        INFO(c.rule << ":\n" << c.source);
+        CHECK(errorCodes(fmt::format("{}\n{}", declarations, c.source)) == c.expected);
+    }
+}
+
 /// The single top-level member of the tree, which must be a T.
 template<typename T>
 const T& onlyMember(const SyntaxTree& tree) {

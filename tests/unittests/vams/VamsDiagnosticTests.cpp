@@ -22,31 +22,6 @@ discipline voltage; potential Voltage; enddiscipline
 discipline thermal; potential Temperature; enddiscipline
 )";
 
-std::vector<DiagCode> errorCodes(std::string_view source) {
-    Compilation compilation;
-    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, source)));
-
-    std::vector<DiagCode> codes;
-    for (auto& diag : compilation.getAllDiagnostics()) {
-        if (diag.isError())
-            codes.push_back(diag.code);
-    }
-    return codes;
-}
-
-struct Counterexample {
-    std::string_view rule;
-    std::string_view source;
-    std::vector<DiagCode> expected;
-};
-
-void checkAll(std::span<const Counterexample> cases) {
-    for (auto& c : cases) {
-        INFO(c.rule << ":\n" << c.source);
-        CHECK(errorCodes(c.source) == c.expected);
-    }
-}
-
 } // namespace
 
 TEST_CASE("VAMS nature and discipline rules") {
@@ -94,7 +69,7 @@ TEST_CASE("VAMS nature and discipline rules") {
          "discipline d; domain discrete; potential Voltage; enddiscipline",
          {diag::DiscreteDomainWithNatures}},
     };
-    checkAll(cases);
+    checkCounterexamples(declarations, cases);
 }
 
 TEST_CASE("VAMS net and branch rules") {
@@ -127,7 +102,7 @@ TEST_CASE("VAMS net and branch rules") {
          "module m; electrical n; branch (<n>) pb; endmodule",
          {diag::PortBranchNotAPort}},
     };
-    checkAll(cases);
+    checkCounterexamples(declarations, cases);
 }
 
 TEST_CASE("VAMS access function and contribution rules") {
@@ -163,7 +138,7 @@ TEST_CASE("VAMS access function and contribution rules") {
          "module m; electrical a; analog initial V(a) <+ 1; endmodule",
          {diag::AnalogConstructInRestrictedContext}},
     };
-    checkAll(cases);
+    checkCounterexamples(declarations, cases);
 }
 
 TEST_CASE("VAMS analog operator and function rules") {
@@ -196,7 +171,7 @@ TEST_CASE("VAMS analog operator and function rules") {
          "endmodule",
          {diag::VamsNotYetSupported}},
     };
-    checkAll(cases);
+    checkCounterexamples(declarations, cases);
 }
 
 TEST_CASE("VAMS parameter rules") {
@@ -215,7 +190,7 @@ TEST_CASE("VAMS parameter rules") {
          "module m; parameter real r = 1; aliasparam rr = nope; endmodule",
          {diag::InvalidVamsParameterAlias}},
     };
-    checkAll(cases);
+    checkCounterexamples(declarations, cases);
 }
 
 TEST_CASE("VAMS branch accesses have no constant value") {
