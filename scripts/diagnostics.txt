@@ -99,9 +99,11 @@ error ExpectedPragmaName "expected pragma name"
 error ExpectedPragmaExpression "expected pragma expression"
 error DirectiveInsideDesignElement "directive is not allowed inside a design element"
 error MacroTokensAfterPragmaProtect "unexpected macro expansion after pragma protect directive"
+error ReservedVamsMacroName "macro names beginning with '__VAMS_' are reserved for predefined Verilog-AMS macros"
 note NoteDirectiveHere "after protect directive here"
 warning ignored-macro-paste IgnoredMacroPaste "paste token is pointless because it is adjacent to whitespace"
 warning redef-macro RedefiningMacro "macro '{}' redefined"
+warning undef-vams-macro UndefineVamsMacro "`undef has no effect on predefined Verilog-AMS macro '{}'"
 warning header-guard HeaderGuardMismatch "header guard `define of '{}' does not match `ifndef condition '{}'"
 warning unknown-pragma UnknownPragma "unknown pragma '{}'"
 warning extra-pragma-args ExtraPragmaArgs "too many arguments provided for pragma '{}'"
@@ -1340,6 +1342,11 @@ note NoteCommandLine "{}"
 // Following are groups of diagnostics, to make it easy to control them from the command line.
 // The default group is the set of warnings that are enabled by default.
 
+subsystem Vams
+error VamsNotYetSupported "Verilog-AMS construct is not supported yet: {}"
+error ExpectedNatureAttribute "expected a nature attribute assignment"
+error ExpectedDisciplineItem "expected a potential, flow, or domain binding"
+
 group default = { real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
                   unconnected-output-port unconnected-inout-port null-port
                   unconnected-unnamed-port redef-macro unknown-pragma unknown-warning-option
@@ -1370,7 +1377,7 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   tautological-range-compare tautological-bitwise-compare tautological-overlap-compare
                   tautological-negation-compare nonstandard-instance-array-query
                   missing-global-clocking qualified-pure-virtual-call const-reassign
-                  automatic-class-property nonprocedural-assign }
+                  automatic-class-property nonprocedural-assign undef-vams-macro }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const

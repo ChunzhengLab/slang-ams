@@ -998,7 +998,16 @@ Parser::AttrList Parser::parseAttributes() {
 }
 
 AttributeSpecSyntax& Parser::parseAttributeSpec() {
-    auto name = expect(TokenKind::Identifier);
+    Token name;
+    if (peek(TokenKind::UnitsKeyword)) {
+        // 'units' is a Verilog-AMS keyword but also a standard attribute name [2.9.2].
+        auto keyword = consume();
+        name = Token(alloc, TokenKind::Identifier, keyword.trivia(), keyword.rawText(),
+                     keyword.location());
+    }
+    else {
+        name = expect(TokenKind::Identifier);
+    }
 
     EqualsValueClauseSyntax* initializer = nullptr;
     if (peek(TokenKind::Equals)) {

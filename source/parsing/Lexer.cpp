@@ -327,6 +327,8 @@ Token Lexer::lexEncodedText(ProtectEncoding encoding, uint32_t expectedBytes, bo
 }
 
 Token Lexer::lexToken(KeywordVersion keywordVersion) {
+    vamsMode = LF::isVamsKeywordVersion(keywordVersion);
+
     char c = peek();
     advance();
     switch (c) {
@@ -548,6 +550,13 @@ Token Lexer::lexToken(KeywordVersion keywordVersion) {
                             return create(TokenKind::LeftShiftEqual);
                     }
                     return create(TokenKind::LeftShift);
+                case '+':
+                    // Verilog-AMS contribution operator.
+                    if (vamsMode) {
+                        advance();
+                        return create(TokenKind::LessThanPlus);
+                    }
+                    break;
             }
             return create(TokenKind::LessThan);
         case '=':
@@ -1006,7 +1015,8 @@ Token Lexer::lexDirective() {
         return create(TokenKind::Unknown);
     }
 
-    SyntaxKind directive = LF::getDirectiveKind(lexeme().substr(1), options.enableLegacyProtect);
+    SyntaxKind directive = LF::getDirectiveKind(lexeme().substr(1), options.enableLegacyProtect,
+                                                vamsMode);
     return create(TokenKind::Directive, directive);
 }
 
@@ -1136,6 +1146,18 @@ Token Lexer::lexNumericLiteral() {
         timeSuffix = lexTimeLiteral();
         if (timeSuffix && floatChars.empty())
             populateChars();
+
+        // Verilog-AMS scaled real notation, e.g. 1.5k or 10n. Time literal
+        // suffixes take precedence so that `timescale keeps working.
+        if (!timeSuffix && vamsMode) {
+            if (auto exponent = lexScaleFactor()) {
+                if (floatChars.empty())
+                    populateChars();
+
+                floatChars.push_back('e');
+                floatChars.append_range(std::to_string(*exponent));
+            }
+        }
     }
 
     if (!floatChars.empty()) {
@@ -1240,6 +1262,54 @@ std::optional<TimeUnit> Lexer::lexTimeLiteral() {
 #undef CASE
     // clang-format on
     return std::nullopt;
+}
+
+std::optional<int> Lexer::lexScaleFactor() {
+    // The scale factor must end the token; otherwise this is something like
+    // a hex digit sequence (e.g. 'h 1fa) that the number parser reassembles.
+    char next = peek(1);
+    if (isValidCIdChar(next) || next == '$')
+        return std::nullopt;
+
+    int exponent;
+    switch (peek()) {
+        case 'T':
+            exponent = 12;
+            break;
+        case 'G':
+            exponent = 9;
+            break;
+        case 'M':
+            exponent = 6;
+            break;
+        case 'K':
+        case 'k':
+            exponent = 3;
+            break;
+        case 'm':
+            exponent = -3;
+            break;
+        case 'u':
+            exponent = -6;
+            break;
+        case 'n':
+            exponent = -9;
+            break;
+        case 'p':
+            exponent = -12;
+            break;
+        case 'f':
+            exponent = -15;
+            break;
+        case 'a':
+            exponent = -18;
+            break;
+        default:
+            return std::nullopt;
+    }
+
+    advance();
+    return exponent;
 }
 
 template<bool StopAfterNewline>

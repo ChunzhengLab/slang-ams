@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/Scope.h"
 
+#include "VamsSupport.h"
+
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Expression.h"
 #include "slang/ast/symbols/BlockSymbols.h"
@@ -541,6 +543,18 @@ void Scope::addMembers(const SyntaxNode& syntax) {
         case SyntaxKind::ExternModuleDecl:
         case SyntaxKind::ExternUdpDecl:
             compilation.noteExternDefinition(*this, syntax);
+            break;
+        case SyntaxKind::NatureDeclaration:
+            reportVamsNotYetSupported(*this, syntax.as<NatureDeclarationSyntax>().name.range(),
+                                      "nature declarations"sv);
+            break;
+        case SyntaxKind::DisciplineDeclaration:
+            reportVamsNotYetSupported(*this, syntax.as<DisciplineDeclarationSyntax>().name.range(),
+                                      "discipline declarations"sv);
+            break;
+        case SyntaxKind::BranchDeclaration:
+            reportVamsNotYetSupported(*this, syntax.as<BranchDeclarationSyntax>().keyword.range(),
+                                      "branch declarations"sv);
             break;
         case SyntaxKind::WildcardPortList:
             // If we hit this case we've run into an error elsewhere.

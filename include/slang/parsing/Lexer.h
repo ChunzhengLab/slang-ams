@@ -175,6 +175,7 @@ private:
 
     Token lexStringLiteral();
     std::optional<TimeUnit> lexTimeLiteral();
+    std::optional<int> lexScaleFactor();
 
     template<bool StopAfterNewline>
     void lexTrivia();
@@ -245,6 +246,10 @@ private:
     // When true, '/' is not treated as the start of a comment in trivia scanning.
     // Used when parsing library map file paths that may contain /* glob patterns.
     bool filePathMode = false;
+
+    // Set from the keyword version of the token being lexed; enables the
+    // Verilog-AMS lexical extensions (scale factors, '<+', AMS directives).
+    bool vamsMode = false;
 
     // temporary storage for building arrays of trivia
     SmallVector<Trivia, 32> triviaBuffer;

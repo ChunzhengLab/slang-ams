@@ -560,6 +560,8 @@ bool SyntaxFacts::isNetType(TokenKind kind) {
         case TokenKind::UWireKeyword:
         case TokenKind::WireKeyword:
         case TokenKind::WAndKeyword:
+        case TokenKind::WRealKeyword:
+        case TokenKind::GroundKeyword:
         case TokenKind::WOrKeyword:
         case TokenKind::InterconnectKeyword:
             return true;
@@ -892,6 +894,10 @@ bool SyntaxFacts::isEndKeyword(TokenKind kind) {
         case TokenKind::JoinAnyKeyword:
         case TokenKind::JoinKeyword:
         case TokenKind::JoinNoneKeyword:
+        case TokenKind::EndNatureKeyword:
+        case TokenKind::EndDisciplineKeyword:
+        case TokenKind::EndParamSetKeyword:
+        case TokenKind::EndConnectRulesKeyword:
             return true;
         default:
             return false;
@@ -1312,6 +1318,8 @@ bool SyntaxFacts::isAllowedInCompilationUnit(SyntaxKind kind) {
         case SyntaxKind::ExternModuleDecl:
         case SyntaxKind::ExternUdpDecl:
         case SyntaxKind::ConfigDeclaration:
+        case SyntaxKind::NatureDeclaration:
+        case SyntaxKind::DisciplineDeclaration:
             return true;
         default:
             return isAllowedInPackage(kind);
@@ -1322,6 +1330,7 @@ bool SyntaxFacts::isAllowedInGenerate(SyntaxKind kind) {
     switch (kind) {
         case SyntaxKind::DefParam:
         case SyntaxKind::PrimitiveInstantiation:
+        case SyntaxKind::BranchDeclaration:
             return true;
         default:
             return isModuleCommonItem(kind);

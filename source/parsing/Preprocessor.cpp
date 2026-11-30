@@ -120,6 +120,14 @@ void Preprocessor::pushSource(SourceBuffer buffer) {
             keywordVersionStack.push_back({*bufVersion, KeywordVersionState::Source::Mapping});
         }
         else if (!keywordVersionStack.empty() &&
+                 keywordVersionStack.back().source == KeywordVersionState::Source::Mapping &&
+                 LF::isVamsKeywordVersion(keywordVersionStack.back().version)) {
+            // Text included from Verilog-AMS source is Verilog-AMS source too
+            // (e.g. a model's .include files), so keep the AMS keyword set.
+            keywordVersionStack.push_back(
+                {keywordVersionStack.back().version, KeywordVersionState::Source::Mapping});
+        }
+        else if (!keywordVersionStack.empty() &&
                  keywordVersionStack.back().source == KeywordVersionState::Source::Mapping) {
             // This new buffer is unmapped so find the last version we were using prior to
             // a forced mapping and use that (i.e. restore it).
@@ -250,6 +258,7 @@ bool Preprocessor::undefine(std::string_view name) {
 
 void Preprocessor::undefineAll() {
     macros.clear();
+    vamsMacrosDefined = false;
     macros["__FILE__"] = MacroIntrinsic::File;
     macros["__LINE__"] = MacroIntrinsic::Line;
 
@@ -292,6 +301,25 @@ void Preprocessor::undefineAll() {
 
     for (const std::string& undef : options.undefines)
         undefine(undef);
+}
+
+void Preprocessor::syncVamsMacros(KeywordVersion version) {
+    // Verilog-AMS requires these to be defined while parsing AMS source text [10.5].
+    const bool wantDefined = LF::isVamsKeywordVersion(version);
+    if (wantDefined == vamsMacrosDefined)
+        return;
+
+    vamsMacrosDefined = wantDefined;
+    for (auto name : {"__VAMS_ENABLE__"sv, "__VAMS_COMPACT_MODELING__"sv}) {
+        auto it = macros.find(name);
+        if (wantDefined) {
+            if (it == macros.end())
+                createBuiltInMacro(name, 1);
+        }
+        else if (it != macros.end() && it->second.builtIn) {
+            macros.erase(it);
+        }
+    }
 }
 
 bool Preprocessor::isDefined(std::string_view name) {
@@ -535,6 +563,12 @@ Token Preprocessor::handleDirectives(Token token) {
                     case SyntaxKind::DefaultTriregStrengthDirective:
                         trivia.push_back(handleDefaultTriregStrengthDirective(token));
                         break;
+                    case SyntaxKind::DefaultDisciplineDirective:
+                        trivia.push_back(handleDefaultDisciplineDirective(token));
+                        break;
+                    case SyntaxKind::DefaultTransitionDirective:
+                        trivia.push_back(handleDefaultTransitionDirective(token));
+                        break;
                     case SyntaxKind::ProtectedDirective: {
                         auto [directive, skipped] = handleProtectedDirective(token);
                         trivia.push_back(directive);
@@ -595,7 +629,9 @@ Token Preprocessor::nextRaw() {
         }
 
         SLANG_ASSERT(!lexerStack.empty());
-        return lexerStack.back()->lex(keywordVersionStack.back().version);
+        auto version = keywordVersionStack.back().version;
+        syncVamsMacros(version);
+        return lexerStack.back()->lex(version);
     };
 
     auto token = getNext();
@@ -832,9 +868,16 @@ Trivia Preprocessor::handleDefineDirective(Token directive) {
     if (name.isMissing())
         bad = true;
     else {
-        if (LF::getDirectiveKind(name.valueText(), lexerOptions.enableLegacyProtect) !=
+        const bool vams = LF::isVamsKeywordVersion(getCurrentKeywordVersion());
+        if (LF::getDirectiveKind(name.valueText(), lexerOptions.enableLegacyProtect, vams) !=
             SyntaxKind::MacroUsage) {
             addDiag(diag::InvalidMacroName, name.range());
+            bad = true;
+        }
+        else if (vams && name.valueText().starts_with("__VAMS_"sv) &&
+                 !isDefined(name.valueText())) {
+            // Predefined ones are rejected below as built-in redefinitions.
+            addDiag(diag::ReservedVamsMacroName, name.range());
             bad = true;
         }
 
@@ -1259,6 +1302,10 @@ Trivia Preprocessor::handleUndefDirective(Token directive) {
                 });
                 macros.erase(it);
             }
+            else if (name.starts_with("__VAMS_"sv)) {
+                // Allowed but has no effect [10.4].
+                addDiag(diag::UndefineVamsMacro, nameToken.range()) << name;
+            }
             else {
                 addDiag(diag::UndefineBuiltinDirective, nameToken.range());
             }
@@ -1447,6 +1494,57 @@ Trivia Preprocessor::handleDefaultDecayTimeDirective(Token directive) {
         time = expect(TokenKind::IntegerLiteral);
 
     auto result = alloc.emplace<DefaultDecayTimeDirectiveSyntax>(directive, time);
+    return Trivia(TriviaKind::Directive, result);
+}
+
+Trivia Preprocessor::handleDefaultDisciplineDirective(Token directive) {
+    // `default_discipline [discipline_identifier [qualifier]] [10.2]
+    Token discipline, qualifier;
+    if (peekSameLine() && peek().kind == TokenKind::Identifier) {
+        discipline = consume();
+        if (peekSameLine()) {
+            switch (peek().kind) {
+                case TokenKind::IntegerKeyword:
+                case TokenKind::RealKeyword:
+                case TokenKind::RegKeyword:
+                case TokenKind::WRealKeyword:
+                case TokenKind::WireKeyword:
+                case TokenKind::TriKeyword:
+                case TokenKind::WAndKeyword:
+                case TokenKind::TriAndKeyword:
+                case TokenKind::WOrKeyword:
+                case TokenKind::TriOrKeyword:
+                case TokenKind::TriRegKeyword:
+                case TokenKind::Tri0Keyword:
+                case TokenKind::Tri1Keyword:
+                case TokenKind::Supply0Keyword:
+                case TokenKind::Supply1Keyword:
+                    qualifier = consume();
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    auto result = alloc.emplace<DefaultDisciplineDirectiveSyntax>(directive, discipline, qualifier);
+    return Trivia(TriviaKind::Directive, result);
+}
+
+Trivia Preprocessor::handleDefaultTransitionDirective(Token directive) {
+    // `default_transition transition_time [10.3]; the time is a constant
+    // expression, so keep the rest of the line for later evaluation.
+    checkOutsideDesignElement(directive);
+
+    SmallVector<Token> tokens;
+    while (peekSameLine() && peek().kind != TokenKind::EndOfFile)
+        tokens.push_back(consume());
+
+    if (tokens.empty())
+        addDiag(diag::ExpectedExpression, directive.location() + directive.rawText().length());
+
+    auto result = alloc.emplace<DefaultTransitionDirectiveSyntax>(directive,
+                                                                  syntax::TokenList(alloc, tokens));
     return Trivia(TriviaKind::Directive, result);
 }
 

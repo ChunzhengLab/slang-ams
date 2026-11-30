@@ -1,0 +1,65 @@
+// Verilog-AMS constructs supported by this fork, used to check that every
+// AMS syntax node can be visited. Parsed with the VAMS-2023 keyword set.
+
+`default_discipline electrical
+`default_discipline logic wire
+`default_discipline
+`default_transition 1.5n
+
+nature Voltage;
+    units = "V";
+    access = V;
+    idt_nature = Flux;
+    abstol = 1e-6;
+endnature
+
+nature Flux
+    units = "Wb";
+    access = Phi;
+    ddt_nature = Voltage;
+    abstol = 1e-9;
+endnature
+
+nature Current;
+    units = "A";
+    access = I;
+    abstol = 1p;
+endnature
+
+nature HighVoltage : Voltage;
+    abstol = 1m;
+endnature
+
+discipline electrical;
+    potential Voltage;
+    flow Current;
+enddiscipline
+
+nature ElecPotential : electrical.potential
+endnature
+
+discipline highvoltage
+    potential Voltage;
+    potential.abstol = 1m;
+    flow Current;
+    domain continuous;
+enddiscipline
+
+discipline \logic ;
+    domain discrete;
+enddiscipline
+
+`ifdef __VAMS_ENABLE__
+module vams_all(p, n, w);
+    inout p, n;
+    electrical p, n;
+    input wreal w;
+    ground gnd;
+    electrical gnd;
+    wreal [1:0] wr;
+    branch (p, n) res, cap;
+    branch (p) toGround;
+    branch (<p>) pbranch;
+    real r = 1.5k + 10n + 2.2u;
+endmodule
+`endif

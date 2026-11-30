@@ -60,6 +60,12 @@ const static flat_hash_map<std::string_view, SyntaxKind> directivesWithLegacyPro
     { "endprotected", SyntaxKind::EndProtectedDirective }
 };
 
+// Directives that only exist in Verilog-AMS source text.
+const static flat_hash_map<std::string_view, SyntaxKind> vamsDirectiveTable = {
+    { "default_discipline", SyntaxKind::DefaultDisciplineDirective },
+    { "default_transition", SyntaxKind::DefaultTransitionDirective }
+};
+
 const static flat_hash_map<std::string_view, KeywordVersion> keywordVersionTable = {
     { "1364-1995", KeywordVersion::v1364_1995 },
     { "1364-2001-noconfig", KeywordVersion::v1364_2001_noconfig },
@@ -69,7 +75,9 @@ const static flat_hash_map<std::string_view, KeywordVersion> keywordVersionTable
     { "1800-2009", KeywordVersion::v1800_2009 },
     { "1800-2012", KeywordVersion::v1800_2012 },
     { "1800-2017", KeywordVersion::v1800_2017 },
-    { "1800-2023", KeywordVersion::v1800_2023 }
+    { "1800-2023", KeywordVersion::v1800_2023 },
+    { "VAMS-2.3", KeywordVersion::vams_2_3 },
+    { "VAMS-2023", KeywordVersion::vams_2023 }
 };
 
 // Lists of keywords, separated by the specification in which they were first introduced
@@ -336,9 +344,109 @@ const static flat_hash_map<std::string_view, KeywordVersion> keywordVersionTable
     { "nettype", TokenKind::NetTypeKeyword },\
     { "soft", TokenKind::SoftKeyword }
 
+// Verilog-AMS keywords beyond IEEE 1364-2005 (Accellera VAMS LRM Annex B)
+#define NEWKEYWORDS_VAMS_COMMON \
+    { "above", TokenKind::AboveKeyword },\
+    { "abs", TokenKind::AbsKeyword },\
+    { "absdelay", TokenKind::AbsDelayKeyword },\
+    { "abstol", TokenKind::AbsTolKeyword },\
+    { "ac_stim", TokenKind::AcStimKeyword },\
+    { "access", TokenKind::AccessKeyword },\
+    { "acos", TokenKind::AcosKeyword },\
+    { "acosh", TokenKind::AcoshKeyword },\
+    { "aliasparam", TokenKind::AliasParamKeyword },\
+    { "analog", TokenKind::AnalogKeyword },\
+    { "analysis", TokenKind::AnalysisKeyword },\
+    { "asin", TokenKind::AsinKeyword },\
+    { "asinh", TokenKind::AsinhKeyword },\
+    { "atan", TokenKind::AtanKeyword },\
+    { "atan2", TokenKind::Atan2Keyword },\
+    { "atanh", TokenKind::AtanhKeyword },\
+    { "branch", TokenKind::BranchKeyword },\
+    { "ceil", TokenKind::CeilKeyword },\
+    { "connect", TokenKind::ConnectKeyword },\
+    { "connectmodule", TokenKind::ConnectModuleKeyword },\
+    { "connectrules", TokenKind::ConnectRulesKeyword },\
+    { "continuous", TokenKind::ContinuousKeyword },\
+    { "cos", TokenKind::CosKeyword },\
+    { "cosh", TokenKind::CoshKeyword },\
+    { "cross", TokenKind::CrossKeyword },\
+    { "ddt", TokenKind::DdtKeyword },\
+    { "ddt_nature", TokenKind::DdtNatureKeyword },\
+    { "ddx", TokenKind::DdxKeyword },\
+    { "discipline", TokenKind::DisciplineKeyword },\
+    { "discrete", TokenKind::DiscreteKeyword },\
+    { "domain", TokenKind::DomainKeyword },\
+    { "driver_update", TokenKind::DriverUpdateKeyword },\
+    { "endconnectrules", TokenKind::EndConnectRulesKeyword },\
+    { "enddiscipline", TokenKind::EndDisciplineKeyword },\
+    { "endnature", TokenKind::EndNatureKeyword },\
+    { "endparamset", TokenKind::EndParamSetKeyword },\
+    { "exclude", TokenKind::ExcludeKeyword },\
+    { "exp", TokenKind::ExpKeyword },\
+    { "final_step", TokenKind::FinalStepKeyword },\
+    { "flicker_noise", TokenKind::FlickerNoiseKeyword },\
+    { "floor", TokenKind::FloorKeyword },\
+    { "flow", TokenKind::FlowKeyword },\
+    { "from", TokenKind::FromKeyword },\
+    { "ground", TokenKind::GroundKeyword },\
+    { "hypot", TokenKind::HypotKeyword },\
+    { "idt", TokenKind::IdtKeyword },\
+    { "idt_nature", TokenKind::IdtNatureKeyword },\
+    { "idtmod", TokenKind::IdtModKeyword },\
+    { "inf", TokenKind::InfKeyword },\
+    { "initial_step", TokenKind::InitialStepKeyword },\
+    { "laplace_nd", TokenKind::LaplaceNdKeyword },\
+    { "laplace_np", TokenKind::LaplaceNpKeyword },\
+    { "laplace_zd", TokenKind::LaplaceZdKeyword },\
+    { "laplace_zp", TokenKind::LaplaceZpKeyword },\
+    { "last_crossing", TokenKind::LastCrossingKeyword },\
+    { "limexp", TokenKind::LimExpKeyword },\
+    { "ln", TokenKind::LnKeyword },\
+    { "log", TokenKind::LogKeyword },\
+    { "max", TokenKind::MaxKeyword },\
+    { "merged", TokenKind::MergedKeyword },\
+    { "min", TokenKind::MinKeyword },\
+    { "nature", TokenKind::NatureKeyword },\
+    { "noise_table", TokenKind::NoiseTableKeyword },\
+    { "paramset", TokenKind::ParamSetKeyword },\
+    { "potential", TokenKind::PotentialKeyword },\
+    { "pow", TokenKind::PowKeyword },\
+    { "resolveto", TokenKind::ResolveToKeyword },\
+    { "sin", TokenKind::SinKeyword },\
+    { "sinh", TokenKind::SinhKeyword },\
+    { "slew", TokenKind::SlewKeyword },\
+    { "split", TokenKind::SplitKeyword },\
+    { "sqrt", TokenKind::SqrtKeyword },\
+    { "string", TokenKind::StringKeyword },\
+    { "tan", TokenKind::TanKeyword },\
+    { "tanh", TokenKind::TanhKeyword },\
+    { "timer", TokenKind::TimerKeyword },\
+    { "transition", TokenKind::TransitionKeyword },\
+    { "units", TokenKind::UnitsKeyword },\
+    { "white_noise", TokenKind::WhiteNoiseKeyword },\
+    { "wreal", TokenKind::WRealKeyword },\
+    { "zi_nd", TokenKind::ZiNdKeyword },\
+    { "zi_np", TokenKind::ZiNpKeyword },\
+    { "zi_zd", TokenKind::ZiZdKeyword },\
+    { "zi_zp", TokenKind::ZiZpKeyword }
+
+#define NEWKEYWORDS_VAMS_2_3_ONLY \
+    { "assert", TokenKind::AssertKeyword },\
+    { "net_resolution", TokenKind::NetResolutionKeyword }
+
+#define NEWKEYWORDS_VAMS_2023_ONLY \
+    { "absdelta", TokenKind::AbsDeltaKeyword },\
+    { "break", TokenKind::BreakKeyword },\
+    { "continue", TokenKind::ContinueKeyword },\
+    { "expm1", TokenKind::Expm1Keyword },\
+    { "ln1p", TokenKind::Ln1pKeyword },\
+    { "noise_table_log", TokenKind::NoiseTableLogKeyword },\
+    { "return", TokenKind::ReturnKeyword }
+
 // We maintain a separate table of keywords for all the various specifications,
 // to allow for easy switching between them when requested
-const static flat_hash_map<std::string_view, TokenKind> allKeywords[9] =
+const static flat_hash_map<std::string_view, TokenKind> allKeywords[11] =
 { { // IEEE 1364-1995
     KEYWORDS_1364_1995
 }, { // IEEE 1364-2001-noconfig
@@ -390,6 +498,20 @@ const static flat_hash_map<std::string_view, TokenKind> allKeywords[9] =
     NEWKEYWORDS_1800_2005,
     NEWKEYWORDS_1800_2009,
     NEWKEYWORDS_1800_2012
+}, { // Verilog-AMS 2.3
+    KEYWORDS_1364_1995,
+    NEWKEYWORDS_1364_2001_noconfig,
+    NEWKEYWORDS_1364_2001,
+    NEWKEYWORDS_1364_2005,
+    NEWKEYWORDS_VAMS_COMMON,
+    NEWKEYWORDS_VAMS_2_3_ONLY
+}, { // Verilog-AMS 2023
+    KEYWORDS_1364_1995,
+    NEWKEYWORDS_1364_2001_noconfig,
+    NEWKEYWORDS_1364_2001,
+    NEWKEYWORDS_1364_2005,
+    NEWKEYWORDS_VAMS_COMMON,
+    NEWKEYWORDS_VAMS_2023_ONLY
 } };
 
 // clang-format on
@@ -644,6 +766,93 @@ bool LexerFacts::isKeyword(TokenKind kind) {
         case TokenKind::WOrKeyword:
         case TokenKind::XnorKeyword:
         case TokenKind::XorKeyword:
+        case TokenKind::AboveKeyword:
+        case TokenKind::AbsDelayKeyword:
+        case TokenKind::AbsDeltaKeyword:
+        case TokenKind::AbsKeyword:
+        case TokenKind::AbsTolKeyword:
+        case TokenKind::AcStimKeyword:
+        case TokenKind::AccessKeyword:
+        case TokenKind::AcosKeyword:
+        case TokenKind::AcoshKeyword:
+        case TokenKind::AliasParamKeyword:
+        case TokenKind::AnalogKeyword:
+        case TokenKind::AnalysisKeyword:
+        case TokenKind::AsinKeyword:
+        case TokenKind::AsinhKeyword:
+        case TokenKind::Atan2Keyword:
+        case TokenKind::AtanKeyword:
+        case TokenKind::AtanhKeyword:
+        case TokenKind::BranchKeyword:
+        case TokenKind::CeilKeyword:
+        case TokenKind::ConnectKeyword:
+        case TokenKind::ConnectModuleKeyword:
+        case TokenKind::ConnectRulesKeyword:
+        case TokenKind::ContinuousKeyword:
+        case TokenKind::CosKeyword:
+        case TokenKind::CoshKeyword:
+        case TokenKind::DdtKeyword:
+        case TokenKind::DdtNatureKeyword:
+        case TokenKind::DdxKeyword:
+        case TokenKind::DisciplineKeyword:
+        case TokenKind::DiscreteKeyword:
+        case TokenKind::DomainKeyword:
+        case TokenKind::DriverUpdateKeyword:
+        case TokenKind::EndConnectRulesKeyword:
+        case TokenKind::EndDisciplineKeyword:
+        case TokenKind::EndNatureKeyword:
+        case TokenKind::EndParamSetKeyword:
+        case TokenKind::ExcludeKeyword:
+        case TokenKind::ExpKeyword:
+        case TokenKind::Expm1Keyword:
+        case TokenKind::FinalStepKeyword:
+        case TokenKind::FlickerNoiseKeyword:
+        case TokenKind::FloorKeyword:
+        case TokenKind::FlowKeyword:
+        case TokenKind::FromKeyword:
+        case TokenKind::GroundKeyword:
+        case TokenKind::HypotKeyword:
+        case TokenKind::IdtKeyword:
+        case TokenKind::IdtModKeyword:
+        case TokenKind::IdtNatureKeyword:
+        case TokenKind::InfKeyword:
+        case TokenKind::InitialStepKeyword:
+        case TokenKind::LaplaceNdKeyword:
+        case TokenKind::LaplaceNpKeyword:
+        case TokenKind::LaplaceZdKeyword:
+        case TokenKind::LaplaceZpKeyword:
+        case TokenKind::LastCrossingKeyword:
+        case TokenKind::LimExpKeyword:
+        case TokenKind::Ln1pKeyword:
+        case TokenKind::LnKeyword:
+        case TokenKind::LogKeyword:
+        case TokenKind::MaxKeyword:
+        case TokenKind::MergedKeyword:
+        case TokenKind::MinKeyword:
+        case TokenKind::NatureKeyword:
+        case TokenKind::NetResolutionKeyword:
+        case TokenKind::NoiseTableKeyword:
+        case TokenKind::NoiseTableLogKeyword:
+        case TokenKind::ParamSetKeyword:
+        case TokenKind::PotentialKeyword:
+        case TokenKind::PowKeyword:
+        case TokenKind::ResolveToKeyword:
+        case TokenKind::SinKeyword:
+        case TokenKind::SinhKeyword:
+        case TokenKind::SlewKeyword:
+        case TokenKind::SplitKeyword:
+        case TokenKind::SqrtKeyword:
+        case TokenKind::TanKeyword:
+        case TokenKind::TanhKeyword:
+        case TokenKind::TimerKeyword:
+        case TokenKind::TransitionKeyword:
+        case TokenKind::UnitsKeyword:
+        case TokenKind::WRealKeyword:
+        case TokenKind::WhiteNoiseKeyword:
+        case TokenKind::ZiNdKeyword:
+        case TokenKind::ZiNpKeyword:
+        case TokenKind::ZiZdKeyword:
+        case TokenKind::ZiZpKeyword:
             return true;
         default:
             return false;
@@ -656,7 +865,13 @@ TokenKind LexerFacts::getSystemKeywordKind(std::string_view text) {
     return TokenKind::Unknown;
 }
 
-SyntaxKind LexerFacts::getDirectiveKind(std::string_view directive, bool enableLegacyProtect) {
+SyntaxKind LexerFacts::getDirectiveKind(std::string_view directive, bool enableLegacyProtect,
+                                        bool enableVams) {
+    if (enableVams) {
+        if (auto it = vamsDirectiveTable.find(directive); it != vamsDirectiveTable.end())
+            return it->second;
+    }
+
     auto& table = enableLegacyProtect ? directivesWithLegacyProtect : directiveTable;
     if (auto it = table.find(directive); it != table.end())
         return it->second;
@@ -679,6 +894,10 @@ std::optional<KeywordVersion> LexerFacts::getKeywordVersion(std::string_view tex
     if (auto it = keywordVersionTable.find(text); it != keywordVersionTable.end())
         return it->second;
     return std::nullopt;
+}
+
+bool LexerFacts::isVamsKeywordVersion(KeywordVersion version) {
+    return version == KeywordVersion::vams_2_3 || version == KeywordVersion::vams_2023;
 }
 
 const flat_hash_map<std::string_view, TokenKind>* LexerFacts::getKeywordTable(
@@ -709,6 +928,8 @@ std::string_view LexerFacts::getDirectiveText(SyntaxKind kind) {
         case SyntaxKind::UnconnectedDriveDirective: return "`unconnected_drive";
         case SyntaxKind::UndefDirective: return "`undef";
         case SyntaxKind::UndefineAllDirective: return "`undefineall";
+        case SyntaxKind::DefaultDisciplineDirective: return "`default_discipline";
+        case SyntaxKind::DefaultTransitionDirective: return "`default_transition";
         default: return "";
     }
 }
@@ -786,6 +1007,7 @@ std::string_view LexerFacts::getTokenKindText(TokenKind kind) {
         case TokenKind::LessThan: return "<";
         case TokenKind::LessThanEquals: return "<=";
         case TokenKind::LessThanMinusArrow: return "<->";
+        case TokenKind::LessThanPlus: return "<+";
         case TokenKind::GreaterThan: return ">";
         case TokenKind::GreaterThanEquals: return ">=";
         case TokenKind::Or: return "|";
@@ -1048,6 +1270,95 @@ std::string_view LexerFacts::getTokenKindText(TokenKind kind) {
         case TokenKind::WOrKeyword: return "wor";
         case TokenKind::XnorKeyword: return "xnor";
         case TokenKind::XorKeyword: return "xor";
+
+        // Verilog-AMS keywords
+        case TokenKind::AboveKeyword: return "above";
+        case TokenKind::AbsDelayKeyword: return "absdelay";
+        case TokenKind::AbsDeltaKeyword: return "absdelta";
+        case TokenKind::AbsKeyword: return "abs";
+        case TokenKind::AbsTolKeyword: return "abstol";
+        case TokenKind::AcStimKeyword: return "ac_stim";
+        case TokenKind::AccessKeyword: return "access";
+        case TokenKind::AcosKeyword: return "acos";
+        case TokenKind::AcoshKeyword: return "acosh";
+        case TokenKind::AliasParamKeyword: return "aliasparam";
+        case TokenKind::AnalogKeyword: return "analog";
+        case TokenKind::AnalysisKeyword: return "analysis";
+        case TokenKind::AsinKeyword: return "asin";
+        case TokenKind::AsinhKeyword: return "asinh";
+        case TokenKind::Atan2Keyword: return "atan2";
+        case TokenKind::AtanKeyword: return "atan";
+        case TokenKind::AtanhKeyword: return "atanh";
+        case TokenKind::BranchKeyword: return "branch";
+        case TokenKind::CeilKeyword: return "ceil";
+        case TokenKind::ConnectKeyword: return "connect";
+        case TokenKind::ConnectModuleKeyword: return "connectmodule";
+        case TokenKind::ConnectRulesKeyword: return "connectrules";
+        case TokenKind::ContinuousKeyword: return "continuous";
+        case TokenKind::CosKeyword: return "cos";
+        case TokenKind::CoshKeyword: return "cosh";
+        case TokenKind::DdtKeyword: return "ddt";
+        case TokenKind::DdtNatureKeyword: return "ddt_nature";
+        case TokenKind::DdxKeyword: return "ddx";
+        case TokenKind::DisciplineKeyword: return "discipline";
+        case TokenKind::DiscreteKeyword: return "discrete";
+        case TokenKind::DomainKeyword: return "domain";
+        case TokenKind::DriverUpdateKeyword: return "driver_update";
+        case TokenKind::EndConnectRulesKeyword: return "endconnectrules";
+        case TokenKind::EndDisciplineKeyword: return "enddiscipline";
+        case TokenKind::EndNatureKeyword: return "endnature";
+        case TokenKind::EndParamSetKeyword: return "endparamset";
+        case TokenKind::ExcludeKeyword: return "exclude";
+        case TokenKind::ExpKeyword: return "exp";
+        case TokenKind::Expm1Keyword: return "expm1";
+        case TokenKind::FinalStepKeyword: return "final_step";
+        case TokenKind::FlickerNoiseKeyword: return "flicker_noise";
+        case TokenKind::FloorKeyword: return "floor";
+        case TokenKind::FlowKeyword: return "flow";
+        case TokenKind::FromKeyword: return "from";
+        case TokenKind::GroundKeyword: return "ground";
+        case TokenKind::HypotKeyword: return "hypot";
+        case TokenKind::IdtKeyword: return "idt";
+        case TokenKind::IdtModKeyword: return "idtmod";
+        case TokenKind::IdtNatureKeyword: return "idt_nature";
+        case TokenKind::InfKeyword: return "inf";
+        case TokenKind::InitialStepKeyword: return "initial_step";
+        case TokenKind::LaplaceNdKeyword: return "laplace_nd";
+        case TokenKind::LaplaceNpKeyword: return "laplace_np";
+        case TokenKind::LaplaceZdKeyword: return "laplace_zd";
+        case TokenKind::LaplaceZpKeyword: return "laplace_zp";
+        case TokenKind::LastCrossingKeyword: return "last_crossing";
+        case TokenKind::LimExpKeyword: return "limexp";
+        case TokenKind::Ln1pKeyword: return "ln1p";
+        case TokenKind::LnKeyword: return "ln";
+        case TokenKind::LogKeyword: return "log";
+        case TokenKind::MaxKeyword: return "max";
+        case TokenKind::MergedKeyword: return "merged";
+        case TokenKind::MinKeyword: return "min";
+        case TokenKind::NatureKeyword: return "nature";
+        case TokenKind::NetResolutionKeyword: return "net_resolution";
+        case TokenKind::NoiseTableKeyword: return "noise_table";
+        case TokenKind::NoiseTableLogKeyword: return "noise_table_log";
+        case TokenKind::ParamSetKeyword: return "paramset";
+        case TokenKind::PotentialKeyword: return "potential";
+        case TokenKind::PowKeyword: return "pow";
+        case TokenKind::ResolveToKeyword: return "resolveto";
+        case TokenKind::SinKeyword: return "sin";
+        case TokenKind::SinhKeyword: return "sinh";
+        case TokenKind::SlewKeyword: return "slew";
+        case TokenKind::SplitKeyword: return "split";
+        case TokenKind::SqrtKeyword: return "sqrt";
+        case TokenKind::TanKeyword: return "tan";
+        case TokenKind::TanhKeyword: return "tanh";
+        case TokenKind::TimerKeyword: return "timer";
+        case TokenKind::TransitionKeyword: return "transition";
+        case TokenKind::UnitsKeyword: return "units";
+        case TokenKind::WRealKeyword: return "wreal";
+        case TokenKind::WhiteNoiseKeyword: return "white_noise";
+        case TokenKind::ZiNdKeyword: return "zi_nd";
+        case TokenKind::ZiNpKeyword: return "zi_np";
+        case TokenKind::ZiZdKeyword: return "zi_zd";
+        case TokenKind::ZiZpKeyword: return "zi_zp";
 
         // predefined system keywords
         case TokenKind::UnitSystemName: return "$unit";

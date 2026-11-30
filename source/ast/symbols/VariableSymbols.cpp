@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/symbols/VariableSymbols.h"
 
+#include "../VamsSupport.h"
+
 #include "slang/ast/ASTContext.h"
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
@@ -440,6 +442,7 @@ void NetSymbol::fromSyntax(const Scope& scope, const NetDeclarationSyntax& synta
                            SmallVectorBase<const NetSymbol*>& results) {
     auto& comp = scope.getCompilation();
     const NetType& netType = comp.getNetType(syntax.netType.kind);
+    checkVamsNetType(scope, syntax.netType);
 
     ExpansionHint expansionHint = ExpansionHint::None;
     switch (syntax.expansionHint.kind) {

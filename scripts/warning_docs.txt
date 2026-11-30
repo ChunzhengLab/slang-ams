@@ -2386,6 +2386,15 @@ Issued for redefining a macro name with a different body.
 `define FOO 2
 ```
 
+-Wundef-vams-macro
+Issued for an attempt to `undef one of the predefined Verilog-AMS macros
+(__VAMS_ENABLE__ or __VAMS_COMPACT_MODELING__) in Verilog-AMS source text.
+The directive has no effect on these macros.
+```
+`begin_keywords "VAMS-2023"
+`undef __VAMS_ENABLE__
+```
+
 -Wheader-guard
 Issued when a source file starts with an `ifndef that looks like a header guard
 but the immediately following `define uses a different macro name, possibly due

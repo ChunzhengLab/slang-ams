@@ -414,6 +414,14 @@ private:
     syntax::MemberSyntax* parseLibraryMember();
     syntax::FilePathSpecSyntax& parseFilePathSpec();
     syntax::LibraryDeclarationSyntax& parseLibraryDecl();
+
+    // Verilog-AMS (Parser_vams.cpp)
+    syntax::NatureDeclarationSyntax& parseNatureDeclaration(AttrList attributes);
+    syntax::NatureAttributeSyntax& parseNatureAttribute();
+    syntax::DisciplineDeclarationSyntax& parseDisciplineDeclaration(AttrList attributes);
+    syntax::DisciplineItemSyntax* parseDisciplineItem();
+    syntax::BranchDeclarationSyntax& parseBranchDeclaration(AttrList attributes);
+    syntax::PortBranchExpressionSyntax& parsePortBranchExpression();
     // clang-format on
 
     template<bool (*IsEnd)(TokenKind)>

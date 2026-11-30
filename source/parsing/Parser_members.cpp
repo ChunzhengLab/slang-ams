@@ -418,6 +418,14 @@ MemberSyntax* Parser::parseMemberImpl(AttrList attributes, SyntaxKind parentKind
         case TokenKind::ConfigKeyword:
             errorIfAttributes(attributes);
             return &parseConfigDeclaration(attributes);
+        case TokenKind::NatureKeyword:
+            errorIfAttributes(attributes);
+            return &parseNatureDeclaration(attributes);
+        case TokenKind::DisciplineKeyword:
+            errorIfAttributes(attributes);
+            return &parseDisciplineDeclaration(attributes);
+        case TokenKind::BranchKeyword:
+            return &parseBranchDeclaration(attributes);
         default:
             break;
     }

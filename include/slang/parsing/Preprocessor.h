@@ -223,6 +223,8 @@ private:
     Trivia handleEndCellDefineDirective(Token directive);
     Trivia handleDefaultDecayTimeDirective(Token directive);
     Trivia handleDefaultTriregStrengthDirective(Token directive);
+    Trivia handleDefaultDisciplineDirective(Token directive);
+    Trivia handleDefaultTransitionDirective(Token directive);
     Trivia createSimpleDirective(Token directive);
     std::pair<Trivia, Trivia> handlePragmaDirective(Token directive);
     std::pair<Trivia, Trivia> handleProtectedDirective(Token directive);
@@ -349,6 +351,7 @@ private:
                                SmallSet<const syntax::DefineDirectiveSyntax*, 8>& alreadyExpanded);
     void createBuiltInMacro(std::string_view name, int value, std::string_view valueStr = {},
                             bool builtIn = true);
+    void syncVamsMacros(KeywordVersion version);
     Token getLastConsumed() const { return lastConsumed; }
 
     static bool isSameMacro(const syntax::DefineDirectiveSyntax& left,
@@ -577,6 +580,10 @@ private:
     TokenKind expectedEndKind = TokenKind::Unknown;
     bool cellDefine = false;
     bool hasProtectedCode = false;
+
+    // Whether the predefined Verilog-AMS macros are currently in the macro table.
+    // They exist only while a Verilog-AMS keyword version is active.
+    bool vamsMacrosDefined = false;
 
     int designElementDepth = 0;
 

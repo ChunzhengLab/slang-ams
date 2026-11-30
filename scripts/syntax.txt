@@ -2272,6 +2272,13 @@ token time
 DefaultTriregStrengthDirective base=Directive
 token strength
 
+DefaultDisciplineDirective base=Directive
+token discipline
+token qualifier
+
+DefaultTransitionDirective base=Directive
+tokenlist transitionTime
+
 LineDirective base=Directive
 token lineNumber
 token fileName
@@ -2384,4 +2391,64 @@ token semi
 LibraryIncludeStatement base=Member
 token include
 FilePathSpec filePath
+token semi
+
+// ----- VERILOG-AMS -----
+
+NatureAttribute
+token name
+token equals
+Expression value
+token semi
+
+NatureParentClause
+token colon
+token name
+token dot
+token potentialOrFlow
+
+NatureDeclaration base=Member
+token keyword
+token name
+NatureParentClause? parent
+token semi
+list<NatureAttribute> items
+token endKeyword
+
+DisciplineItem final=false
+empty
+
+NatureBinding base=DisciplineItem
+token potentialOrFlow
+token nature
+token semi
+
+DisciplineDomainBinding base=DisciplineItem
+token domain
+token discreteOrContinuous
+token semi
+
+NatureAttributeOverride base=DisciplineItem
+token potentialOrFlow
+token dot
+NatureAttribute attribute
+
+DisciplineDeclaration base=Member
+token keyword
+token name
+token semi
+list<DisciplineItem> items
+token endKeyword
+
+PortBranchExpression base=PrimaryExpression
+token openAngle
+Name port
+token closeAngle
+
+BranchDeclaration base=Member
+token keyword
+token openParen
+separated_list<Expression> terminals
+token closeParen
+separated_list<Declarator> declarators
 token semi

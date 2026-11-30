@@ -1431,6 +1431,8 @@ static constexpr auto IgnoredSyntaxKinds = {
     SyntaxKind::UnconnectedDriveDirective,
     SyntaxKind::DefaultDecayTimeDirective,
     SyntaxKind::DefaultTriregStrengthDirective,
+    SyntaxKind::DefaultDisciplineDirective,
+    SyntaxKind::DefaultTransitionDirective,
     SyntaxKind::LineDirective,
     SyntaxKind::UndefDirective,
     SyntaxKind::BeginKeywordsDirective,
@@ -1526,6 +1528,23 @@ TEST_CASE("Visit all file") {
 
     flat_hash_set<SyntaxKind> syntaxKinds = IgnoredSyntaxKinds;
     (*tree)->root().visit(makeSyntaxVisitor([&](auto& v, const auto& node) {
+        syntaxKinds.insert(node.kind);
+        v.visitDefault(node);
+    }));
+
+    // Verilog-AMS syntax only exists under the AMS keyword set, so it lives in
+    // a separate file (mapped to VAMS-2023 by its extension).
+    fs::path vamsPath = findTestDir();
+    vamsPath /= "../../regression/all.vams";
+    auto vamsOptions = options;
+    auto vamsPPOptions = vamsOptions.getOrDefault<PreprocessorOptions>();
+    vamsPPOptions.keywordMapping = {{".../*.vams", KeywordVersion::vams_2023}};
+    vamsOptions.set(vamsPPOptions);
+    auto vamsTree = SyntaxTree::fromFile(vamsPath.string(), SyntaxTree::getDefaultSourceManager(),
+                                         vamsOptions);
+    REQUIRE(vamsTree);
+    CHECK(report((*vamsTree)->diagnostics()) == "");
+    (*vamsTree)->root().visit(makeSyntaxVisitor([&](auto& v, const auto& node) {
         syntaxKinds.insert(node.kind);
         v.visitDefault(node);
     }));
