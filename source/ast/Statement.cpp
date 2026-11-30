@@ -114,6 +114,9 @@ const Statement& Statement::bind(const StatementSyntax& syntax, const ASTContext
                                  StatementContext& stmtCtx, bool inList, bool labelHandled) {
     auto& comp = context.getCompilation();
 
+    if (!labelHandled && !vams::checkAnalogStatement(syntax, context))
+        return badStmt(comp, nullptr);
+
     if (!labelHandled && hasSimpleLabel(syntax)) {
         auto block = stmtCtx.tryGetBlock(context, syntax);
         SLANG_ASSERT(block);

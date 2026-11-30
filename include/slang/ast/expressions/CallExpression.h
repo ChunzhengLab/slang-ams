@@ -123,6 +123,10 @@ public:
                                 const syntax::ArgumentListSyntax* argSyntax, SourceRange range,
                                 const ASTContext& context);
 
+    static Expression& fromVamsBuiltin(const SystemSubroutine& subroutine,
+                                       const syntax::ArgumentListSyntax* arguments,
+                                       SourceRange range, const ASTContext& context);
+
     static Expression& fromSystemMethod(
         Compilation& compilation, const Expression& expr,
         const LookupResult::MemberSelector& selector,
@@ -179,7 +183,8 @@ private:
         Compilation& compilation, const SystemSubroutine& subroutine, const Expression* firstArg,
         const syntax::InvocationExpressionSyntax* syntax,
         const syntax::ArrayOrRandomizeMethodExpressionSyntax* withClause, SourceRange range,
-        const ASTContext& context, const Scope* randomizeScope = nullptr);
+        const ASTContext& context, const Scope* randomizeScope = nullptr,
+        const syntax::ArgumentListSyntax* arguments = nullptr);
 
     static bool checkConstant(EvalContext& context, const SubroutineSymbol& subroutine,
                               SourceRange range);

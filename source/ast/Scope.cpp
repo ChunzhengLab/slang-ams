@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/Scope.h"
 
+#include "vams/VamsElaboration.h"
+
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Expression.h"
 #include "slang/ast/symbols/BlockSymbols.h"
@@ -311,8 +313,10 @@ void Scope::addMembers(const SyntaxNode& syntax) {
         case SyntaxKind::NetDeclaration: {
             SmallVector<const NetSymbol*> nets;
             NetSymbol::fromSyntax(*this, syntax.as<NetDeclarationSyntax>(), nets);
-            for (auto net : nets)
-                addMember(*net);
+            for (auto net : nets) {
+                if (!vams::mergeNetDeclaration(*this, *net))
+                    addMember(*net);
+            }
             break;
         }
         case SyntaxKind::CheckerDataDeclaration: {
@@ -1075,6 +1079,10 @@ void Scope::elaborate() const {
                         nonAnsiPortDecls.push_back({&node, symbol});
                     break;
                 default:
+                    if (auto alias = vams::elaborateParameterAlias(*this, node)) {
+                        auto members = {alias};
+                        insertMembers(members, symbol);
+                    }
                     break;
             }
         }
@@ -1359,7 +1367,9 @@ void Scope::elaborate() const {
                 break;
             }
             default:
-                SLANG_UNREACHABLE;
+                if (!vams::isParameterAlias(member.node.kind))
+                    SLANG_UNREACHABLE;
+                break;
         }
 
         // Unlink the deferred member from the list. We don't need it anymore.
@@ -1465,6 +1475,18 @@ void Scope::handleDataDeclaration(
             currScope = sym.getParentScope();
         } while (currScope);
 
+        return;
+    }
+
+    // A Verilog-AMS discipline in place of the type also declares nets [VAMS 3.6.3].
+    SmallVector<const NetSymbol*> nets;
+    if (vams::addDisciplineNets(*this, syntax, symbol, nets)) {
+        SmallVector<const NetSymbol*> newNets;
+        for (auto net : nets) {
+            if (!vams::mergeNetDeclaration(*this, *net))
+                newNets.push_back(net);
+        }
+        insertMembers(newNets);
         return;
     }
 
@@ -1762,6 +1784,8 @@ static size_t countMembers(const SyntaxNode& syntax) {
         case SyntaxKind::NetAlias:
             return 2;
         default:
+            if (vams::isParameterAlias(syntax.kind))
+                return 1;
             SLANG_UNREACHABLE;
     }
 }

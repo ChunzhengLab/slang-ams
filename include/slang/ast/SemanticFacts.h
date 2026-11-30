@@ -34,7 +34,9 @@ SLANG_ENUM(Visibility, VISIBILITY)
 SLANG_ENUM(ArgumentDirection, DIRECTION)
 #undef DIRECTION
 
-#define BLOCK(x) x(Initial) x(Final) x(Always) x(AlwaysComb) x(AlwaysLatch) x(AlwaysFF)
+#define BLOCK(x)                                                                     \
+    x(Initial) x(Final) x(Always) x(AlwaysComb) x(AlwaysLatch) x(AlwaysFF) x(Analog) \
+        x(AnalogInitial)
 SLANG_ENUM(ProceduralBlockKind, BLOCK)
 #undef BLOCK
 

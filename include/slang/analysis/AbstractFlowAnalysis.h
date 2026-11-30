@@ -201,6 +201,7 @@ protected:
     void visitStmt(const ExpressionStatement& stmt) { visit(stmt.expr); }
     void visitStmt(const TimedStatement& stmt) { visit(stmt.stmt); }
     void visitStmt(const EventTriggerStatement& stmt) { visit(stmt.target); }
+    void visitStmt(const ContributionStatement& stmt) { stmt.visitExprs(DERIVED); }
     void visitStmt(const ProceduralAssignStatement& stmt) { visit(stmt.assignment); }
     void visitStmt(const ProceduralDeassignStatement& stmt) { visit(stmt.lvalue); }
 
@@ -1033,7 +1034,8 @@ protected:
                          SimpleAssignmentPatternExpression, StructuredAssignmentPatternExpression,
                          ReplicatedAssignmentPatternExpression, ValueRangeExpression,
                          DistExpression, NewArrayExpression, NewClassExpression,
-                         NewCovergroupExpression, CopyClassExpression, TaggedUnionExpression>)
+                         NewCovergroupExpression, CopyClassExpression, TaggedUnionExpression,
+                         BranchAccessExpression, NatureAttributeExpression>)
     void visitExpr(const T& expr) {
         expr.visitExprs(DERIVED);
     }

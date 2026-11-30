@@ -282,21 +282,15 @@ endmodule
     CHECK(SyntaxPrinter::printFile(*tree) == text);
 }
 
-TEST_CASE("VAMS declarations are reported as not yet supported") {
-    // These parse but have no semantics yet; make sure they are flagged
-    // rather than silently accepted.
+TEST_CASE("VAMS wreal nets are reported as not yet supported") {
     auto codes = compileCodes(parseVams(R"(
-nature Voltage; access = V; endnature
-discipline electrical; potential Voltage; enddiscipline
 module m;
     wreal w;
-    ground gnd;
-    branch (gnd) b;
 endmodule
 module ports(input wreal i);
 endmodule
 )"));
-    CHECK(std::ranges::count(codes, diag::VamsNotYetSupported) == 6);
+    CHECK(codes == std::vector<DiagCode>{diag::VamsNotYetSupported, diag::VamsNotYetSupported});
 }
 
 TEST_CASE("VAMS paramset declarations") {

@@ -25,6 +25,11 @@ ParameterBuilder::ParameterBuilder(const Scope& scope, std::string_view definiti
     scope(scope), definitionName(definitionName), parameterDecls(parameterDecls) {
 }
 
+ParameterBuilder::ParameterBuilder(const Scope& scope, const DefinitionSymbol& definition) :
+    ParameterBuilder(scope, definition.name, definition.parameters) {
+    this->definition = &definition;
+}
+
 void ParameterBuilder::setAssignments(const ParameterValueAssignmentSyntax& syntax,
                                       bool isFromConfig) {
     // Special case for config param assignments: if the assignment
@@ -57,7 +62,7 @@ void ParameterBuilder::setAssignments(const ParameterValueAssignmentSyntax& synt
             orderedParams.push_back(&paramBase->as<OrderedParamAssignmentSyntax>());
         else {
             auto& nas = paramBase->as<NamedParamAssignmentSyntax>();
-            auto name = nas.name.valueText();
+            auto name = vams::canonicalParameterName(definition, nas.name.valueText());
             if (!name.empty()) {
                 auto pair = namedParams.emplace(name, std::make_pair(&nas, false));
                 if (!pair.second) {
@@ -251,7 +256,6 @@ const ParameterSymbolBase& ParameterBuilder::createParam(
 
             param->setDeclaredType(*decl.valueSyntax->type);
             param->setFromDeclarator(*decl.valueDecl);
-            vams::checkValueRanges(newScope, *decl.valueDecl);
         }
 
         if (newInitializer) {

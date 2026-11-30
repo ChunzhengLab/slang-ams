@@ -1,0 +1,112 @@
+// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-License-Identifier: MIT
+
+#include "VamsTest.h"
+
+#include "slang/ast/symbols/CompilationUnitSymbols.h"
+#include "slang/ast/symbols/InstanceSymbols.h"
+#include "slang/ast/symbols/PortSymbols.h"
+#include "slang/ast/symbols/VariableSymbols.h"
+#include "slang/ast/types/Type.h"
+#include "slang/ast/vams/VamsSymbols.h"
+
+using namespace slang::ast;
+
+TEST_CASE("VAMS standard disciplines across compilation units") {
+    Bag options;
+    PreprocessorOptions pp;
+    pp.keywordMapping = {{".../*.vams", KeywordVersion::vams_2023}};
+    options.set(pp);
+    auto header = SyntaxTree::fromFile((fs::path(findTestDir()) / "../disciplines.vams").string(),
+                                       SyntaxTree::getDefaultSourceManager(), options);
+    REQUIRE(header);
+
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module m(p, n);
+    inout p, n;
+    electrical p, n;
+    wire w;
+    electrical w;
+    electrical [5:3] bus;
+    ground electrical gnd;
+    electrical gnd2;
+    ground gnd2;
+    branch (bus, p) vectorBranch;
+    branch (bus[3], n) selected;
+    branch (<p>) portBranch;
+endmodule
+module ansi(inout electrical [2:0] a, b);
+    branch (a, b) vectorBranch;
+endmodule
+)"));
+    compilation.addSyntaxTree(*header);
+    NO_COMPILATION_ERRORS;
+
+    auto global = compilation.getVamsGlobal("electrical");
+    REQUIRE(global);
+    auto& electrical = global->as<DisciplineSymbol>();
+    REQUIRE(electrical.getNature(PotentialOrFlow::Potential));
+    CHECK(electrical.getNature(PotentialOrFlow::Potential)->getAccessFunctionName() == "V");
+    REQUIRE(electrical.getNature(PotentialOrFlow::Flow));
+    CHECK(electrical.getNature(PotentialOrFlow::Flow)->getAccessFunctionName() == "I");
+
+    auto& m = compilation.getRoot().find<InstanceSymbol>("m").body;
+    for (auto name : {"p", "n", "w", "bus", "gnd", "gnd2"})
+        CHECK(m.find<NetSymbol>(name).discipline == &electrical);
+    CHECK(m.find<NetSymbol>("w").getType().isFloating());
+    CHECK(m.find<NetSymbol>("bus").getType().getFixedRange() == ConstantRange(5, 3));
+    CHECK(vams::isGround(m.find<NetSymbol>("gnd")));
+    CHECK(vams::isGround(m.find<NetSymbol>("gnd2")));
+    CHECK(m.find<BranchSymbol>("vectorBranch").getRange() == ConstantRange(0, 2));
+    CHECK_FALSE(m.find<BranchSymbol>("selected").getRange());
+    CHECK(m.find<BranchSymbol>("portBranch").getPort() == m.findPort("p"));
+
+    auto& ansi = compilation.getRoot().find<InstanceSymbol>("ansi").body;
+    CHECK(ansi.find<NetSymbol>("b").discipline == &electrical);
+    CHECK(ansi.find<BranchSymbol>("vectorBranch").getRange() == ConstantRange(0, 2));
+}
+
+TEST_CASE("VAMS nature inheritance and invalid declarations") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+nature Voltage;
+    units = "V";
+    access = V;
+    abstol = 1u;
+endnature
+discipline electrical;
+    potential Voltage;
+    potential.abstol = 2u;
+enddiscipline
+nature Precise : electrical.potential;
+    scale = 3.0;
+endnature
+discipline invalidBinding;
+    flow electrical;
+enddiscipline
+discipline invalidOverride;
+    potential Voltage;
+    potential.nonexistent = 1;
+enddiscipline
+nature Missing;
+    units = "V";
+    abstol = 1u;
+endnature
+)"));
+    compilation.addSyntaxTree(parseVams("discipline electrical; enddiscipline"));
+    auto& diags = compilation.getAllDiagnostics();
+    CHECK(std::ranges::count(diags, diag::NotANature, &Diagnostic::code) == 1);
+    CHECK(std::ranges::count(diags, diag::UnknownNatureAttribute, &Diagnostic::code) == 1);
+    CHECK(std::ranges::count(diags, diag::MissingNatureAttribute, &Diagnostic::code) == 1);
+    CHECK(std::ranges::count(diags, diag::Redefinition, &Diagnostic::code) == 1);
+
+    auto global = compilation.getVamsGlobal("Precise");
+    REQUIRE(global);
+    auto& precise = global->as<NatureSymbol>();
+    CHECK(precise.getAccessFunctionName() == "V");
+    REQUIRE(precise.findAttribute("abstol"));
+    CHECK(precise.findAttribute("abstol")->getValue().real() == 2e-6);
+    REQUIRE(precise.findAttribute("scale"));
+    CHECK(precise.findAttribute("scale")->getValue().real() == 3.0);
+}

@@ -36,6 +36,7 @@
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/ast/types/NetType.h"
+#include "slang/ast/vams/VamsAccess.h"
 #include "slang/util/TypeTraits.h"
 
 namespace slang::ast {
@@ -280,6 +281,9 @@ decltype(auto) Symbol::visit(TVisitor&& visitor, Args&&... args) const {
         SYMBOL(AnonymousProgram);
         SYMBOL(NetAlias);
         SYMBOL(ConfigBlock);
+        SYMBOL(Nature);
+        SYMBOL(Discipline);
+        SYMBOL(Branch);
         TYPE(PredefinedIntegerType);
         TYPE(ScalarType);
         TYPE(FloatingType);
@@ -353,6 +357,7 @@ decltype(auto) Statement::visit(TVisitor&& visitor, Args&&... args) const {
         CASE(RandCase, RandCaseStatement);
         CASE(RandSequence, RandSequenceStatement);
         CASE(ProceduralChecker, ProceduralCheckerStatement);
+        CASE(Contribution, ContributionStatement);
     }
 #undef CASE
     // clang-format on
@@ -430,6 +435,8 @@ decltype(auto) Expression::visitExpression(TExpression* expr, TVisitor&& visitor
         CASE(ClockingEvent, ClockingEventExpression);
         CASE(AssertionInstance, AssertionInstanceExpression);
         CASE(TaggedUnion, TaggedUnionExpression);
+        CASE(BranchAccess, BranchAccessExpression);
+        CASE(NatureAttribute, NatureAttributeExpression);
     }
 #undef CASE
     // clang-format on

@@ -45,6 +45,8 @@ using namespace syntax;
 
 TimingControl& TimingControl::bind(const TimingControlSyntax& syntax, const ASTContext& context) {
     auto& comp = context.getCompilation();
+    if (!vams::checkAnalogTiming(syntax, context))
+        return badCtrl(comp, nullptr);
     if ((context.flags.has(ASTFlags::Function | ASTFlags::Final) || context.inAlwaysCombLatch()) &&
         !context.flags.has(ASTFlags::NonBlockingTimingControl)) {
         context.addDiag(diag::TimingInFuncNotAllowed, syntax.sourceRange());

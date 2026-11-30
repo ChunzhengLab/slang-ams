@@ -88,6 +88,11 @@ public:
     std::span<const StatementBlockSymbol* const> getBlocks() const { return blocks; }
     void serializeTo(ASTSerializer& serializer) const;
 
+    bool isAnalog() const {
+        return procedureKind == ProceduralBlockKind::Analog ||
+               procedureKind == ProceduralBlockKind::AnalogInitial;
+    }
+
     bool isSingleDriverBlock() const {
         return procedureKind == ProceduralBlockKind::AlwaysComb ||
                procedureKind == ProceduralBlockKind::AlwaysLatch ||
@@ -102,6 +107,8 @@ public:
 
     static ProceduralBlockSymbol& fromSyntax(Scope& scope,
                                              const syntax::ConcurrentAssertionMemberSyntax& syntax);
+
+    static ProceduralBlockSymbol& fromSyntax(Scope& scope, const syntax::AnalogBlockSyntax& syntax);
 
     static bool isKind(SymbolKind kind) { return kind == SymbolKind::ProceduralBlock; }
 

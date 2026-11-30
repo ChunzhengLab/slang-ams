@@ -40,6 +40,11 @@ namespace slang::ast {
 using namespace parsing;
 using namespace syntax;
 
+void TransparentMemberSymbol::serializeTo(ASTSerializer& serializer) const {
+    if (name != wrapped.name)
+        serializer.writeLink("target", wrapped);
+}
+
 EmptyMemberSymbol& EmptyMemberSymbol::fromSyntax(Compilation& compilation, const Scope& scope,
                                                  const EmptyMemberSyntax& syntax) {
     auto result = compilation.emplace<EmptyMemberSymbol>(syntax.semi.location());

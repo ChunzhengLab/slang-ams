@@ -15,6 +15,8 @@ using namespace parsing;
 bool SyntaxFacts::isAnalogBuiltinFunction(TokenKind kind) {
     switch (kind) {
         // analog_built_in_function_name [A.8.2]
+        case TokenKind::PotentialKeyword:
+        case TokenKind::FlowKeyword:
         case TokenKind::LnKeyword:
         case TokenKind::Ln1pKeyword:
         case TokenKind::LogKeyword:

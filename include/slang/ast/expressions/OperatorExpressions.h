@@ -109,7 +109,7 @@ public:
 
     static Expression& fromComponents(Expression& lhs, Expression& rhs, BinaryOperator op,
                                       SourceRange opRange, SourceRange sourceRange,
-                                      const ASTContext& context);
+                                      const ASTContext& context, bool allowRealMod = false);
 
     static void analyzeOpTypes(const Type& clt, const Type& crt, const Type& originalLt,
                                const Type& originalRt, const Expression& lhs, const Expression& rhs,

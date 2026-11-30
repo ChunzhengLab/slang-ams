@@ -20,6 +20,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+STANDARD_DISCIPLINES = '`include "disciplines.vams"\n'
+
 SNIPPETS = [
     (
         "nature decl",
@@ -27,18 +29,36 @@ SNIPPETS = [
     ),
     (
         "discipline decl",
-        "discipline electrical;\n potential Voltage;\n flow Current;\nenddiscipline",
+        STANDARD_DISCIPLINES
+        + "discipline custom_electrical;\n potential Voltage;\n flow Current;\nenddiscipline",
     ),
-    ("net discipline decl", "module m(a,b); inout a,b; electrical a,b; endmodule"),
-    ("vector discipline decl", "module m; electrical [3:0] bus; endmodule"),
+    (
+        "net discipline decl",
+        STANDARD_DISCIPLINES + "module m(a,b); inout a,b; electrical a,b; endmodule",
+    ),
+    (
+        "vector discipline decl",
+        STANDARD_DISCIPLINES + "module m; electrical [3:0] bus; endmodule",
+    ),
     (
         "ANSI port w/ discipline",
-        "module m(inout electrical a, inout electrical b); endmodule",
+        STANDARD_DISCIPLINES
+        + "module m(inout electrical a, inout electrical b); endmodule",
     ),
-    ("wire + discipline redeclare", "module m; wire a; electrical a; endmodule"),
+    (
+        "wire + discipline redeclare",
+        STANDARD_DISCIPLINES + "module m; wire a; electrical a; endmodule",
+    ),
     ("wreal net", "module m; wreal w; endmodule"),
-    ("ground decl", "module m; wire gnd; ground gnd; endmodule"),
-    ("branch decl", "module m(a,b); inout a,b; branch (a,b) br; endmodule"),
+    (
+        "ground decl",
+        STANDARD_DISCIPLINES + "module m; electrical gnd; ground gnd; endmodule",
+    ),
+    (
+        "branch decl",
+        STANDARD_DISCIPLINES
+        + "module m(a,b); inout a,b; electrical a,b; branch (a,b) br; endmodule",
+    ),
     ("scale factor 1.5k", "module m; real x; initial x = 1.5k; endmodule"),
     ("scale factor 10n", "module m; real x; initial x = 10n; endmodule"),
     ("scale factor 1M + 3f", "module m; real x; initial x = 1M + 3f; endmodule"),
@@ -63,19 +83,23 @@ SNIPPETS = [
     ),
     (
         "contribution <+",
-        "module m(a,b); inout a,b; electrical a,b; real r; analog V(a,b) <+ r; endmodule",
+        STANDARD_DISCIPLINES
+        + "module m(a,b); inout a,b; electrical a,b; real r; analog V(a,b) <+ r; endmodule",
     ),
     (
         "indirect branch assignment",
-        "module m(a,b); inout a,b; electrical a,b; analog V(a) : V(a,b) == 0; endmodule",
+        STANDARD_DISCIPLINES
+        + "module m(a,b); inout a,b; electrical a,b; analog V(a) : V(a,b) == 0; endmodule",
     ),
     (
         "access fn V(a,b)",
-        "module m(a,b); inout a,b; electrical a,b; real x; analog x = V(a,b); endmodule",
+        STANDARD_DISCIPLINES
+        + "module m(a,b); inout a,b; electrical a,b; real x; analog x = V(a,b); endmodule",
     ),
     (
         "port probe I(<a>)",
-        "module m(a); inout a; electrical a; real x; analog x = I(<a>); endmodule",
+        STANDARD_DISCIPLINES
+        + "module m(a); inout a; electrical a; real x; analog x = I(<a>); endmodule",
     ),
     ("ddt()/idt()", "module m; real x, y; analog x = ddt(y) + idt(y, 0); endmodule"),
     (
@@ -120,7 +144,8 @@ SNIPPETS = [
     ("connectmodule", "connectmodule a2d(i, o); input i; output o; endmodule"),
     (
         "net.potential.abstol",
-        "module m(a); inout a; electrical a; real x; analog x = a.potential.abstol; endmodule",
+        STANDARD_DISCIPLINES
+        + "module m(a); inout a; electrical a; real x; analog x = a.potential.abstol; endmodule",
     ),
     (
         "genvar for in analog",
@@ -130,7 +155,12 @@ SNIPPETS = [
         "attributes (* desc *)",
         'module m; (* desc="res", units="Ohm" *) parameter real r = 1.0; endmodule',
     ),
-    ("hierarchical V(inst.n)", "module m; real x; analog x = V(top.n1); endmodule"),
+    (
+        "hierarchical V(inst.n)",
+        STANDARD_DISCIPLINES
+        + "module child; electrical n; endmodule\n"
+        + "module m; child inst(); real x; analog x = V(inst.n); endmodule",
+    ),
 ]
 
 
@@ -142,8 +172,16 @@ def first_error(output):
 
 
 def run(slang, path, *extra):
+    include = Path(__file__).resolve().parent / "include"
     proc = subprocess.run(
-        [slang, str(path), "--error-limit=1", "--color-diagnostics=false", *extra],
+        [
+            slang,
+            str(path),
+            f"-I{include}",
+            "--error-limit=1",
+            "--color-diagnostics=false",
+            *extra,
+        ],
         capture_output=True,
         text=True,
         check=False,

@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/expressions/CallExpression.h"
 
+#include "../vams/VamsElaboration.h"
+
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Constraints.h"
 #include "slang/ast/EvalContext.h"
@@ -83,6 +85,8 @@ Expression& CallExpression::fromLookup(Compilation& compilation, const Subroutin
     // If we're being called through a class handle (thisClass is non-null) that's fine,
     // otherwise we need to be called by a non-static member within the same class.
     auto sub = std::get<0>(subroutine);
+    if (!vams::checkAnalogCall(*sub, context, range))
+        return badExpr(compilation, nullptr);
     SLANG_ASSERT(sub->getParentScope());
     auto& subroutineParent = sub->getParentScope()->asSymbol();
     if (!sub->flags.has(MethodFlags::Static) && !thisClass &&
@@ -520,12 +524,21 @@ static const Expression* bindIteratorExpr(Compilation& compilation, std::string_
     return &Expression::bind(exprSyntax, iterCtx);
 }
 
+Expression& CallExpression::fromVamsBuiltin(const SystemSubroutine& subroutine,
+                                            const ArgumentListSyntax* arguments, SourceRange range,
+                                            const ASTContext& context) {
+    return createSystemCall(context.getCompilation(), subroutine, nullptr, nullptr, nullptr, range,
+                            context, nullptr, arguments);
+}
+
 Expression& CallExpression::createSystemCall(
     Compilation& compilation, const SystemSubroutine& subroutine, const Expression* firstArg,
     const InvocationExpressionSyntax* syntax,
     const ArrayOrRandomizeMethodExpressionSyntax* withClause, SourceRange range,
-    const ASTContext& context, const Scope* randomizeScope) {
+    const ASTContext& context, const Scope* randomizeScope, const ArgumentListSyntax* arguments) {
 
+    if (syntax)
+        arguments = syntax->arguments;
     SystemCallInfo callInfo{&subroutine, context.scope, {}};
     SmallVector<const Expression*> buffer;
     if (firstArg)
@@ -623,8 +636,8 @@ Expression& CallExpression::createSystemCall(
         }
 
         // Bind arguments as we would for any ordinary method.
-        if (syntax && syntax->arguments) {
-            auto actualArgs = syntax->arguments->parameters;
+        if (arguments) {
+            auto actualArgs = arguments->parameters;
             for (size_t i = 0; i < actualArgs.size(); i++) {
                 size_t index = i + (firstArg ? 1 : 0);
                 switch (actualArgs[i]->kind) {

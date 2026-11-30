@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/Expression.h"
 
+#include "vams/VamsElaboration.h"
+
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
@@ -889,6 +891,7 @@ Expression& Expression::create(Compilation& compilation, const ExpressionSyntax&
         case SyntaxKind::MultiplyExpression:
         case SyntaxKind::DivideExpression:
         case SyntaxKind::ModExpression:
+        case SyntaxKind::VamsModExpression:
         case SyntaxKind::BinaryAndExpression:
         case SyntaxKind::BinaryOrExpression:
         case SyntaxKind::BinaryXorExpression:
@@ -1146,6 +1149,10 @@ Expression& Expression::bindName(Compilation& comp, const NameSyntax& syntax,
     // Normal name lookup and resolution.
     LookupResult result;
     Lookup::name(syntax, context, flags, result);
+    if (!result.found && !result.systemSubroutine && !withClause) {
+        if (auto call = vams::bindMissingCall(syntax, invocation, context))
+            return *call;
+    }
     result.reportDiags(context);
 
     if (result.systemSubroutine) {
@@ -1183,7 +1190,7 @@ Expression& Expression::bindLookupResult(Compilation& comp, LookupResult& result
                                          const ArrayOrRandomizeMethodExpressionSyntax* withClause,
                                          const ASTContext& context, Expression* accessViaExpr) {
     const Symbol* symbol = result.found;
-    if (!symbol)
+    if (!symbol || !vams::checkAnalogVariable(*symbol, context, result.nameRange))
         return badExpr(comp, nullptr);
 
     auto errorIfInvoke = [&]() {

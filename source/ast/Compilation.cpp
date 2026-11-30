@@ -173,6 +173,9 @@ Compilation::Compilation(const Bag& options, const SourceLibrary* defaultLib) :
     MAKE_NETTYPE(Supply1);
     MAKE_NETTYPE(UWire);
     MAKE_NETTYPE(Interconnect);
+    // A Verilog-AMS ground net [VAMS 3.6.4] otherwise behaves like a wire.
+    knownNetTypes[TokenKind::GroundKeyword] = std::make_unique<NetType>(
+        NetType::Wire, LexerFacts::getTokenKindText(TokenKind::GroundKeyword), *logicType);
 
     knownNetTypes[TokenKind::Unknown] = std::make_unique<NetType>(NetType::Unknown, "<error>",
                                                                   *logicType);

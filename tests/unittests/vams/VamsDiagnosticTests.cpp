@@ -1,0 +1,238 @@
+// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-License-Identifier: MIT
+
+// One counterexample per Verilog-AMS semantic rule: each source must produce
+// exactly the listed errors, which also guards against cascading diagnostics.
+
+#include "VamsTest.h"
+
+#include "slang/ast/ASTVisitor.h"
+#include "slang/ast/EvalContext.h"
+
+using namespace slang::ast;
+
+namespace {
+
+constexpr std::string_view declarations = R"(
+nature Voltage; units = "V"; access = V; abstol = 1u; endnature
+nature Current; units = "A"; access = I; abstol = 1p; endnature
+nature Temperature; units = "K"; access = Temp; abstol = 1m; endnature
+discipline electrical; potential Voltage; flow Current; enddiscipline
+discipline voltage; potential Voltage; enddiscipline
+discipline thermal; potential Temperature; enddiscipline
+)";
+
+std::vector<DiagCode> errorCodes(std::string_view source) {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, source)));
+
+    std::vector<DiagCode> codes;
+    for (auto& diag : compilation.getAllDiagnostics()) {
+        if (diag.isError())
+            codes.push_back(diag.code);
+    }
+    return codes;
+}
+
+struct Counterexample {
+    std::string_view rule;
+    std::string_view source;
+    std::vector<DiagCode> expected;
+};
+
+void checkAll(std::span<const Counterexample> cases) {
+    for (auto& c : cases) {
+        INFO(c.rule << ":\n" << c.source);
+        CHECK(errorCodes(c.source) == c.expected);
+    }
+}
+
+} // namespace
+
+TEST_CASE("VAMS nature and discipline rules") {
+    const Counterexample cases[] = {
+        {"a discipline binds natures [3.6.2.1]",
+         "discipline d; potential electrical; enddiscipline",
+         {diag::NotANature}},
+        {"a nature derives from discipline.potential or .flow [3.6.2.6]",
+         "nature N : Voltage.potential; endnature",
+         {diag::NotADiscipline}},
+        {"the discipline binds the quantity a nature derives from [3.6.2.6]",
+         "nature N : voltage.flow; endnature",
+         {diag::DisciplineLacksNature}},
+        {"derivation is acyclic [3.6.1.1]",
+         "discipline d; potential A; enddiscipline\nnature A : d.potential; endnature",
+         {diag::RecursiveNatureDerivation}},
+        {"a base nature has abstol, access and units [3.6.1.2]",
+         R"(nature N; units = "X"; access = Nx; endnature)",
+         {diag::MissingNatureAttribute}},
+        {"attribute names are unique within a nature [3.6.1.3]",
+         R"(nature N; units = "X"; access = Nx; abstol = 1; abstol = 2; endnature)",
+         {diag::DuplicateNatureAttribute}},
+        {"a derived nature inherits its units [3.6.1.2]",
+         R"(nature N : Voltage; units = "mV"; endnature)",
+         {diag::InheritedNatureAttribute}},
+        {"units is a string [3.6.1.2]",
+         "nature N; units = 1; access = Nx; abstol = 1; endnature",
+         {diag::InvalidNatureAttribute}},
+        {"a derived ddt_nature is related to the parent's [3.6.1.2]",
+         "nature N : Voltage; ddt_nature = Current; endnature",
+         {diag::UnrelatedNatureAttribute}},
+        {"base natures have distinct access functions [3.13.2]",
+         R"(nature N; units = "X"; access = V; abstol = 1; endnature)",
+         {diag::DuplicateNatureAccess}},
+        {"a discipline overrides attributes its nature has [3.6.2.5]",
+         "discipline d; potential Voltage; potential.foo = 1; enddiscipline",
+         {diag::UnknownNatureAttribute}},
+        {"a discipline binds each quantity once [3.6.2.1]",
+         "discipline d; potential Voltage; potential Voltage; enddiscipline",
+         {diag::DuplicateDisciplineBinding}},
+        {"potential and flow natures differ [3.6.2.1]",
+         "discipline d; potential Voltage; flow Voltage; enddiscipline",
+         {diag::SameNatureForPotentialAndFlow}},
+        {"a discrete discipline binds no natures [3.6.2.2]",
+         "discipline d; domain discrete; potential Voltage; enddiscipline",
+         {diag::DiscreteDomainWithNatures}},
+    };
+    checkAll(cases);
+}
+
+TEST_CASE("VAMS net and branch rules") {
+    const Counterexample cases[] = {
+        {"a net has one discipline [3.10]",
+         "module m; electrical a; voltage a; endmodule",
+         {diag::RedeclaredNetDiscipline}},
+        {"ground has a continuous discipline [3.6.4]",
+         "module m; ground g; endmodule",
+         {diag::GroundWithoutContinuousDiscipline}},
+        {"a branch has one or two terminals [3.12]",
+         "module m; electrical a, b, c; branch (a, b, c) br; endmodule",
+         {diag::TooManyBranchTerminals}},
+        {"branch terminals are nets [3.12]",
+         "module m; real r; branch (r) br; endmodule",
+         {diag::InvalidBranchTerminal}},
+        {"branch terminals have disciplines [3.12]",
+         "module m; wire w; branch (w) br; endmodule",
+         {diag::BranchTerminalWithoutDiscipline}},
+        {"branch terminals have compatible disciplines [3.11.1]",
+         "module m; electrical a; thermal t; branch (a, t) br; endmodule",
+         {diag::IncompatibleBranchTerminals}},
+        {"vector terminals have the same width [3.12]",
+         "module m; electrical [3:0] b4; electrical [1:0] b2; branch (b4, b2) br; endmodule",
+         {diag::BranchTerminalWidthMismatch}},
+        {"a vector branch range matches its terminals [3.12]",
+         "module m; electrical [3:0] b4; branch (b4) br[0:1]; endmodule",
+         {diag::BranchRangeWidthMismatch}},
+        {"a port branch names a port [3.12.1]",
+         "module m; electrical n; branch (<n>) pb; endmodule",
+         {diag::PortBranchNotAPort}},
+    };
+    checkAll(cases);
+}
+
+TEST_CASE("VAMS access function and contribution rules") {
+    const Counterexample cases[] = {
+        {"the access function matches the discipline [4.4]",
+         "module m; voltage a; real x; analog x = I(a); endmodule",
+         {diag::UnknownAnalogAccess}},
+        {"an access takes a branch or one or two nets [5.4.1]",
+         "module m; electrical a, b, c; real x; analog x = V(a, b, c); endmodule",
+         {diag::BadAnalogAccessArguments}},
+        {"a bus is accessed one element at a time [4.4]",
+         "module m; electrical [3:0] bus; real x; analog x = V(bus); endmodule",
+         {diag::InvalidAnalogAccessIndex}},
+        {"a hierarchical branch names an instance [5.4.1]",
+         "module m; electrical a; real x; analog x = V(a.branch(a)); endmodule",
+         {diag::InvalidBranchInstance}},
+        {"a nature attribute reference names an attribute [4.6]",
+         "module m; electrical a; real x; analog x = a.potential.nope; endmodule",
+         {diag::AnalogAttributeNotFound}},
+        {"continuous nets are read through access functions [3.13.3]",
+         "module m; electrical a; real x; analog x = a; endmodule",
+         {diag::AnalogNetReadDirectly}},
+        {"a contribution targets a branch access [5.4]",
+         "module m; real x; analog x <+ 1; endmodule",
+         {diag::ExpectedContributionTarget}},
+        {"an indirect contribution equates a branch access [5.4.3]",
+         "module m; electrical a; real x; analog V(a) : x == 0; endmodule",
+         {diag::ExpectedIndirectContributionAccess}},
+        {"contributions are analog behavior [5.4]",
+         "module m; electrical a; initial V(a) <+ 1; endmodule",
+         {diag::AnalogConstructInRestrictedContext}},
+        {"analog initial blocks do not contribute [5.2.1]",
+         "module m; electrical a; analog initial V(a) <+ 1; endmodule",
+         {diag::AnalogConstructInRestrictedContext}},
+    };
+    checkAll(cases);
+}
+
+TEST_CASE("VAMS analog operator and function rules") {
+    const Counterexample cases[] = {
+        {"analog operators are analog behavior [4.5]",
+         "module m; real x, y; initial x = ddt(y); endmodule",
+         {diag::AnalogConstructInRestrictedContext}},
+        {"analog functions have no analog operators [4.7.1]",
+         "module m; analog function real f; input real a; f = idt(a); endfunction endmodule",
+         {diag::AnalogConstructInRestrictedContext}},
+        {"analog events appear in event controls [5.10]",
+         "module m; electrical a; real x; analog x = cross(V(a)); endmodule",
+         {diag::AnalogEventOutsideControl}},
+        {"analog function arguments are real, integer or string [4.7.1]",
+         "module m; analog function real f; input [3:0] y; f = y; endfunction endmodule",
+         {diag::InvalidAnalogFunctionType}},
+        {"an analog function has an argument [4.7.1]",
+         "module m; analog function real f; f = 1; endfunction endmodule",
+         {diag::AnalogFunctionNeedsArgument}},
+        {"analog functions are called from analog code [4.7.2]",
+         "module m; analog function real f; input real y; f = y; endfunction\n"
+         "real x; initial x = f(1.0); endmodule",
+         {diag::AnalogCallInDigitalContext}},
+        {"analog functions use only local variables [4.7.1]",
+         "module m; real z; analog function real f; input real y; f = y + z; endfunction "
+         "endmodule",
+         {diag::AnalogFunctionNonlocalVariable}},
+        {"genvar loops in analog code are not supported yet [5.9.3]",
+         "module m; genvar i; real x[0:3]; analog for (i = 0; i < 4; i = i + 1) x[i] = 0; "
+         "endmodule",
+         {diag::VamsNotYetSupported}},
+    };
+    checkAll(cases);
+}
+
+TEST_CASE("VAMS parameter rules") {
+    const Counterexample cases[] = {
+        {"a value range is well formed [3.4.2]",
+         "module m; parameter real r = 1 from [2:1]; endmodule",
+         {diag::InvalidVamsParameterRange}},
+        {"a parameter value lies in its range [3.4.2]",
+         "module m; parameter real r = 0 from (0:1); endmodule",
+         {diag::VamsParameterOutOfRange}},
+        {"an override lies in the range too [3.4.2]",
+         "module c; parameter real r = 1 from (0:inf); endmodule\n"
+         "module m; c #(.r(-1)) u(); endmodule",
+         {diag::VamsParameterOutOfRange}},
+        {"an aliasparam names a parameter of its module [3.4.7]",
+         "module m; parameter real r = 1; aliasparam rr = nope; endmodule",
+         {diag::InvalidVamsParameterAlias}},
+    };
+    checkAll(cases);
+}
+
+TEST_CASE("VAMS branch accesses have no constant value") {
+    // Nothing in source asks for one, but evaluation must still fail cleanly.
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format(
+        "{}\nmodule m; electrical a; real x; analog x = V(a); endmodule", declarations)));
+    NO_COMPILATION_ERRORS;
+
+    const BranchAccessExpression* access = nullptr;
+    compilation.getRoot().visit(
+        makeVisitor([&](auto&, const BranchAccessExpression& expr) { access = &expr; }));
+    REQUIRE(access);
+
+    EvalContext context(ASTContext(compilation.getRoot(), LookupLocation::max));
+    CHECK(access->eval(context).bad());
+    auto diags = context.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::AnalogAccessNotConstant);
+}

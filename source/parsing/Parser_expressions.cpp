@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/diagnostics/ParserDiags.h"
 #include "slang/parsing/Lexer.h"
+#include "slang/parsing/LexerFacts.h"
 #include "slang/parsing/Parser.h"
 #include "slang/parsing/Preprocessor.h"
 
@@ -208,6 +209,10 @@ ExpressionSyntax& Parser::parseBinaryExpression(ExpressionSyntax* left,
             }
         }
         else {
+            if (opKind == SyntaxKind::ModExpression &&
+                LexerFacts::isVamsKeywordVersion(getPP().getCurrentKeywordVersion())) {
+                opKind = SyntaxKind::VamsModExpression;
+            }
             auto opToken = consume();
             auto attributes = parseAttributes();
             auto& rightOperand = parseSubExpression(rhsOptions, newPrecedence);
@@ -270,6 +275,10 @@ ExpressionSyntax& Parser::parsePrimaryExpression(bitmask<ExpressionOptions> opti
     }
     if (kind == TokenKind::InfKeyword)
         return factory.infinityLiteralExpression(consume());
+    if (kind == TokenKind::SystemIdentifier && peek().valueText() == "$simparam"sv &&
+        LexerFacts::isVamsKeywordVersion(getPP().getCurrentKeywordVersion())) {
+        return parseAnalogBuiltinCall();
+    }
 
     switch (kind) {
         case TokenKind::StringLiteral:

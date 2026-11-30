@@ -48,8 +48,11 @@ public:
         Symbol(SymbolKind::TransparentMember, wrapped_.name, wrapped_.location), wrapped(wrapped_) {
     }
 
-    // Wrapped symbols will be exposed in their containing scope.
-    void serializeTo(ASTSerializer&) const {}
+    TransparentMemberSymbol(const Symbol& wrapped_, std::string_view name, SourceLocation loc) :
+        Symbol(SymbolKind::TransparentMember, name, loc), wrapped(wrapped_) {}
+
+    // Hoisted members are serialized in their containing scope; a parameter alias is a link.
+    void serializeTo(ASTSerializer& serializer) const;
 
     static bool isKind(SymbolKind kind) { return kind == SymbolKind::TransparentMember; }
 };

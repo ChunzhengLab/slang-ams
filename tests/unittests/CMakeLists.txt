@@ -45,9 +45,15 @@ add_executable(
   parsing/VisitorTests.cpp
   parsing/StatementParsingTests.cpp
   parsing/SyntaxPrinterTests.cpp
+  vams/VamsAccessTests.cpp
+  vams/VamsAnalogBlockTests.cpp
   vams/VamsAnalogTests.cpp
+  vams/VamsBuiltinTests.cpp
+  vams/VamsDiagnosticTests.cpp
+  vams/VamsDisciplineTests.cpp
   vams/VamsLexerTests.cpp
   vams/VamsMixedSignalTests.cpp
+  vams/VamsParameterTests.cpp
   vams/VamsParsingTests.cpp
   util/CommandLineTests.cpp
   util/IntervalMapTests.cpp
@@ -91,6 +97,14 @@ add_custom_command(
     ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_CURRENT_SOURCE_DIR}/../regression
     ${CMAKE_CURRENT_BINARY_DIR}/../regression)
+
+add_custom_command(
+  TARGET unittests
+  POST_BUILD
+  COMMAND
+    ${CMAKE_COMMAND} -E copy_if_different
+    ${PROJECT_SOURCE_DIR}/vams/include/disciplines.vams
+    ${TEST_DATA_DEST}/../disciplines.vams)
 
 add_test(NAME unittests COMMAND unittests)
 

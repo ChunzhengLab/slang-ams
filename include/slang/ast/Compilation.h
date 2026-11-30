@@ -39,6 +39,7 @@ class InstanceSymbol;
 class InterfacePortSymbol;
 class MethodPrototypeSymbol;
 class ModportSymbol;
+class NatureSymbol;
 class PackageSymbol;
 class PrimitiveSymbol;
 class PortConnection;
@@ -528,6 +529,18 @@ public:
     /// Gets the package with the give name, or nullptr if there is no such package.
     const PackageSymbol* getPackage(std::string_view name) const;
 
+    /// Gets the Verilog-AMS nature or discipline with the given name. Like definitions,
+    /// they have global scope [VAMS 3.13.1]. Returns nullptr if there is none.
+    const Symbol* getVamsGlobal(std::string_view name) const;
+
+    /// Gets the base nature that declares the given Verilog-AMS access function.
+    const NatureSymbol* getVamsAccessNature(std::string_view name) const;
+
+    /// Registers a Verilog-AMS nature or discipline declared in a compilation unit.
+    /// Returns the one registered earlier with the same name, if any, in which case
+    /// the new one is not registered.
+    const Symbol* addVamsGlobal(const Symbol& symbol);
+
     /// Gets the built-in 'std' package.
     const PackageSymbol& getStdPackage() const { return *stdPkg; }
 
@@ -1007,6 +1020,10 @@ private:
     // one nested module with the given name (requiring a more involved lookup).
     flat_hash_map<std::tuple<std::string_view, const Scope*>, std::pair<std::vector<Symbol*>, bool>>
         definitionMap;
+
+    // Verilog-AMS natures and disciplines by name [VAMS 3.13.1].
+    flat_hash_map<std::string_view, const Symbol*> vamsGlobals;
+    flat_hash_map<std::string_view, const NatureSymbol*> vamsAccessNatures;
 
     // A cache of vector types, keyed on various properties such as bit width.
     flat_hash_map<uint32_t, const Type*> vectorTypeCache;

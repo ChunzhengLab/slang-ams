@@ -243,6 +243,7 @@ int SyntaxFacts::getPrecedence(SyntaxKind kind) {
         case SyntaxKind::MultiplyExpression:
         case SyntaxKind::DivideExpression:
         case SyntaxKind::ModExpression:
+        case SyntaxKind::VamsModExpression:
             return 13;
         case SyntaxKind::PowerExpression:
             return 14;
@@ -381,6 +382,8 @@ bool SyntaxFacts::isPossibleExpression(TokenKind kind) {
 }
 
 bool SyntaxFacts::isPossibleStatement(TokenKind kind) {
+    if (isNatureAccessSelector(kind))
+        return true;
     switch (kind) {
         case TokenKind::Identifier:
         case TokenKind::SystemIdentifier:

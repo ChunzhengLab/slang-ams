@@ -16,6 +16,7 @@
 namespace slang::ast {
 
 class AssertionPortSymbol;
+class DisciplineSymbol;
 class NetType;
 class TimingControl;
 
@@ -171,6 +172,10 @@ public:
     const NetType& netType;
     enum ExpansionHint { None, Vectored, Scalared } expansionHint = None;
     bool isImplicit = false;
+
+    /// The Verilog-AMS discipline of the net, or nullptr if it has none [VAMS 3.6.3].
+    const DisciplineSymbol* discipline = nullptr;
+    bool isGround = false;
 
     NetSymbol(std::string_view name, SourceLocation loc, const NetType& netType);
 

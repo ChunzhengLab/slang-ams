@@ -95,6 +95,10 @@ void ASTContext::setInstance(const InstanceSymbolBase& inst) {
 void ASTContext::setProceduralBlock(const ProceduralBlockSymbol& block) {
     SLANG_ASSERT(!symbolCtx);
     symbolCtx = &block;
+    if (block.isAnalog())
+        flags |= ASTFlags::Analog;
+    if (block.procedureKind == ProceduralBlockKind::AnalogInitial)
+        flags |= ASTFlags::AnalogInitial;
 }
 
 void ASTContext::setPort(const Symbol& port) {

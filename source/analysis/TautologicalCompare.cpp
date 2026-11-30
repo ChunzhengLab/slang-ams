@@ -177,6 +177,8 @@ bool isPureNode(const Expression& expr) {
         case ExpressionKind::ValueRange:
         case ExpressionKind::MinTypMax:
         case ExpressionKind::TaggedUnion:
+        case ExpressionKind::BranchAccess:
+        case ExpressionKind::NatureAttribute:
             return true;
         case ExpressionKind::UnaryOp:
             return !OpInfo::isLValue(expr.as<UnaryExpression>().op);
@@ -259,6 +261,8 @@ bool isLiteralNode(const Expression& expr) {
         case ExpressionKind::ClockingEvent:
         case ExpressionKind::AssertionInstance:
         case ExpressionKind::TaggedUnion:
+        case ExpressionKind::BranchAccess:
+        case ExpressionKind::NatureAttribute:
             return false;
     }
     SLANG_UNREACHABLE;

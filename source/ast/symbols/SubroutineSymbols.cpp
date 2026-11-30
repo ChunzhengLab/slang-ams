@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/symbols/SubroutineSymbols.h"
 
+#include "../vams/VamsElaboration.h"
+
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
@@ -61,6 +63,8 @@ const Statement& SubroutineSymbol::getBody() const {
             ASTContext context(*this, LookupLocation::max);
             if (subroutineKind == SubroutineKind::Function)
                 context.flags |= ASTFlags::Function;
+            if (vams::isAnalogFunction(*syntax))
+                context.flags |= ASTFlags::Analog;
 
             Statement::StatementContext stmtCtx(context);
             stmtCtx.blocks = blocks;
@@ -205,7 +209,10 @@ std::pair<SubroutineSymbol*, bool> SubroutineSymbol::fromSyntax(
         implicitReturnVar->flags |= VariableFlags::CompilerGenerated;
         result->addMember(*implicitReturnVar);
         result->returnValVar = implicitReturnVar;
-        result->declaredReturnType.setTypeSyntax(*proto->returnType);
+        if (vams::isAnalogFunction(syntax) && proto->returnType->kind == SyntaxKind::ImplicitType)
+            result->declaredReturnType.setType(compilation.getRealType());
+        else
+            result->declaredReturnType.setTypeSyntax(*proto->returnType);
     }
     else {
         result->declaredReturnType.setType(compilation.getVoidType());

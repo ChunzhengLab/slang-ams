@@ -241,9 +241,7 @@ endmodule
 
     Compilation compilation;
     compilation.addSyntaxTree(tree);
-    auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::VamsNotYetSupported);
+    NO_COMPILATION_ERRORS;
 
     auto& root = compilation.getRoot();
     auto pinf = root.lookupName<ParameterSymbol>("m.pinf").getValue().real();
@@ -287,16 +285,9 @@ endmodule
     CHECK(kind.ranges[0]->as<ParamValueSetRangeSyntax>().value->kind ==
           SyntaxKind::AssignmentPatternExpression);
 
-    // The ranges aren't checked yet: each one is reported once, and the
-    // values must still be usable.
     Compilation compilation;
     compilation.addSyntaxTree(tree);
-    auto& diags = compilation.getAllDiagnostics();
-    CHECK(diags.size() == 7);
-    for (auto& diag : diags) {
-        CHECK(diag.code == diag::VamsNotYetSupported);
-        CHECK(std::get<std::string>(diag.args[0]) == "parameter value range checks");
-    }
+    NO_COMPILATION_ERRORS;
 
     auto& root = compilation.getRoot();
     CHECK(root.lookupName<ParameterSymbol>("m.hdr").getValue().real() == 2.0);
@@ -307,9 +298,7 @@ endmodule
     CHECK(root.lookupName<ParameterSymbol>("m.hi").getValue().integer() == 4);
 }
 
-TEST_CASE("VAMS overridden parameters still report unchecked value ranges") {
-    // An overridden default is never bound, so the report must come from the
-    // declaration itself. Multiple instances report it once.
+TEST_CASE("VAMS overridden parameters report each out-of-range assignment") {
     auto tree = parseVams(R"(
 module child;
     parameter real r = 1 from (0:inf);
@@ -325,8 +314,9 @@ endmodule
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::VamsNotYetSupported);
+    REQUIRE(diags.size() == 2);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::VamsParameterOutOfRange);
 
     auto& root = compilation.getRoot();
     CHECK(root.lookupName<ParameterSymbol>("top.u1.r").getValue().real() == -5.0);
@@ -382,43 +372,6 @@ endmodule
     CHECK(diagCodes(*tree) == std::vector<DiagCode>{diag::ScaleFactorInDelay});
 }
 
-TEST_CASE("VAMS analog constructs are reported as not yet supported") {
-    // Wherever these end up being elaborated they must be flagged, not crash.
-    auto tree = parseVams(R"(
-module m(a);
-    inout a;
-    electrical a;
-    parameter real p = sin(0.5);
-    aliasparam q = p;
-    real x;
-    analog function real f; input y; real y; f = y; endfunction
-    analog x = 1;
-    initial begin
-        V(a) <+ 1;
-        V(a) : V(a) == 0;
-        x = a.potential.abstol;
-        x = ddt(x);
-    end
-endmodule
-)");
-    CHECK(report(tree->diagnostics()) == "");
-
-    Compilation compilation;
-    compilation.addSyntaxTree(tree);
-
-    std::vector<std::string> what;
-    for (auto& diag : compilation.getAllDiagnostics()) {
-        if (diag.code == diag::VamsNotYetSupported)
-            what.push_back(std::get<std::string>(diag.args[0]));
-    }
-    std::ranges::sort(what);
-
-    CHECK(what == std::vector<std::string>{"'ddt' calls", "'sin' calls", "aliasparam declarations",
-                                           "analog blocks", "analog functions",
-                                           "contribution statements", "contribution statements",
-                                           "nature attribute references"});
-}
-
 TEST_CASE("VAMS analog modules round trip through the syntax printer") {
     auto text = withKeywords("VAMS-2023", R"(
 module m(a, b); inout a, b; electrical a, b;
@@ -451,15 +404,11 @@ TEST_CASE("VAMS all.vams elaborates without crashing") {
     Compilation compilation;
     compilation.addSyntaxTree(*tree);
 
-    // Until the semantics exist, the only errors should be the explicit
-    // "not supported" reports and the fallout from disciplines being unknown.
     for (auto& diag : compilation.getAllDiagnostics()) {
-        // to_string() uses a different source manager than this tree.
         Diagnostics single;
         single.push_back(diag);
         INFO(report(single));
-        CHECK((diag.code == diag::VamsNotYetSupported || diag.code == diag::UndeclaredIdentifier ||
-               diag.code == diag::InOutPortCannotBeVariable || diag.code == diag::Redefinition));
+        CHECK((diag.code == diag::VamsNotYetSupported || !diag.isError()));
     }
 }
 

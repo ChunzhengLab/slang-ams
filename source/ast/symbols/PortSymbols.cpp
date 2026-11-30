@@ -125,6 +125,12 @@ public:
                 if (!header.direction && !header.varKeyword && isEmpty(*header.dataType))
                     return addInherited(decl, syntax.attributes);
 
+                if (auto discipline = vams::findDiscipline(scope, *header.dataType);
+                    discipline && !header.varKeyword) {
+                    return add(decl, getDirection(header.direction), nullptr,
+                               &comp.getWireNetType(), syntax.attributes, false, discipline);
+                }
+
                 // It's possible that this is actually an interface port if the data type is just an
                 // identifier. The only way to know is to do a lookup and see what comes back.
                 std::string_view simpleName = SyntaxFacts::getSimpleTypeName(*header.dataType);
@@ -215,8 +221,11 @@ public:
             case SyntaxKind::NetPortHeader: {
                 auto& header = syntax.header->as<NetPortHeaderSyntax>();
                 vams::checkNetType(scope, header.netType);
-                return add(decl, getDirection(header.direction), header.dataType,
-                           &comp.getNetType(header.netType.kind), syntax.attributes);
+                auto discipline = vams::findDiscipline(scope, *header.dataType);
+                return add(decl, getDirection(header.direction),
+                           discipline ? nullptr : header.dataType,
+                           &comp.getNetType(header.netType.kind), syntax.attributes, false,
+                           discipline);
             }
             case SyntaxKind::InterfacePortHeader: {
                 auto& header = syntax.header->as<InterfacePortHeaderSyntax>();
@@ -248,6 +257,7 @@ public:
         lastDirection = port->direction;
         lastType = nullptr;
         lastNetType = nullptr;
+        lastDiscipline = {};
         lastImplicitInputNet = false;
         lastInterface = nullptr;
         lastModport = ""sv;
@@ -276,13 +286,14 @@ private:
                 lastNetType = &getDefaultNetType(scope, decl.name.location(), true);
         }
 
-        return add(decl, lastDirection, lastType, lastNetType, attrs, lastImplicitInputNet);
+        return add(decl, lastDirection, lastType, lastNetType, attrs, lastImplicitInputNet,
+                   lastDiscipline);
     }
 
     Symbol* add(const DeclaratorSyntax& decl, ArgumentDirection direction,
                 const DataTypeSyntax* type, const NetType* netType,
                 std::span<const AttributeInstanceSyntax* const> attrs,
-                bool implicitInputNet = false) {
+                bool implicitInputNet = false, vams::DisciplineType discipline = {}) {
         auto port = comp.emplace<PortSymbol>(decl.name.valueText(), decl.name.location(),
                                              /* isAnsiPort */ true);
         port->direction = direction;
@@ -317,7 +328,10 @@ private:
         if (!port->internalSymbol) {
             ValueSymbol* symbol;
             if (netType) {
-                symbol = comp.emplace<NetSymbol>(port->name, port->location, *netType);
+                auto net = comp.emplace<NetSymbol>(port->name, port->location, *netType);
+                if (discipline)
+                    vams::setDiscipline(*net, discipline);
+                symbol = net;
             }
             else {
                 symbol = comp.emplace<VariableSymbol>(port->name, port->location,
@@ -361,6 +375,7 @@ private:
         lastDirection = direction;
         lastType = type;
         lastNetType = netType;
+        lastDiscipline = discipline;
         lastImplicitInputNet = implicitInputNet;
         lastInterface = nullptr;
         lastModport = ""sv;
@@ -385,6 +400,7 @@ private:
         lastDirection = ArgumentDirection::InOut;
         lastType = nullptr;
         lastNetType = nullptr;
+        lastDiscipline = {};
         lastImplicitInputNet = false;
         lastInterface = iface;
         lastModport = modport;
@@ -400,6 +416,7 @@ private:
     ArgumentDirection lastDirection = ArgumentDirection::InOut;
     const DataTypeSyntax* lastType = nullptr;
     const NetType* lastNetType = nullptr;
+    vams::DisciplineType lastDiscipline;
     const DefinitionSymbol* lastInterface = nullptr;
     std::string_view lastModport;
     bool lastImplicitInputNet = false;
@@ -580,6 +597,14 @@ private:
                         }
                     }
 
+                    if (auto discipline = vams::findDiscipline(scope, *varHeader.dataType);
+                        discipline && !varHeader.varKeyword) {
+                        auto net = comp.emplace<NetSymbol>(name, declLoc, comp.getWireNetType());
+                        setInternalSymbol(*net, decl, nullptr, info);
+                        vams::setDiscipline(*net, discipline);
+                        break;
+                    }
+
                     auto variable = comp.emplace<VariableSymbol>(name, declLoc,
                                                                  VariableLifetime::Static);
                     setInternalSymbol(*variable, decl, varHeader.dataType, info);
@@ -627,7 +652,10 @@ private:
                 // Create a new symbol to represent this port internally to the instance.
                 auto net = comp.emplace<NetSymbol>(name, declLoc,
                                                    comp.getNetType(netHeader.netType.kind));
-                setInternalSymbol(*net, decl, netHeader.dataType, info);
+                auto discipline = vams::findDiscipline(scope, *netHeader.dataType);
+                setInternalSymbol(*net, decl, discipline ? nullptr : netHeader.dataType, info);
+                if (discipline)
+                    vams::setDiscipline(*net, discipline);
                 break;
             }
             case SyntaxKind::InterfacePortHeader: {

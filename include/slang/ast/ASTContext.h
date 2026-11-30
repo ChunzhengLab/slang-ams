@@ -225,8 +225,14 @@ enum class SLANG_EXPORT ASTFlags : uint64_t {
     /// statement (but not expect), where automatic values from the enclosing procedure
     /// behave as inputs that shall not be modified [16.14.6.1].
     AssertActionBlockInputs = 1ull << 50,
+
+    /// Binding an analog procedural block or analog function.
+    Analog = 1ull << 51,
+
+    /// Binding an analog initial block.
+    AnalogInitial = 1ull << 52,
 };
-SLANG_BITMASK(ASTFlags, AssertActionBlockInputs)
+SLANG_BITMASK(ASTFlags, AnalogInitial)
 
 /// Various flags that can be applied to a constant expression evaluation.
 enum class SLANG_EXPORT EvalFlags : uint8_t {

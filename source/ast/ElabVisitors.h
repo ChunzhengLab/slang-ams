@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #pragma once
 
+#include "vams/VamsElaboration.h"
+
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/EvalContext.h"
 #include "slang/diagnostics/CompilationDiags.h"
@@ -34,6 +36,8 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
     bool handleDefault(const T& symbol) {
         if (finishedEarly())
             return false;
+
+        vams::diagnose(symbol);
 
         if constexpr (std::is_base_of_v<Symbol, T>) {
             auto declaredType = symbol.getDeclaredType();

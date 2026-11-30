@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/Lookup.h"
 
+#include "vams/VamsElaboration.h"
+
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Scope.h"
 #include "slang/ast/Symbol.h"
@@ -1221,6 +1223,9 @@ void Lookup::name(const NameSyntax& syntax, const ASTContext& context, bitmask<L
                     nameToken.valueText());
             }
 
+            if (!result.systemSubroutine && context.flags.has(ASTFlags::Analog))
+                result.systemSubroutine = vams::findBuiltin(nameToken.valueText(), context);
+
             if (!result.systemSubroutine) {
                 result.addDiag(scope, diag::UnknownSystemName, nameToken.range())
                     << nameToken.valueText();
@@ -2412,8 +2417,11 @@ void Lookup::unqualifiedImpl(const Scope& scope, std::string_view name, LookupLo
     // instances, which aren't lexically visible; they're only reachable via upward
     // hierarchical name resolution [23.8] or $root.
     location = LookupLocation::after(scope.asSymbol());
-    if (!location.getScope() || location.getScope()->asSymbol().kind == SymbolKind::Root)
+    if (!location.getScope() || location.getScope()->asSymbol().kind == SymbolKind::Root) {
+        // Verilog-AMS natures and disciplines are global, like definitions [VAMS 3.13.1].
+        result.found = scope.getCompilation().getVamsGlobal(name);
         return;
+    }
 
     // Coverpoint names are only visible in specific contexts, which don't include
     // expressions inside the coverpoint such as its bins [19.5], or expressions in a

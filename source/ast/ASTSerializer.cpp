@@ -333,12 +333,12 @@ void ASTSerializer::visit(const T& elem, bool inMembersArray) {
                 return;
         }
 
-        if (elem.kind == SymbolKind::TransparentMember) {
+        if (auto transparent = elem.template as_if<TransparentMemberSymbol>();
+            transparent && transparent->name == transparent->wrapped.name) {
             // Ignore transparent members, except in one particular case. The first time
             // we see a member of an enum type we should print it since all other references
             // to the enum will print links instead.
-            if (auto ev = elem.template as<TransparentMemberSymbol>()
-                              .wrapped.template as_if<EnumValueSymbol>();
+            if (auto ev = transparent->wrapped.template as_if<EnumValueSymbol>();
                 ev && includeAddrs && inMembersArray) {
 
                 auto& enumType = ev->getType();

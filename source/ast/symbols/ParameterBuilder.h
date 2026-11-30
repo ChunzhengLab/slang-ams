@@ -27,6 +27,8 @@ public:
     ParameterBuilder(const Scope& scope, std::string_view definitionName,
                      std::span<const Decl> parameterDecls);
 
+    ParameterBuilder(const Scope& scope, const DefinitionSymbol& definition);
+
     bool hasErrors() const { return anyErrors; }
 
     void setAssignments(const syntax::ParameterValueAssignmentSyntax& syntax, bool isFromConfig);
@@ -58,6 +60,7 @@ private:
     const Scope& scope;
     std::string_view definitionName;
     std::span<const Decl> parameterDecls;
+    const DefinitionSymbol* definition = nullptr;
     SmallMap<std::string_view, std::pair<const syntax::ExpressionSyntax*, bool>, 8> assignments;
     const ASTContext* instanceContext = nullptr;
     const HierarchyOverrideNode* overrideNode = nullptr;

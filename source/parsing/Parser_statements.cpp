@@ -165,8 +165,13 @@ StatementSyntax& Parser::parseStatement(bool allowEmpty, bool allowSuperNew) {
         // Verilog-AMS contribution statements: probe <+ expr; probe : expr == expr;
         if (peek(TokenKind::LessThanPlus))
             return parseContributionStatement(label, attributes, expr);
-        if (peek(TokenKind::Colon) && expr.kind == SyntaxKind::InvocationExpression)
-            return parseIndirectContributionStatement(label, attributes, expr);
+        if (peek(TokenKind::Colon)) {
+            auto builtin = expr.as_if<AnalogBuiltinCallExpressionSyntax>();
+            if (expr.kind == SyntaxKind::InvocationExpression ||
+                (builtin && isNatureAccessSelector(builtin->name.kind))) {
+                return parseIndirectContributionStatement(label, attributes, expr);
+            }
+        }
 
         return factory.expressionStatement(label, attributes, expr, expect(TokenKind::Semicolon));
     }

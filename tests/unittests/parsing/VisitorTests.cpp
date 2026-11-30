@@ -1549,6 +1549,24 @@ TEST_CASE("Visit all file") {
         v.visitDefault(node);
     }));
 
+    Compilation vamsCompilation(vamsOptions);
+    vamsCompilation.addSyntaxTree(*vamsTree);
+    vamsCompilation.getAllDiagnostics();
+    vamsCompilation.getRoot().visit(makeVisitor([&](auto& v, std::derived_from<Symbol> auto& node) {
+        symKinds.insert(node.kind);
+        v.visitDefault(node);
+    }));
+    vamsCompilation.getRoot().visit(makeVisitor(
+        [&](auto& v, std::derived_from<Expression> auto& node) {
+            CHECK(node.isEquivalentTo(node));
+            exprKinds.insert(node.kind);
+            v.visitDefault(node);
+        },
+        [&](auto& v, std::derived_from<Statement> auto& node) {
+            stmtKinds.insert(node.kind);
+            v.visitDefault(node);
+        }));
+
     auto printMissing = [](const std::string_view name, const auto& kinds, const auto& visited) {
         for (auto kind : kinds) {
             if (!visited.contains(kind)) {

@@ -165,6 +165,10 @@ struct AnalysisScopeVisitor {
     template<typename T>
         requires(IsAnyOf<T, ProceduralBlockSymbol, ContinuousAssignSymbol>)
     void visit(const T& symbol) {
+        if constexpr (std::is_same_v<T, ProceduralBlockSymbol>) {
+            if (symbol.isAnalog())
+                return;
+        }
         result.procedures.emplace_back(manager.analyzeProcedure(context, symbol, parentProcedure));
         manager.driverTracker.add(state.context, state.driverAlloc, result.procedures.back());
         for (auto& listener : manager.procListeners)
@@ -481,7 +485,7 @@ struct AnalysisScopeVisitor {
                          ModportClockingSymbol, ElabSystemTaskSymbol, DefParamSymbol,
                          PrimitivePortSymbol, CoverageBinSymbol, TimingPathSymbol, PulseStyleSymbol,
                          SystemTimingCheckSymbol, NetAliasSymbol, ConfigBlockSymbol,
-                         CheckerInstanceBodySymbol> ||
+                         CheckerInstanceBodySymbol, NatureSymbol, DisciplineSymbol, BranchSymbol> ||
                  std::is_base_of_v<Type, T>)
     void visit(const T& symbol) {
         // Everything else doesn't need to be analyzed (except visiting expressions, if necessary).

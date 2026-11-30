@@ -62,6 +62,13 @@ module vams_all(p, n, w);
     branch (p) toGround;
     branch (<p>) pbranch;
     real r = 1.5k + 10n + 2.2u;
+    parameter real remainder = 2.5 % 2;
+    analog I(res) <+ p.potential.abstol * V(cap);
+endmodule
+
+module vams_terminals(a, b);
+    inout a, b;
+    electrical a, b;
 endmodule
 
 module analog_all(a, b);
@@ -73,6 +80,7 @@ module analog_all(a, b);
     parameter string kind = "nmos" from '{"nmos", "pmos"};
     aliasparam r = res;
     real vout, q;
+    vams_terminals inst(a, b);
 
     analog function real clamp;
         input x, lo, hi;
@@ -98,7 +106,7 @@ module analog_all(a, b);
         vout = laplace_nd(V(a), '{1.0}, '{1.0, 1u}) + transition(q, 0, 1n);
         if (analysis("ac"))
             vout = a.potential.abstol + idt(V(a), 0) + limexp(V(b));
-        vout = V(top.inst.branch(a, b)) + I(inst.branch(<a>));
+        vout = V(inst.branch(a, b)) + I(inst.branch(<a>));
     end
 
     always @(driver_update vout) q = 0;

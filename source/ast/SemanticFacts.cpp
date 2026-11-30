@@ -136,6 +136,10 @@ std::string_view SemanticFacts::getProcedureKindStr(ProceduralBlockKind kind) {
             return "always_latch"sv;
         case ProceduralBlockKind::AlwaysFF:
             return "always_ff"sv;
+        case ProceduralBlockKind::Analog:
+            return "analog"sv;
+        case ProceduralBlockKind::AnalogInitial:
+            return "analog initial"sv;
     }
     SLANG_UNREACHABLE;
 }

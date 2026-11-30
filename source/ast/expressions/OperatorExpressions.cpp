@@ -632,7 +632,8 @@ Expression& BinaryExpression::fromSyntax(Compilation& compilation,
     }
 
     auto& result = fromComponents(*lhs, *rhs, op, syntax.operatorToken.range(),
-                                  syntax.sourceRange(), context);
+                                  syntax.sourceRange(), context,
+                                  syntax.kind == SyntaxKind::VamsModExpression);
     context.setAttributes(result, syntax.attributes);
 
     return result;
@@ -768,7 +769,7 @@ static void analyzePrecedence(const ASTContext& context, const Expression& lhs,
 
 Expression& BinaryExpression::fromComponents(Expression& lhs, Expression& rhs, BinaryOperator op,
                                              SourceRange opRange, SourceRange sourceRange,
-                                             const ASTContext& context) {
+                                             const ASTContext& context, bool allowRealMod) {
     auto& compilation = context.getCompilation();
     const Type* lt = lhs.type;
     const Type* rt = rhs.type;
@@ -830,8 +831,8 @@ Expression& BinaryExpression::fromComponents(Expression& lhs, Expression& rhs, B
             break;
         case BinaryOperator::Mod:
             // Result is forced to 4-state because result can be X.
-            // Different from divide because only integers are allowed.
-            good = bothIntegral;
+            // Verilog-AMS also defines a real-valued remainder [4.2.1].
+            good = bothIntegral || (allowRealMod && bothNumeric);
             result->type = binaryTypeOfEnumBase(compilation, lt, rt, true);
             break;
         case BinaryOperator::BinaryAnd:

@@ -96,6 +96,11 @@ void DeclaredType::resolveType(const ASTContext& typeContext,
     evaluating = true;
     auto guard = ScopeGuard([this] { evaluating = false; });
 
+    if (auto vamsType = vams::resolveNetType(parent, typeContext, dimensions)) {
+        type = vamsType;
+        return;
+    }
+
     // If we are configured to infer implicit types, bind the initializer expression
     // first so that we can derive our type from whatever that happens to be.
     if (syntax->kind == SyntaxKind::ImplicitType && flags.has(DeclaredTypeFlags::InferImplicit)) {
@@ -462,7 +467,10 @@ void DeclaredType::mergePortTypes(
     // Unpacked dim checks have to come first because it unwraps the destType
     // for the packed one to look at.
     checkDims(unpackedDimensions, SymbolKind::FixedSizeUnpackedArrayType, false);
-    checkDims(implicit.dimensions, SymbolKind::PackedArrayType, true);
+    checkDims(implicit.dimensions,
+              vams::isAnalogBus(sourceSymbol) ? SymbolKind::FixedSizeUnpackedArrayType
+                                              : SymbolKind::PackedArrayType,
+              true);
 }
 
 void DeclaredType::resolveAt(const ASTContext& context) const {

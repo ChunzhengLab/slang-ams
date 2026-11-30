@@ -47,6 +47,7 @@ ConstantValue evalFloatOp(BinaryOperator op, TFloat l, TFloat r) {
         OP(Subtract, TRes(l - r));
         OP(Multiply, TRes(l * r));
         OP(Divide, TRes(l / r));
+        OP(Mod, TRes(std::fmod(l, r)));
         OP(Power, TRes(std::pow(l, r)));
         OP(GreaterThanEqual, SVInt(l >= r));
         OP(GreaterThan, SVInt(l > r));
@@ -182,6 +183,7 @@ BinaryOperator OpInfo::getBinary(SyntaxKind kind) {
         case SyntaxKind::DivideExpression:
             return BinaryOperator::Divide;
         case SyntaxKind::ModExpression:
+        case SyntaxKind::VamsModExpression:
             return BinaryOperator::Mod;
         case SyntaxKind::BinaryAndExpression:
             return BinaryOperator::BinaryAnd;

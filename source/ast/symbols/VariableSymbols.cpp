@@ -444,6 +444,9 @@ void NetSymbol::fromSyntax(const Scope& scope, const NetDeclarationSyntax& synta
     const NetType& netType = comp.getNetType(syntax.netType.kind);
     vams::checkNetType(scope, syntax.netType);
 
+    // A Verilog-AMS discipline can take the place of the data type [VAMS 3.6.3].
+    auto discipline = vams::findDiscipline(scope, *syntax.type);
+
     ExpansionHint expansionHint = ExpansionHint::None;
     switch (syntax.expansionHint.kind) {
         case TokenKind::VectoredKeyword:
@@ -460,7 +463,11 @@ void NetSymbol::fromSyntax(const Scope& scope, const NetDeclarationSyntax& synta
         auto net = comp.emplace<NetSymbol>(declarator->name.valueText(),
                                            declarator->name.location(), netType);
         net->expansionHint = expansionHint;
-        net->setDeclaredType(*syntax.type);
+        net->isGround = syntax.netType.kind == TokenKind::GroundKeyword;
+        if (discipline)
+            vams::setDiscipline(*net, discipline);
+        else
+            net->setDeclaredType(*syntax.type);
         net->setFromDeclarator(*declarator);
         net->setAttributes(scope, syntax.attributes);
         results.push_back(net);
@@ -577,6 +584,7 @@ void NetSymbol::checkInitializer() const {
 
 void NetSymbol::serializeTo(ASTSerializer& serializer) const {
     serializer.write("netType", netType);
+    vams::serializeNet(*this, serializer);
 
     if (isImplicit)
         serializer.write("isImplicit", isImplicit);

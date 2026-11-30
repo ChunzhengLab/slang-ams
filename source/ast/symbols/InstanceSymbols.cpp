@@ -424,7 +424,7 @@ const InstanceSymbol* InstanceSymbol::createVirtual(
         return nullptr;
     }
 
-    ParameterBuilder paramBuilder(*context.scope, definition.name, definition.parameters);
+    ParameterBuilder paramBuilder(*context.scope, definition);
     paramBuilder.setInstanceContext(context);
     if (paramAssignments)
         paramBuilder.setAssignments(*paramAssignments, /* isFromConfig */ false);
@@ -670,7 +670,7 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
             return;
         }
 
-        ParameterBuilder paramBuilder(*context.scope, definition.name, definition.parameters);
+        ParameterBuilder paramBuilder(*context.scope, definition);
         if (syntax.parameters)
             paramBuilder.setAssignments(*syntax.parameters, /* isFromConfig */ false);
 
@@ -1181,7 +1181,7 @@ void InstanceSymbol::connectDefaultIfacePorts() const {
             auto& ifacePort = port->as<InterfacePortSymbol>();
             if (ifacePort.interfaceDef) {
                 auto& def = *ifacePort.interfaceDef;
-                ParameterBuilder paramBuilder(*def.getParentScope(), def.name, def.parameters);
+                ParameterBuilder paramBuilder(*def.getParentScope(), def);
                 paramBuilder.setInstanceContext(context);
                 if (comp.hasFlag(CompilationFlags::AllowInvalidTop))
                     paramBuilder.setSuppressErrors(true);
@@ -1255,8 +1255,7 @@ InstanceBodySymbol& InstanceBodySymbol::fromDefinition(
     bitmask<InstanceFlags> flags, const HierarchyOverrideNode* hierarchyOverrideNode,
     const ConfigBlockSymbol* configBlock, const ConfigRule* configRule) {
 
-    ParameterBuilder paramBuilder(*definition.getParentScope(), definition.name,
-                                  definition.parameters);
+    ParameterBuilder paramBuilder(*definition.getParentScope(), definition);
     paramBuilder.setForceInvalidValues(flags.has(InstanceFlags::Uninstantiated));
     if (compilation.hasFlag(CompilationFlags::AllowInvalidTop) &&
         instanceLoc == definition.location) {
