@@ -109,6 +109,11 @@ const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& con
 /// declarations keep SystemVerilog's behavior.
 const SystemSubroutine* findSystemName(std::string_view name, const ASTContext& context);
 
+/// Whether two natures or disciplines from different compilation units are the
+/// same declaration, from a header that each unit includes. Such repeats are
+/// not redefinitions [3.13.1].
+bool isSameDeclaration(const Compilation& compilation, const Symbol& first, const Symbol& second);
+
 bool isAnalogFunction(const syntax::SyntaxNode& function);
 bool checkAnalogCall(const SubroutineSymbol& function, const ASTContext& context,
                      SourceRange range);

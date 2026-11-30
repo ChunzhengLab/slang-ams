@@ -113,3 +113,30 @@ endnature
     REQUIRE(precise.findAttribute("scale"));
     CHECK(precise.findAttribute("scale")->getValue().real() == 3.0);
 }
+
+TEST_CASE("VAMS natures and disciplines repeated across compilation units") {
+    // Every file includes the standard header, so with separate compilation
+    // units its declarations repeat; that is one declaration, not two [3.13.1].
+    auto path = (fs::path(findTestDir()) / "../disciplines.vams").string();
+    Bag options;
+    PreprocessorOptions pp;
+    pp.keywordMapping = {{".../*.vams", KeywordVersion::vams_2023}};
+    options.set(pp);
+
+    Compilation compilation;
+    for (int i = 0; i < 2; i++) {
+        auto header = SyntaxTree::fromFile(path, SyntaxTree::getDefaultSourceManager(), options);
+        REQUIRE(header);
+        compilation.addSyntaxTree(*header);
+    }
+    NO_COMPILATION_ERRORS;
+
+    // A different declaration of the same name in another unit still clashes.
+    Compilation clash;
+    clash.addSyntaxTree(parseVams(R"(nature N; units = "A"; access = Na; abstol = 1; endnature)"));
+    clash.addSyntaxTree(parseVams(R"(nature N; units = "B"; access = Nb; abstol = 1; endnature)"));
+    std::vector<DiagCode> codes;
+    for (auto& diag : clash.getAllDiagnostics())
+        codes.push_back(diag.code);
+    CHECK(codes == std::vector<DiagCode>{diag::Redefinition});
+}

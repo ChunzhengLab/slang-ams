@@ -32,6 +32,7 @@
 #include "slang/diagnostics/LookupDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
 #include "slang/syntax/AllSyntax.h"
+#include "slang/text/SourceManager.h"
 
 namespace slang::ast {
 
@@ -91,7 +92,8 @@ bool Scope::addVamsMembers(const SyntaxNode& syntax) {
                     : DisciplineSymbol::fromSyntax(*this, syntax.as<DisciplineDeclarationSyntax>());
             addMember(symbol);
             if (auto previous = compilation.getVamsState().addGlobal(symbol);
-                previous && previous->getParentScope() != this) {
+                previous && previous->getParentScope() != this &&
+                !vams::isSameDeclaration(compilation, *previous, symbol)) {
                 auto& diag = addDiag(diag::Redefinition, symbol.location) << symbol.name;
                 diag.addNote(diag::NotePreviousDefinition, previous->location);
             }
@@ -198,6 +200,17 @@ Statement* Statement::bindVams(const StatementSyntax& syntax, const ASTContext& 
 }
 
 namespace vams {
+
+bool isSameDeclaration(const Compilation& compilation, const Symbol& first, const Symbol& second) {
+    auto sourceManager = compilation.getSourceManager();
+    if (!sourceManager)
+        return false;
+
+    auto a = sourceManager->getFullyOriginalLoc(first.location);
+    auto b = sourceManager->getFullyOriginalLoc(second.location);
+    return a.offset() == b.offset() &&
+           sourceManager->getFullPath(a.buffer()) == sourceManager->getFullPath(b.buffer());
+}
 
 bool isAnalogFunction(const SyntaxNode& function) {
     return function.parent && function.parent->kind == SyntaxKind::AnalogFunctionDeclaration;
