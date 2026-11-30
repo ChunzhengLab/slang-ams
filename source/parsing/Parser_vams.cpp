@@ -6,7 +6,9 @@
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "slang/diagnostics/GeneralDiags.h"
+#include "slang/diagnostics/ParserDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
+#include "slang/parsing/LexerFacts.h"
 #include "slang/parsing/Parser.h"
 #include "slang/parsing/Preprocessor.h"
 #include "slang/text/CharInfo.h"
@@ -189,6 +191,34 @@ void Parser::parseBranchTerminalList(Token& openParen, SmallVectorBase<TokenOrSy
     parseList<isPossibleExpressionOrComma, isEndOfParenList>(
         terminals, TokenKind::CloseParenthesis, TokenKind::Comma, closeParen, RequireItems::True,
         diag::ExpectedExpression, [this] { return &parseExpression(); });
+}
+
+bool Parser::isOutOfContextNetDeclaration() {
+    // `electrical top.m.sig;` declares the discipline of a net in another module
+    // [3.10]. No other declaration has a dotted name, so the dot decides.
+    return LexerFacts::isVamsKeywordVersion(getPP().getCurrentKeywordVersion()) &&
+           peek(0).kind == TokenKind::Identifier && peek(1).kind == TokenKind::Identifier &&
+           peek(2).kind == TokenKind::Dot;
+}
+
+OutOfContextNetDeclarationSyntax& Parser::parseOutOfContextNetDeclaration(AttrList attributes) {
+    auto discipline = consume();
+
+    Token semi;
+    SmallVector<TokenOrSyntax, 4> declarators;
+    parseList<isIdentifierOrComma, isSemicolon>(
+        declarators, TokenKind::Semicolon, TokenKind::Comma, semi, RequireItems::True,
+        diag::ExpectedDeclarator, [this] {
+            auto& name = parseName();
+            EqualsValueClauseSyntax* initializer = nullptr;
+            if (peek(TokenKind::Equals)) {
+                auto equals = consume();
+                initializer = &factory.equalsValueClause(equals, parseExpression());
+            }
+            return &factory.outOfContextNetDeclarator(name, initializer);
+        });
+
+    return factory.outOfContextNetDeclaration(attributes, discipline, {alloc, declarators}, semi);
 }
 
 BranchDeclarationSyntax& Parser::parseBranchDeclaration(AttrList attributes) {

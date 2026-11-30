@@ -285,3 +285,37 @@ module probe(p, q); electrical p; wire q; endmodule
     auto& body = compilation.getRoot().lookupName<InstanceSymbol>("probe").body;
     CHECK(body.findPort("p")->as<PortSymbol>().direction == ArgumentDirection::InOut);
 }
+
+TEST_CASE("VAMS out-of-context discipline declarations") {
+    // A declaration from another module overrides the net's own [3.10], and the
+    // name is looked up downward from the declaring instance first.
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, R"(
+module leaf; wire n; endmodule
+module top; leaf l(); electrical l.n; endmodule
+)")));
+    NO_COMPILATION_ERRORS;
+
+    auto segment = compilation.getVamsState().getResolution(compilation).findSegment("top.l.n");
+    REQUIRE(segment);
+    CHECK(segment->discipline->name == "electrical");
+    CHECK(segment->source == DisciplineSource::Declared);
+
+    const Counterexample cases[] = {
+        {"an out-of-context declaration names a net [3.10]",
+         "module top; electrical nowhere.n; endmodule",
+         {diag::OutOfContextNetNotFound}},
+        {"it names a discipline [3.10]",
+         "module leaf; wire n; endmodule\nmodule top; leaf l(); Voltage l.n; endmodule",
+         {diag::NotADiscipline}},
+        {"a segment has one out-of-context declaration [F.2.1 step 3]",
+         "module leaf; wire n; endmodule\n"
+         "module top; leaf l(); electrical l.n; electrical l.n; endmodule",
+         {diag::RedeclaredNetDiscipline}},
+        {"it is compatible with the net's own discipline [3.6.2]",
+         "module leaf; electrical n; endmodule\n"
+         "module top; leaf l(); thermal l.n; endmodule",
+         {diag::IncompatibleOutOfContextDiscipline}},
+    };
+    checkCounterexamples(declarations, cases);
+}

@@ -11,9 +11,11 @@
 
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
+#include "slang/ast/Lookup.h"
 #include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/VamsDiags.h"
 #include "slang/syntax/AllSyntax.h"
+#include "slang/syntax/SyntaxPrinter.h"
 #include "slang/syntax/SyntaxTree.h"
 #include "slang/syntax/SyntaxVisitor.h"
 
@@ -145,6 +147,7 @@ public:
             prefixes.emplace_back(top->name);
             expand(*top, prefixes.size() - 1);
         }
+        applyOutOfContextDeclarations();
 
         for (size_t i = 0; i < nodes.size(); i++) {
             if (!nodes[i].hasParent && reachesContinuous(i))
@@ -186,6 +189,16 @@ private:
         DisciplineSource source = DisciplineSource::Unknown;
         bool hasParent = false;
         bool resolved = false;
+        bool outOfContext = false;
+    };
+
+    // An out-of-context declaration such as `electrical top.m.sig;` [3.10], made
+    // by one instance of a module.
+    struct OutOfContext {
+        not_null<const OutOfContextNetDeclaratorSyntax*> syntax;
+        not_null<const DisciplineSymbol*> discipline;
+        not_null<const Scope*> scope;
+        size_t instancePrefix;
     };
 
     // A port of an instance, connecting a segment outside it to one inside it.
@@ -204,6 +217,7 @@ private:
     Compilation& compilation;
     std::vector<Node> nodes;
     std::vector<Port> ports;
+    std::vector<OutOfContext> outOfContext;
     std::vector<std::string> prefixes;
     DefaultDisciplineScanner defaults;
     flat_hash_map<const InstanceBodySymbol*, DigitalUses> digitalUses;
@@ -232,6 +246,7 @@ private:
         Segments local;
         Children children;
         collect(instance.body, instance, prefix, local, children);
+        collectOutOfContext(instance, prefix);
 
         for (auto& [child, childPrefix] : children) {
             auto childSegments = expand(*child, childPrefix);
@@ -297,6 +312,71 @@ private:
                       size_t prefix, Segments& local, Children& children) {
         if (!block.isUninstantiated) {
             collect(block, instance, addPrefix(prefix, block.getExternalName()), local, children);
+        }
+    }
+
+    void collectOutOfContext(const InstanceSymbol& instance, size_t prefix) {
+        auto& module = instance.getDefinition().getSyntax()->as<ModuleDeclarationSyntax>();
+        for (auto member : module.members) {
+            auto declaration = member->as_if<OutOfContextNetDeclarationSyntax>();
+            if (!declaration)
+                continue;
+
+            auto name = declaration->discipline;
+            auto found = Lookup::unqualifiedAt(instance.body, name.valueText(), LookupLocation::max,
+                                               name.range());
+            auto discipline = found ? found->as_if<DisciplineSymbol>() : nullptr;
+            if (found && !discipline)
+                instance.body.addDiag(diag::NotADiscipline, name.range()) << name.valueText();
+            if (!discipline)
+                continue;
+
+            for (auto declarator : declaration->declarators)
+                outOfContext.push_back({declarator, discipline, &instance.body, prefix});
+        }
+    }
+
+    // Applies out-of-context declarations, which take precedence over a net's own
+    // declaration [3.10, F.2.1 step 3]. The name is tried downward from the
+    // declaring instance, then from the top.
+    void applyOutOfContextDeclarations() {
+        if (outOfContext.empty())
+            return;
+
+        flat_hash_map<std::string, size_t> byPath;
+        for (size_t i = 0; i < nodes.size(); i++)
+            byPath.emplace(pathOf(nodes[i]), i);
+
+        for (auto& declaration : outOfContext) {
+            auto& nameSyntax = *declaration.syntax->name;
+            auto name = SyntaxPrinter().setIncludeTrivia(false).print(nameSyntax).str();
+            auto it = byPath.find(fmt::format("{}.{}", prefixes[declaration.instancePrefix], name));
+            if (it == byPath.end())
+                it = byPath.find(name);
+            if (it == byPath.end()) {
+                declaration.scope->addDiag(diag::OutOfContextNetNotFound, nameSyntax.sourceRange())
+                    << name;
+                continue;
+            }
+
+            auto& node = nodes[it->second];
+            auto& discipline = *declaration.discipline;
+            if (node.outOfContext) {
+                declaration.scope->addDiag(diag::RedeclaredNetDiscipline, nameSyntax.sourceRange())
+                    << name;
+                continue;
+            }
+            if (node.discipline && !node.discipline->isCompatibleWith(discipline)) {
+                declaration.scope->addDiag(diag::IncompatibleOutOfContextDiscipline,
+                                           nameSyntax.sourceRange())
+                    << name << node.discipline->name << discipline.name;
+                continue;
+            }
+
+            node.discipline = &discipline;
+            node.domain = discipline.getDomain().value_or(DisciplineDomain::Discrete);
+            node.source = DisciplineSource::Declared;
+            node.outOfContext = true;
         }
     }
 

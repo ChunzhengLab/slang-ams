@@ -1372,6 +1372,7 @@ bool SyntaxFacts::isAllowedInModule(SyntaxKind kind) {
         case SyntaxKind::SpecparamDeclaration:
         case SyntaxKind::SpecifyBlock:
         case SyntaxKind::AliasParamDeclaration:
+        case SyntaxKind::OutOfContextNetDeclaration:
             return true;
         default:
             return isAllowedInGenerate(kind);

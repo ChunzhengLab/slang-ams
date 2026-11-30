@@ -141,4 +141,8 @@ connectrules mixedsignal;
     connect electrical, highvoltage resolveto electrical;
     connect \logic resolveto exclude;
 endconnectrules
+// Out-of-context discipline declaration [3.10].
+module ooc_target; wire w; endmodule
+module ooc_decl; ooc_target t(); electrical t.w; endmodule
+
 `endif

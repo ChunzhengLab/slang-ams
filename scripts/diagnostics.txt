@@ -1400,6 +1400,8 @@ error IncompatibleConnectOverride "'{}' is not compatible with '{}', the discipl
 error ExcludedDisciplines "'{}' connects disciplines '{}' and '{}', which a resolveto exclude rule keeps apart"
 warning ambiguous-resolveto AmbiguousResolveTo "several resolveto rules apply equally to '{}'; the first one is used"
 warning missing-connect-module NoConnectModule "no connect rule bridges port '{}' between disciplines '{}' and '{}'"
+error OutOfContextNetNotFound "no net '{}' for this out-of-context discipline declaration"
+error IncompatibleOutOfContextDiscipline "'{}' is declared with discipline '{}', which '{}' is not compatible with"
 error IncompatiblePortDisciplines "port '{}' connects incompatible disciplines '{}' and '{}'"
 error IncompatibleSignalDisciplines "'{}' connects incompatible disciplines '{}' and '{}' through ports"
 error UnresolvedMixedSignal "the discipline of {} segment '{}' cannot be resolved, but the port connects it to the other domain"

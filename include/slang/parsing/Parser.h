@@ -425,6 +425,9 @@ private:
     syntax::DisciplineDeclarationSyntax& parseDisciplineDeclaration(AttrList attributes);
     syntax::DisciplineItemSyntax* parseDisciplineItem();
     syntax::BranchDeclarationSyntax& parseBranchDeclaration(AttrList attributes);
+    bool isOutOfContextNetDeclaration();
+    syntax::OutOfContextNetDeclarationSyntax& parseOutOfContextNetDeclaration(
+        AttrList attributes);
     syntax::PortBranchExpressionSyntax& parsePortBranchExpression();
     syntax::MemberSyntax& parseAnalogMember(AttrList attributes, syntax::SyntaxKind parentKind);
     syntax::AliasParamDeclarationSyntax& parseAliasParamDeclaration(AttrList attributes);

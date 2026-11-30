@@ -167,6 +167,8 @@ MemberSyntax* Parser::parseMember(SyntaxKind parentKind, bool& anyLocalModules) 
 
 MemberSyntax* Parser::parseMemberImpl(AttrList attributes, SyntaxKind parentKind,
                                       bool& anyLocalModules) {
+    if (isOutOfContextNetDeclaration())
+        return &parseOutOfContextNetDeclaration(attributes);
     if (isHierarchyInstantiation(/* requireName */ false))
         return &parseHierarchyInstantiation(attributes);
     if (isPortDeclaration(/* inStatement */ false))

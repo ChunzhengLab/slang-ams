@@ -2445,6 +2445,15 @@ token openAngle
 Name port
 token closeAngle
 
+OutOfContextNetDeclarator
+Name name
+EqualsValueClause? initializer
+
+OutOfContextNetDeclaration base=Member
+token discipline
+separated_list<OutOfContextNetDeclarator> declarators
+token semi
+
 BranchDeclaration base=Member
 token keyword
 token openParen

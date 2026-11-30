@@ -120,6 +120,9 @@ bool Scope::addVamsMembers(const SyntaxNode& syntax) {
             }
             return true;
         }
+        case SyntaxKind::OutOfContextNetDeclaration:
+            // These only affect discipline resolution, which reads them [3.10].
+            return true;
         case SyntaxKind::ConnectRulesDeclaration:
             // The parser only allows these at the top level.
             addMember(
