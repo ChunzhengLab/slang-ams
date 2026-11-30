@@ -13,6 +13,7 @@
 namespace slang::ast {
 
 class ParameterSymbolBase;
+class ParamsetSymbol;
 class Scope;
 struct HierarchyOverrideNode;
 
@@ -43,6 +44,9 @@ public:
     void setInstanceContext(const ASTContext& context) { instanceContext = &context; }
     void setConfigScope(const Scope& confScope) { configScope = &confScope; }
 
+    const ParamsetSymbol* getParamset() const { return paramset; }
+    void setParamset(const ParamsetSymbol& value) { paramset = &value; }
+
     const HierarchyOverrideNode* getOverrides() const { return overrideNode; }
 
     const ParameterSymbolBase& createParam(const DefinitionSymbol::ParameterDecl& decl,
@@ -61,6 +65,7 @@ private:
     std::string_view definitionName;
     std::span<const Decl> parameterDecls;
     const DefinitionSymbol* definition = nullptr;
+    const ParamsetSymbol* paramset = nullptr;
     SmallMap<std::string_view, std::pair<const syntax::ExpressionSyntax*, bool>, 8> assignments;
     const ASTContext* instanceContext = nullptr;
     const HierarchyOverrideNode* overrideNode = nullptr;

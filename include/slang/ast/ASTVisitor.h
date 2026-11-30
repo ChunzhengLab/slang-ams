@@ -36,6 +36,7 @@
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/ast/types/NetType.h"
+#include "slang/ast/vams/ParamsetSymbol.h"
 #include "slang/ast/vams/VamsAccess.h"
 #include "slang/util/TypeTraits.h"
 
@@ -284,6 +285,7 @@ decltype(auto) Symbol::visit(TVisitor&& visitor, Args&&... args) const {
         SYMBOL(Nature);
         SYMBOL(Discipline);
         SYMBOL(Branch);
+        SYMBOL(Paramset);
         TYPE(PredefinedIntegerType);
         TYPE(ScalarType);
         TYPE(FloatingType);

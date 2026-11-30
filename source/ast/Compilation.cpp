@@ -414,6 +414,8 @@ const RootSymbol& Compilation::getRoot(bool skipDefParamsAndBinds) {
     finalizing = true;
     auto guard = ScopeGuard([this] { finalizing = false; });
 
+    noteParamsetModules();
+
     auto isValidTop = [&](auto& definition) {
         if (hasFlag(CompilationFlags::AllowInvalidTop))
             return true;

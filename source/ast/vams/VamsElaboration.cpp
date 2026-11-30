@@ -43,8 +43,6 @@ namespace {
 
 std::string_view describeMember(SyntaxKind kind) {
     switch (kind) {
-        case SyntaxKind::ParamSetDeclaration:
-            return "paramset declarations";
         case SyntaxKind::ConnectRulesDeclaration:
             return "connectrules declarations";
         default:
@@ -116,6 +114,10 @@ bool Scope::addVamsMembers(const SyntaxNode& syntax) {
             }
             return true;
         }
+        case SyntaxKind::ParamSetDeclaration:
+            if (asSymbol().kind == SymbolKind::CompilationUnit)
+                vams::declareParamset(*this, syntax.as<ParamSetDeclarationSyntax>());
+            return true;
         case SyntaxKind::AliasParamDeclaration:
             addDeferredMembers(syntax);
             needsPrepass = true;
@@ -175,6 +177,8 @@ Expression* Expression::createVams(Compilation& compilation, const ExpressionSyn
             return compilation.emplace<RealLiteral>(compilation.getRealType(),
                                                     std::numeric_limits<double>::infinity(),
                                                     syntax.sourceRange());
+        case SyntaxKind::ParamsetOutputReference:
+            return &vams::bindParamsetOutput(syntax.as<ParamsetOutputReferenceSyntax>(), context);
         case SyntaxKind::NatureAttributeReference:
             return &vams::bindNatureAttribute(syntax.as<NatureAttributeReferenceSyntax>(), context);
         case SyntaxKind::AnalogBuiltinCallExpression: {
@@ -261,8 +265,18 @@ void reportRestricted(const ASTContext& context, SourceRange range, std::string_
     std::string_view where = "analog blocks"sv;
     if (!context.flags.has(ASTFlags::Analog))
         where = "digital code"sv;
-    else if (context.flags.has(ASTFlags::Function))
+    else if (context.flags.has(ASTFlags::Function)) {
         where = "analog functions"sv;
+        for (const Scope* scope = context.scope; scope;
+             scope = scope->asSymbol().getParentScope()) {
+            if (scope->asSymbol().kind == SymbolKind::Paramset) {
+                where = "paramsets"sv;
+                break;
+            }
+            if (scope->asSymbol().kind == SymbolKind::Subroutine)
+                break;
+        }
+    }
     else if (context.flags.has(ASTFlags::AnalogInitial))
         where = "analog initial blocks"sv;
     context.addDiag(diag::AnalogConstructInRestrictedContext, range) << what << where;
@@ -307,7 +321,8 @@ bool checkAnalogVariable(const Symbol& symbol, const ASTContext& context, Source
         return true;
 
     auto function = context.scope.get();
-    while (function && function->asSymbol().kind != SymbolKind::Subroutine)
+    while (function && function->asSymbol().kind != SymbolKind::Subroutine &&
+           function->asSymbol().kind != SymbolKind::Paramset)
         function = function->asSymbol().getParentScope();
 
     for (auto scope = symbol.getParentScope(); scope; scope = scope->asSymbol().getParentScope()) {

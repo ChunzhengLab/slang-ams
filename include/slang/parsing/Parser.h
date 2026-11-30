@@ -200,6 +200,7 @@ public:
     ParserMetadata&& getMetadata();
 
 private:
+    bool inParamset = false;
     using ExpressionOptions = detail::ExpressionOptions;
     using NameOptions = detail::NameOptions;
     using TypeOptions = detail::TypeOptions;

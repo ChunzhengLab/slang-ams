@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/symbols/ParameterSymbols.h"
 
+#include "../vams/VamsElaboration.h"
+
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Expression.h"
@@ -494,9 +496,10 @@ void DefParamSymbol::resolve() const {
     ASTContext context(*scope, LookupLocation::before(*this));
     LookupResult result;
     Lookup::name(*assignment.name, context, LookupFlags::NoSelectors, result);
-    result.reportDiags(context);
-
-    target = result.found;
+    if (vams::checkParamsetDefparam(context, result.found, *assignment.name)) {
+        result.reportDiags(context);
+        target = result.found;
+    }
     if (target && target->kind != SymbolKind::Parameter) {
         auto& diag = context.addDiag(diag::DefParamTarget, assignment.name->sourceRange());
         diag.addNote(diag::NoteDeclarationHere, target->location);

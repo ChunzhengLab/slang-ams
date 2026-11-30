@@ -1226,7 +1226,9 @@ void Lookup::name(const NameSyntax& syntax, const ASTContext& context, bitmask<L
             if (!result.systemSubroutine && context.flags.has(ASTFlags::Analog))
                 result.systemSubroutine = vams::findBuiltin(nameToken.valueText(), context);
 
-            if (!result.systemSubroutine) {
+            if (!result.systemSubroutine &&
+                !vams::reportUnsupportedParamsetSystemCall(nameToken.valueText(), nameToken.range(),
+                                                           context)) {
                 result.addDiag(scope, diag::UnknownSystemName, nameToken.range())
                     << nameToken.valueText();
             }

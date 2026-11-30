@@ -19,6 +19,7 @@ namespace slang::ast {
 
 class AssertionExpr;
 class AttributeSymbol;
+class ParamsetSymbol;
 class ConfigBlockSymbol;
 class DefinitionSymbol;
 class InstanceBodySymbol;
@@ -182,6 +183,9 @@ class SLANG_EXPORT InstanceBodySymbol final : public Symbol, public Scope {
 public:
     /// The parent instance for which this is the body.
     const InstanceSymbol* parentInstance = nullptr;
+
+    /// The selected Verilog-AMS paramset scope, when this module was instantiated by one.
+    ParamsetSymbol* paramset = nullptr;
 
     /// A pointer into the hierarchy override tree, if this instance or any
     /// child instances have overrides that need to be applied.

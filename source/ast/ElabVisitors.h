@@ -344,8 +344,9 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
         // If we have already visited an identical instance body we don't have to do
         // it again, because all possible diagnostics have already been collected.
         // Otherwise descend into the body and visit everything.
-        if (!tryApplyFromCache(symbol)) {
+        if (symbol.body.paramset || !tryApplyFromCache(symbol)) {
             visit(symbol.body);
+            vams::finalizeParamset(symbol.body);
         }
         else if (activeInstanceBodies.contains(symbol.getCanonicalBody())) {
             // Detect infinite recursion that we missed earlier because of caching.

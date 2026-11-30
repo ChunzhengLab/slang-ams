@@ -358,6 +358,7 @@ ParamSetDeclarationSyntax& Parser::parseParamSetDeclaration(AttrList attributes)
     // paramset is a design element, which matters for directives like `begin_keywords.
     auto& pp = getPP();
     pp.pushDesignElementStack();
+    inParamset = true;
 
     auto keyword = consume();
     auto name = expect(TokenKind::Identifier);
@@ -392,6 +393,7 @@ ParamSetDeclarationSyntax& Parser::parseParamSetDeclaration(AttrList attributes)
     }
 
     auto endKeyword = expect(TokenKind::EndParamSetKeyword);
+    inParamset = false;
     pp.popDesignElementStack();
 
     return factory.paramSetDeclaration(attributes, keyword, name, moduleName, semi, {alloc, items},

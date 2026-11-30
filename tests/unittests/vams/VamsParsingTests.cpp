@@ -355,8 +355,8 @@ endparamset
     tree = parseVams("paramset p m;\n`begin_keywords \"VAMS-2023\"\n.x = 1;\nendparamset");
     CHECK(std::ranges::count(diagCodes(*tree), diag::DirectiveInsideDesignElement) == 1);
 
-    CHECK(compileCodes(parseVams("paramset p m; .x = 1; endparamset")) ==
-          std::vector<DiagCode>{diag::VamsNotYetSupported});
+    CHECK(errorCodes("paramset p m; .x = 1; endparamset") ==
+          std::vector<DiagCode>{diag::InvalidParamsetTarget});
 }
 
 TEST_CASE("VAMS value ranges are only allowed on parameters") {

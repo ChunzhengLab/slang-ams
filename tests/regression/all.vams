@@ -79,7 +79,8 @@ module analog_all(a, b);
     parameter integer mode = 1 from [0:3] exclude (2);
     parameter string kind = "nmos" from '{"nmos", "pmos"};
     aliasparam r = res;
-    real vout, q;
+    (* desc = "monitor" *) real vout;
+    real q;
     vams_terminals inst(a, b);
 
     analog function real clamp;
@@ -116,11 +117,13 @@ paramset nch analog_all;
     parameter real l = 1u from (0:inf);
     parameter real w = 1u;
     real area;
+    (* desc = "derived monitor" *) real scaled;
     aliasparam length = l;
     .res = l * 1k;
     .$mfactor = 2;
     area = l * w;
-    .cap = area * 1f;
+    .cap = w * 1f;
+    scaled = .vout;
 endparamset
 
 connectmodule a2d(d, a);

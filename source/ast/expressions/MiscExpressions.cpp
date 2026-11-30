@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/expressions/MiscExpressions.h"
 
+#include "../vams/VamsElaboration.h"
+
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Bitstream.h"
@@ -262,7 +264,7 @@ Expression& ValueExpressionBase::fromSymbol(const ASTContext& context, const Sym
     context.noteReference(value, /* isDottedAccess */ false);
 
     Expression* result;
-    if (hierRef && hierRef->target) {
+    if (hierRef && hierRef->target && !vams::isParamsetLocalConstant(symbol, context)) {
         result = comp.emplace<HierarchicalValueExpression>(*context.scope, value, *hierRef,
                                                            sourceRange);
     }
