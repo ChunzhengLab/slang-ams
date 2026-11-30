@@ -20,6 +20,7 @@
 #include "slang/ast/types/NetType.h"
 #include "slang/ast/types/Type.h"
 #include "slang/ast/vams/VamsCompilation.h"
+#include "slang/diagnostics/DeclarationsDiags.h"
 #include "slang/diagnostics/LookupDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
 #include "slang/syntax/AllSyntax.h"
@@ -782,6 +783,36 @@ bool applyOverrides(const Scope& scope, const ConnectPortOverridesSyntax& syntax
     return ok;
 }
 
+// The parameters a connect statement passes are those of its module [7.7.3],
+// checked the way instance parameter assignments are.
+void checkConnectParameters(const Scope& scope, const DefinitionSymbol& module,
+                            const ParameterValueAssignmentSyntax& syntax) {
+    size_t overridable = 0;
+    for (auto& param : module.parameters)
+        overridable += !param.isLocalParam;
+
+    size_t ordered = 0;
+    for (auto param : syntax.parameters) {
+        if (auto named = param->as_if<NamedParamAssignmentSyntax>()) {
+            auto name = named->name.valueText();
+            if (!name.empty() && std::ranges::none_of(module.parameters, [&](auto& decl) {
+                    return decl.name == name && !decl.isLocalParam;
+                })) {
+                scope.addDiag(diag::ParameterDoesNotExist, named->name.location())
+                    << name << module.name;
+            }
+        }
+        else {
+            ordered++;
+        }
+    }
+
+    if (ordered > overridable) {
+        scope.addDiag(diag::TooManyParamAssignments, syntax.sourceRange())
+            << module.name << ordered << overridable;
+    }
+}
+
 ConnectInsertionRule resolveInsertion(const Scope& scope, const ConnectInsertionSyntax& syntax) {
     ConnectInsertionRule rule{&syntax};
     auto name = syntax.moduleName;
@@ -799,6 +830,9 @@ ConnectInsertionRule resolveInsertion(const Scope& scope, const ConnectInsertion
         scope.addDiag(diag::NotAConnectModule, name.range()) << name.valueText();
         return rule;
     }
+
+    if (syntax.parameters)
+        checkConnectParameters(scope, *module, *syntax.parameters);
 
     auto ports = getConnectPorts(scope, *module, name.range());
     if (!ports)

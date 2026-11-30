@@ -226,6 +226,12 @@ endconnectrules
 module top; wire w; analog_in a(w); in2 b(w); endmodule
 )"),
                              diag::AmbiguousResolveTo) == 1);
+    // Parameters passed to a connect module are its own [7.7.3].
+    CHECK(allCodes("connectrules r; connect d2a #(.vdd(1.8)); endconnectrules") ==
+          std::vector<DiagCode>{diag::ParameterDoesNotExist});
+    CHECK(allCodes("connectrules r; connect d2a #(1.8); endconnectrules") ==
+          std::vector<DiagCode>{diag::TooManyParamAssignments});
+
     CHECK(std::ranges::count(allCodes(R"(
 `default_discipline ddiscrete
 connectrules r; connect a2d; endconnectrules
