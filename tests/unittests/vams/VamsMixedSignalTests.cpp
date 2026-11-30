@@ -140,9 +140,8 @@ endmodule
     CHECK(events[0]->edge.kind == TokenKind::DriverUpdateKeyword);
     CHECK(events[1]->edge.kind == TokenKind::PosEdgeKeyword);
 
-    // driver_update has no edge kind of its own, so it must not pass as a
-    // plain signal event.
-    CHECK(compileCodes(tree) == std::vector<DiagCode>{diag::VamsNotYetSupported});
+    // The syntax is valid, but driver_update is restricted to connect modules.
+    CHECK(compileCodes(tree) == std::vector<DiagCode>{diag::VamsDriverAccessOutsideConnectModule});
 }
 
 TEST_CASE("VAMS mixed-signal declarations round trip through the syntax printer") {

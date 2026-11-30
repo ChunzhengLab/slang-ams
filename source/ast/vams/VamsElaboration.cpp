@@ -334,11 +334,6 @@ Expression* bindMissingCall(const NameSyntax& name, const InvocationExpressionSy
     return nullptr;
 }
 
-void checkEventEdge(const ASTContext& context, Token edge) {
-    if (edge.kind == TokenKind::DriverUpdateKeyword)
-        reportNotYetSupported(context, edge.range(), "driver_update events");
-}
-
 const ExpressionSyntax& stripValueRanges(const ExpressionSyntax& expr) {
     if (expr.kind == SyntaxKind::ParamValueRangeExpression)
         return *expr.as<ParamValueRangeExpressionSyntax>().expr;

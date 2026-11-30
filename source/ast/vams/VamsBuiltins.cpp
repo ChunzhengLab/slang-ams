@@ -243,7 +243,8 @@ private:
             case Unspecified:
                 SLANG_UNREACHABLE;
             case Numeric:
-                return arg.type->isNumeric() && !arg.isImplicitString();
+                return arg.type->isFloating() ||
+                       (arg.type->isIntegral() && !arg.isImplicitString());
             case Integer:
                 return arg.type->isIntegral() && !arg.isImplicitString();
             case String:
@@ -278,9 +279,12 @@ private:
 } // namespace
 
 const SystemSubroutine* findSystemName(std::string_view name, const ASTContext& context) {
-    auto& comp = context.getCompilation();
-    if (!context.flags.has(ASTFlags::Analog) && !comp.getVamsState().hasGlobals())
-        return nullptr;
+    auto state = context.getCompilation().getVamsStateIfPresent();
+    if (!context.flags.has(ASTFlags::Analog) && !(state && state->hasGlobals())) {
+        auto instance = context.scope->getContainingInstance();
+        if (!instance || !isConnectModule(instance->getDefinition()))
+            return nullptr;
+    }
     return findBuiltin(name, context);
 }
 
@@ -375,7 +379,7 @@ const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& con
         if (name == builtin.name)
             return &builtin;
     }
-    return nullptr;
+    return findConnectBuiltin(name);
 }
 
 } // namespace slang::ast::vams

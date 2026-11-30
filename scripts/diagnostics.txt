@@ -1427,6 +1427,17 @@ error AnalogDiscreteVectorWidth "discrete bit grouping '{}' has {} bits; analog 
 error AnalogNonFiniteContribution "an analog contribution cannot drive a non-finite real value"
 error DigitalContinuousNetReference "continuous net '{}' requires an access function in digital code"
 
+error VamsDriverAccessOutsideConnectModule "'{}' is only allowed in a connect module"
+error VamsDriverAccessRequiresDigital "'{}' requires a digital context"
+error VamsDriverAccessSignal "'{}' requires a reference to a discrete net"
+error VamsDriverAccessBit "'{}' requires a scalar or single bit of a discrete logic net"
+error VamsDriverAccessIndex "driver index must be a known nonnegative integer"
+error VamsAnalogAliasContext "'{}' is only allowed in an analog initial block"
+error VamsAnalogAliasNode "'{}' requires a whole continuous node declared in this module"
+error VamsAnalogAliasPort "analog node '{}' participates in a port connection"
+error VamsAnalogAliasPath "analog node alias target must be a constant string"
+error VamsAnalogAliasConditional "analog node aliases require constant conditional guards"
+
 group default = { real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
                   unconnected-output-port unconnected-inout-port null-port
                   unconnected-unnamed-port redef-macro unknown-pragma unknown-warning-option

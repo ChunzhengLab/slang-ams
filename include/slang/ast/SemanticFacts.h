@@ -52,7 +52,7 @@ SLANG_ENUM(DefinitionKind, DEF)
 SLANG_ENUM(UnconnectedDrive, UD)
 #undef UD
 
-#define EDGE(x) x(None) x(PosEdge) x(NegEdge) x(BothEdges)
+#define EDGE(x) x(None) x(PosEdge) x(NegEdge) x(BothEdges) x(DriverUpdate)
 SLANG_ENUM(EdgeKind, EDGE)
 #undef EDGE
 

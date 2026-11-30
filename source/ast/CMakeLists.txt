@@ -54,6 +54,7 @@ target_sources(
           vams/VamsBehavior.cpp
           vams/VamsBuiltins.cpp
           vams/VamsCompilation.cpp
+          vams/VamsConnectBuiltins.cpp
           vams/VamsElaboration.cpp
           vams/VamsParameters.cpp
           vams/VamsParamsets.cpp

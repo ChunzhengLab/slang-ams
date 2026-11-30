@@ -203,7 +203,7 @@ const TimingControl* DFAResults::inferClock(AnalysisContext& context, const Symb
     //      as a clocking event or within assertion statements.
     const TimingControl* inferredClock = nullptr;
     auto checkEvent = [&](const SignalEventControl& timing) {
-        if (timing.edge != EdgeKind::None) {
+        if (timing.edge != EdgeKind::None && timing.edge != EdgeKind::DriverUpdate) {
             // This is a valid clock if every term in the expression is
             // unused elsewhere in the procedure.
             bool referenced = false;

@@ -55,6 +55,7 @@ class Expression;
 class SubroutineSymbol;
 class SystemSubroutine;
 class Statement;
+class TimingControl;
 } // namespace slang::ast
 
 /// Elaboration reaches Verilog-AMS semantics through exactly two kinds of seams,
@@ -188,8 +189,16 @@ void checkWrealInitializer(const Symbol& symbol, const Expression& initializer,
 
 void serializeNet(const NetSymbol& net, ASTSerializer& serializer);
 
-/// Checks the edge keyword of a signal event for AMS-only events (driver_update).
-void checkEventEdge(const ASTContext& context, parsing::Token edge);
+/// Binds driver_update events on discrete nets in connect modules [9.22.5].
+TimingControl* bindDriverUpdate(parsing::Token edge, const Expression& signal,
+                                const Expression* condition, const ASTContext& context,
+                                SourceRange range);
+
+/// Finds driver access and analog node alias system functions [9.20, 9.22–9.23].
+const SystemSubroutine* findConnectBuiltin(std::string_view name);
+
+/// Checks that alias calls occur under constant conditional guards [9.20].
+void checkAnalogAliasGuards(const Statement& body, const Scope& scope);
 
 /// Parameter value ranges (from / exclude) belong to the parameter declaration
 /// rather than to its value. Returns the value expression without them.
