@@ -1772,8 +1772,6 @@ void Compilation::elaborate() {
     }
 
     if (vamsState) {
-        vamsState->resolveWrealConnections(rootSym);
-
         // Resolve the disciplines of Verilog-AMS signals across the hierarchy [VAMS 7.4].
         if (vamsState->hasGlobals())
             vamsState->getResolution(*this);

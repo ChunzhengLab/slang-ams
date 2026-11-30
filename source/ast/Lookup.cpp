@@ -1228,8 +1228,8 @@ void Lookup::name(const NameSyntax& syntax, const ASTContext& context, bitmask<L
                 result.systemSubroutine = vams::findSystemName(nameToken.valueText(), context);
 
             if (!result.systemSubroutine &&
-                !vams::reportUnsupportedParamsetSystemCall(nameToken.valueText(), nameToken.range(),
-                                                           context)) {
+                !vams::reportUnsupportedStatisticalCall(nameToken.valueText(), nameToken.range(),
+                                                        context)) {
                 result.addDiag(scope, diag::UnknownSystemName, nameToken.range())
                     << nameToken.valueText();
             }

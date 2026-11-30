@@ -1948,11 +1948,24 @@ const Expression* PortConnection::getExpression() const {
         context.setPort(port);
 
         if (!connectedSymbol) {
-            if (port.kind == SymbolKind::MultiPort)
+            if (port.kind == SymbolKind::MultiPort) {
                 expr = &Expression::bind(*exprSyntax, context);
-            else
-                expr = &Expression::bindArgument(*type, direction, {}, *exprSyntax, context,
-                                                 port.as_if<PortSymbol>());
+            }
+            else if (direction != ArgumentDirection::Ref &&
+                     vams::hasWrealNets(context.getCompilation())) {
+                // Real net collapse needs the original port operands before assignment conversion.
+                const bool input = direction == ArgumentDirection::In;
+                auto bindContext = input ? context.resetFlags({}) : context;
+                auto& operand =
+                    input ? Expression::createRValue(*exprSyntax, *type, bindContext, {})
+                          : Expression::createLValue(*exprSyntax, *type, bindContext,
+                                                     direction == ArgumentDirection::InOut);
+                expr = &bindExplicitConnection(operand, direction, *type, bindContext,
+                                               operand.sourceRange, &port.as<PortSymbol>());
+            }
+            else {
+                expr = &Expression::bindArgument(*type, direction, {}, *exprSyntax, context);
+            }
             return expr;
         }
 

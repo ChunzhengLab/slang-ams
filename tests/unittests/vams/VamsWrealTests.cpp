@@ -258,3 +258,58 @@ TEST_CASE("VAMS wreal permits a single driver across collapsed port segments") {
     };
     checkCounterexamples("", cases, analysisErrors);
 }
+
+TEST_CASE("VAMS wreal input with a real expression keeps its instance-specific driver") {
+    const Counterexample cases[] = {
+        {"3.7 a driven wreal input cannot share the checks for an unconnected input",
+         R"(
+module sink(input wreal input_net);
+    assign input_net = 1.0;
+endmodule
+module top;
+    sink unconnected();
+    sink connected(2.0);
+endmodule
+)",
+         {diag::MultipleUDNTDrivers}},
+    };
+    checkCounterexamples("", cases, analysisErrors);
+}
+
+TEST_CASE("VAMS wreal collapse only uncaches the affected hierarchy") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module drive(output wreal p);
+    assign p = 1.0;
+endmodule
+module tap(input wire p);
+    wire copy;
+    assign copy = p;
+endmodule
+module relay(input wire p);
+    tap nested(p);
+endmodule
+module top;
+    wire real_path, ordinary_path;
+    drive driver(real_path);
+    relay hot0(real_path), cold0(ordinary_path), cold1(ordinary_path), hot1(real_path);
+endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+    auto& top = compilation.getRoot().find<InstanceSymbol>("top").body;
+    auto& hot0 = top.find<InstanceSymbol>("hot0");
+    auto& hot1 = top.find<InstanceSymbol>("hot1");
+    auto& cold0 = top.find<InstanceSymbol>("cold0");
+    auto& cold1 = top.find<InstanceSymbol>("cold1");
+    CHECK(hot0.getCanonicalBody() == nullptr);
+    CHECK(hot1.getCanonicalBody() == nullptr);
+    CHECK(hot0.body.find<InstanceSymbol>("nested").getCanonicalBody() == nullptr);
+    CHECK(hot1.body.find<InstanceSymbol>("nested").getCanonicalBody() == nullptr);
+    CHECK(cold1.getCanonicalBody() == &cold0.body);
+    CHECK(cold0.body.find<InstanceSymbol>("nested").getCanonicalBody() == nullptr);
+
+    compilation.freeze();
+    analysis::AnalysisManager analysis;
+    analysis.analyze(compilation);
+    REQUIRE(analysis.getDiagnostics().empty());
+}

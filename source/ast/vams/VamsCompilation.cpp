@@ -93,9 +93,12 @@ const DisciplineResolution& CompilationState::getResolution(Compilation& compila
     return *resolution;
 }
 
-void CompilationState::resolveWrealConnections(const RootSymbol& root) {
-    if (anyWrealNets)
-        wrealConnections = std::make_unique<WrealConnections>(root);
+std::vector<const InstanceSymbol*> CompilationState::resolveWrealConnections(
+    const RootSymbol& root) {
+    if (!anyWrealNets)
+        return {};
+    wrealConnections = std::make_unique<WrealConnections>(root);
+    return std::move(wrealConnections->cachedInstances);
 }
 
 } // namespace vams

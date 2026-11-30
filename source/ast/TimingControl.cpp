@@ -311,11 +311,14 @@ void Delay3Control::serializeTo(ASTSerializer& serializer) const {
 TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
                                               const SignalEventExpressionSyntax& syntax,
                                               const ASTContext& context) {
-    auto& expr = vams::bindSignalEventOperand(*syntax.expr, context, ASTFlags::AllowClockingBlock);
+    auto& expr = Expression::bind(*syntax.expr, vams::signalEventContext(*syntax.expr, context),
+                                  ASTFlags::EventExpression | ASTFlags::AllowClockingBlock);
 
     const Expression* iffCond = nullptr;
     if (syntax.iffClause)
-        iffCond = &vams::bindSignalEventOperand(*syntax.iffClause->expr, context);
+        iffCond = &Expression::bind(*syntax.iffClause->expr,
+                                    vams::signalEventContext(*syntax.iffClause->expr, context),
+                                    ASTFlags::EventExpression);
 
     if (auto event = vams::bindDriverUpdate(syntax.edge, expr, iffCond, context,
                                             syntax.sourceRange())) {
@@ -329,8 +332,9 @@ TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
 TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
                                               const EventControlSyntax& syntax,
                                               const ASTContext& context) {
-    auto& expr = vams::bindSignalEventOperand(*syntax.eventName, context,
-                                              ASTFlags::AllowClockingBlock);
+    auto& expr = Expression::bind(*syntax.eventName,
+                                  vams::signalEventContext(*syntax.eventName, context),
+                                  ASTFlags::EventExpression | ASTFlags::AllowClockingBlock);
     return fromExpr(compilation, EdgeKind::None, expr, nullptr, context, syntax.sourceRange());
 }
 
@@ -346,9 +350,11 @@ TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
     if (!left || !right)
         return badCtrl(compilation, nullptr);
 
-    auto& expr = vams::bindSignalEventOperand(*left, context, ASTFlags::AllowClockingBlock);
+    auto& expr = Expression::bind(*left, vams::signalEventContext(*left, context),
+                                  ASTFlags::EventExpression | ASTFlags::AllowClockingBlock);
 
-    auto& iffCond = vams::bindSignalEventOperand(*right, context);
+    auto& iffCond = Expression::bind(*right, vams::signalEventContext(*right, context),
+                                     ASTFlags::EventExpression);
 
     return fromExpr(compilation, EdgeKind::None, expr, &iffCond, context, syntax.sourceRange());
 }
@@ -361,7 +367,8 @@ TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
         return badCtrl(compilation, nullptr);
     }
 
-    auto& expr = vams::bindSignalEventOperand(*syntax.expr, context, ASTFlags::AllowClockingBlock);
+    auto& expr = Expression::bind(*syntax.expr, vams::signalEventContext(*syntax.expr, context),
+                                  ASTFlags::EventExpression | ASTFlags::AllowClockingBlock);
 
     return fromExpr(compilation, EdgeKind::None, expr, nullptr, context, syntax.sourceRange());
 }

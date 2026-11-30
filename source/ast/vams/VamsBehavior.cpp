@@ -274,12 +274,11 @@ void checkContinuousExpression(const Expression& expr, const Scope& scope) {
     expr.visit(checks);
 }
 
-const Expression& bindSignalEventOperand(const syntax::ExpressionSyntax& syntax,
-                                         const ASTContext& context, bitmask<ASTFlags> flags) {
+ASTContext signalEventContext(const syntax::ExpressionSyntax& syntax, const ASTContext& context) {
     auto eventContext = context;
     if (eventContext.flags.has(ASTFlags::Analog) && !isMonitoredEvent(syntax))
         eventContext.flags &= ~ASTFlags::Analog;
-    return Expression::bind(syntax, eventContext, flags | ASTFlags::EventExpression);
+    return eventContext;
 }
 
 } // namespace slang::ast::vams

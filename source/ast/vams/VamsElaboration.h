@@ -46,6 +46,7 @@ class ParameterSymbol;
 class ParameterBuilder;
 class ParamsetSymbol;
 class InstanceBodySymbol;
+class InstanceSymbol;
 enum class SymbolKind : int;
 class ProceduralBlockSymbol;
 class ContinuousAssignSymbol;
@@ -90,9 +91,8 @@ void diagnose(const ContinuousAssignSymbol& assignment);
 void checkContinuousBody(const Statement& body, const Scope& scope);
 void checkContinuousExpression(const Expression& expr, const Scope& scope);
 
-/// Binds a signal event operand in its digital or continuous context [7.3.4–7.3.5].
-const Expression& bindSignalEventOperand(const syntax::ExpressionSyntax& syntax,
-                                         const ASTContext& context, bitmask<ASTFlags> flags = {});
+/// Selects the context of a signal event operand [7.3.4–7.3.5].
+ASTContext signalEventContext(const syntax::ExpressionSyntax& syntax, const ASTContext& context);
 
 Expression& bindAccess(std::string_view name, const syntax::ArgumentListSyntax* arguments,
                        SourceRange range, const ASTContext& context);
@@ -175,8 +175,16 @@ void diagnoseWreal(const NetSymbol& net);
 const Type& checkWrealPort(const PortSymbol* port, const Type& expected, const Expression& actual,
                            const ASTContext& context);
 
-/// Whether real nets need distinct instances while elaborating the design [3.7].
+/// Whether the design declares real nets or ports [3.7].
 bool hasWrealNets(const Compilation& compilation);
+
+/// Resolves real net groups and revisits instances that cannot use their cached body [3.7].
+void revisitWrealInstances(Compilation& compilation,
+                           function_ref<bool(const InstanceBodySymbol&)> wasVisited,
+                           function_ref<void(const InstanceSymbol&)> visit);
+
+/// Whether the body must be analyzed at its actual site for real net collapse [3.7].
+bool requiresUniqueWrealBody(const InstanceBodySymbol& body);
 
 /// True when this port just connects two segments of one real net [3.7].
 bool isCollapsedWrealPort(const PortSymbol& port);
@@ -264,9 +272,9 @@ bool isParamsetLocalConstant(const Symbol& symbol, const ASTContext& context);
 bool checkParamsetDefparam(const ASTContext& context, const Symbol* target,
                            const syntax::NameSyntax& name);
 
-/// Reports unsupported statistical function calls in paramset expressions [6.4.1].
-bool reportUnsupportedParamsetSystemCall(std::string_view name, SourceRange range,
-                                         const ASTContext& context);
+/// Reports unsupported Verilog-AMS statistical functions [6.4.1, 9.13.2].
+bool reportUnsupportedStatisticalCall(std::string_view name, SourceRange range,
+                                      const ASTContext& context);
 
 /// Serializes the selected paramset scope alongside the associated module instance.
 void serializeParamset(const InstanceBodySymbol& module, ASTSerializer& serializer);

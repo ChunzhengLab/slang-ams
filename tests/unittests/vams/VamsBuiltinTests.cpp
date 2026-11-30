@@ -3,6 +3,7 @@
 
 #include "VamsTest.h"
 
+#include "slang/ast/ASTVisitor.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
@@ -78,4 +79,67 @@ endmodule
     CHECK(std::ranges::count(codes, diag::BadSystemSubroutineArg) == 3);
     CHECK(std::ranges::count(codes, diag::AnalogEventOutsideControl) == 1);
     CHECK(std::ranges::count(codes, diag::AnalogConstructInRestrictedContext) == 1);
+}
+
+TEST_CASE("VAMS table models and legacy vectors bind with real array operands") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module table_user;
+    real sample, result, digital_result;
+    real coordinates[0:2];
+    real values[0:2];
+    real matrix[0:2][0:1];
+    parameter string filename = "table.dat";
+    initial begin
+        digital_result = $table_model(sample, filename, "1CL;2");
+        digital_result = $table_model(sample, sample, sample, filename, "C, , 3");
+    end
+    analog begin
+        result = $table_model(sample, coordinates, values);
+        result = $table_model(sample, matrix);
+        result = $table_model(sample, {1.0, 2.0}, {3, 4});
+        result = laplace_nd(sample, {1}, {2.0, 3.0});
+        result = zi_nd(sample, {1}, {1, 2}, 1n);
+        result = noise_table({1, 2.0, 3, 4.0});
+    end
+endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+
+    size_t tables = 0;
+    size_t arrays = 0;
+    auto visitor = makeVisitor([&](auto& self, const CallExpression& call) {
+        if (call.getSubroutineName() == "$table_model")
+            tables++;
+        for (auto arg : call.arguments()) {
+            if (arg->kind != ExpressionKind::Concatenation)
+                continue;
+            REQUIRE(arg->type->isUnpackedArray());
+            CHECK(arg->type->getArrayElementType()->isFloating());
+            arrays++;
+        }
+        self.visitDefault(call);
+    });
+    compilation.getRoot().find<InstanceSymbol>("table_user").body.visit(visitor);
+    CHECK(tables == 5);
+    CHECK(arrays == 7);
+}
+
+TEST_CASE("VAMS table model argument checks and runtime evaluation") {
+    const Counterexample cases[] = {
+        {"9.21 table data must follow the numeric lookup inputs",
+         "module m; real result; initial result = $table_model(1.0, 2.0); endmodule",
+         {diag::VamsTableData}},
+        {"9.21 array sources include a dependent column",
+         "module m; real result; analog result = $table_model(1.0, {1.0, 2.0}); endmodule",
+         {diag::VamsTableData}},
+        {"9.21 the control string must follow the interpolation grammar",
+         "module m; real result; analog result = $table_model(1.0, \"file.dat\", \"4LL;0\"); "
+         "endmodule",
+         {diag::VamsTableControl}},
+        {"9.21 table model data is a runtime operation",
+         "module m; localparam real result = $table_model(1.0, \"file.dat\"); endmodule",
+         {diag::SysFuncNotConst}},
+    };
+    checkCounterexamples("", cases);
 }

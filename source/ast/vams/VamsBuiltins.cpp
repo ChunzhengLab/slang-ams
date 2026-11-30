@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "VamsElaboration.h"
+#include <charconv>
 #include <cmath>
 #include <limits>
 
@@ -46,7 +47,7 @@ enum class ArgumentKind {
 };
 using enum ArgumentKind;
 
-enum class Usage { Math, Operator, Runtime, KernelQuery, Event, Task, BindingQuery };
+enum class Usage { Math, Operator, Runtime, KernelQuery, Event, Task, BindingQuery, Table };
 using enum Usage;
 
 constexpr size_t Variadic = std::numeric_limits<size_t>::max();
@@ -92,6 +93,55 @@ bool isNumericVector(const Type& type) {
     return type.isUnpackedArray() && element && element->isNumeric();
 }
 
+bool isArrayLiteral(const ExpressionSyntax& syntax) {
+    if (auto paren = syntax.as_if<ParenthesizedExpressionSyntax>())
+        return isArrayLiteral(*paren->expression);
+    return syntax.kind == SyntaxKind::AssignmentPatternExpression ||
+           syntax.kind == SyntaxKind::ConcatenationExpression;
+}
+
+bool isTableControl(std::string_view control) {
+    auto trim = [](std::string_view text) {
+        auto first = text.find_first_not_of(" \t");
+        if (first == std::string_view::npos)
+            return text.substr(text.size());
+        return text.substr(first, text.find_last_not_of(" \t") - first + 1);
+    };
+
+    if (auto separator = control.find(';'); separator != std::string_view::npos) {
+        auto selector = trim(control.substr(separator + 1));
+        control = control.substr(0, separator);
+        unsigned column = 0;
+        auto end = selector.data() + selector.size();
+        auto result = std::from_chars(selector.data(), end, column);
+        if (result.ec != std::errc{} || result.ptr != end || column == 0)
+            return false;
+    }
+
+    while (!control.empty()) {
+        auto comma = control.find(',');
+        auto field = trim(control.substr(0, comma));
+        if (!field.empty() &&
+            std::string_view("ID123").find(field.front()) != std::string_view::npos) {
+            field.remove_prefix(1);
+        }
+        if (field.size() > 2 || field.find_first_not_of("CLE") != std::string_view::npos)
+            return false;
+        if (comma == std::string_view::npos)
+            break;
+        control.remove_prefix(comma + 1);
+    }
+    return true;
+}
+
+bool isTableString(const Expression& expr, const ASTContext& context) {
+    if (!expr.isImplicitString())
+        return false;
+    if (auto symbol = expr.getSymbolReference(); symbol && symbol->kind == SymbolKind::Parameter)
+        return true;
+    return bool(context.tryEval(expr));
+}
+
 class VamsBuiltin final : public SystemSubroutine {
 public:
     explicit VamsBuiltin(Signature signature) :
@@ -120,8 +170,8 @@ public:
             }
         }
 
-        if ((kind == Vector || kind == VectorOrFile) &&
-            syntax.kind == SyntaxKind::AssignmentPatternExpression) {
+        if ((kind == Vector || kind == VectorOrFile || (signature.usage == Table && index != 0)) &&
+            isArrayLiteral(syntax)) {
             auto array = comp.emplace<DynamicArrayType>(comp.getRealType());
             return Expression::bindRValue(*array, syntax, {}, context);
         }
@@ -140,6 +190,9 @@ public:
                                const Expression*) const final {
         auto& comp = context.getCompilation();
         auto usage = signature.usage;
+        if (usage == Table)
+            return checkTableArguments(context, args, range);
+
         const bool analog = context.flags.has(ASTFlags::Analog);
         const bool analogStepEvent = name == "initial_step" || name == "final_step";
         if (!analog && usage != Math && usage != KernelQuery &&
@@ -237,6 +290,53 @@ private:
         return signature.variadic;
     }
 
+    const Type& checkTableArguments(const ASTContext& context, Args args, SourceRange range) const {
+        auto& comp = context.getCompilation();
+        if (!checkArgCount(context, false, args, range, 2, Variadic))
+            return comp.getErrorType();
+
+        // The first nonnumeric argument starts the data source [9.21].
+        size_t inputs = 0;
+        while (inputs < args.size() && validArgument(Numeric, *args[inputs], *context.scope))
+            inputs++;
+        if (!inputs)
+            return badArg(context, *args.front());
+
+        auto source = args.subspan(inputs);
+        if (source.size() > 1 && source.back()->isImplicitString()) {
+            const auto& control = *source.back();
+            if (!isTableString(control, context)) {
+                context.addDiag(diag::VamsTableControl, control.sourceRange);
+                return comp.getErrorType();
+            }
+            if (auto value = context.tryEval(control)) {
+                auto text = value.convertToStr();
+                if (!text.isString() || !isTableControl(text.str())) {
+                    context.addDiag(diag::VamsTableControl, control.sourceRange);
+                    return comp.getErrorType();
+                }
+            }
+            source = source.first(source.size() - 1);
+        }
+
+        if (source.size() == 1) {
+            auto& data = *source.front();
+            auto element = data.type->getArrayElementType();
+            if (isTableString(data, context) ||
+                (data.type->isUnpackedArray() && element && isNumericVector(*element))) {
+                return comp.getRealType();
+            }
+        }
+        else if (source.size() > inputs && std::ranges::all_of(source, [](auto arg) {
+                     return isNumericVector(*arg->type);
+                 })) {
+            return comp.getRealType();
+        }
+
+        context.addDiag(diag::VamsTableData, range);
+        return comp.getErrorType();
+    }
+
     static bool validArgument(ArgumentKind kind, const Expression& arg, const Scope& scope) {
         auto symbol = arg.getSymbolReference();
         switch (kind) {
@@ -307,6 +407,7 @@ const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& con
 
     // [4.3], [4.5], [4.6], [5.10], [9]. Unspecified argument kinds are numeric.
     static const VamsBuiltin builtins[] = {
+        VamsBuiltin({"$table_model", Table, 2, Variadic}),
         VamsBuiltin({"abs", Math, 1, 1}),
         VamsBuiltin({"min", Math, 2, 2}),
         VamsBuiltin({"max", Math, 2, 2}),

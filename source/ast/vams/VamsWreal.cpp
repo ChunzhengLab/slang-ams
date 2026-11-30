@@ -233,17 +233,24 @@ struct PortAliases : ASTVisitor<PortAliases, VisitFlags::Symbols> {
     flat_hash_map<const NetSymbol*, SmallVector<Alias, 2>> adjacent;
     std::vector<const NetSymbol*> realNets;
     std::vector<Boundary> boundaries;
+    std::vector<const PortSymbol*> drivenRealInputs;
+    std::vector<const InstanceSymbol*> instances;
 
     void handle(const InstanceSymbol& instance) {
         if (instance.body.isUninstantiated())
             return;
 
+        instances.push_back(&instance);
         for (auto connection : instance.getPortConnections()) {
             auto port = connection->port.as_if<PortSymbol>();
             auto expr = connection->getExpression();
             if (!port || !expr || expr->bad() || port->direction == ArgumentDirection::Ref) {
                 continue;
             }
+
+            auto internal = getPortNet(*port);
+            if (port->direction == ArgumentDirection::In && isWreal(internal))
+                drivenRealInputs.push_back(port);
 
             if (auto assignment = expr->as_if<AssignmentExpression>())
                 expr = &assignment->left();
@@ -253,7 +260,6 @@ struct PortAliases : ASTVisitor<PortAliases, VisitFlags::Symbols> {
                 (internalExpr && !isWholeNetReference(*internalExpr)))
                 continue;
 
-            auto internal = getPortNet(*port);
             auto external = getNet(expr->getSymbolReference());
             if (!internal || !external || getNetDomain(*internal) != DisciplineDomain::Discrete ||
                 getNetDomain(*external) != DisciplineDomain::Discrete) {
@@ -339,6 +345,33 @@ WrealConnections::WrealConnections(const RootSymbol& root) {
         }
     }
 
+    // Each affected body and its ancestors must be analyzed at the actual site.
+    auto markPath = [&](const Symbol& segment) {
+        for (auto scope = segment.getParentScope(); scope;) {
+            auto body = scope->getContainingInstance();
+            if (!body || !uniqueBodies.emplace(body).second || !body->parentInstance)
+                break;
+            scope = body->parentInstance->getParentScope();
+        }
+    };
+    for (auto net : nets)
+        markPath(*net);
+    for (auto port : ports)
+        markPath(*port);
+
+    // Input drivers also depend on the instance when a real expression, rather
+    // than another net segment, is attached to a wreal input.
+    for (auto port : aliases.drivenRealInputs)
+        markPath(*port);
+
+    for (auto instance : aliases.instances) {
+        if (auto canonical = instance->getCanonicalBody();
+            canonical &&
+            (uniqueBodies.contains(&instance->body) || uniqueBodies.contains(canonical))) {
+            cachedInstances.push_back(instance);
+        }
+    }
+
     for (auto& boundary : aliases.boundaries) {
         if (!nets.contains(boundary.internal) && !nets.contains(boundary.external))
             continue;
@@ -360,6 +393,28 @@ WrealConnections::WrealConnections(const RootSymbol& root) {
 bool hasWrealNets(const Compilation& compilation) {
     auto state = compilation.getVamsStateIfPresent();
     return state && state->hasWrealNets();
+}
+
+void revisitWrealInstances(Compilation& compilation,
+                           function_ref<bool(const InstanceBodySymbol&)> wasVisited,
+                           function_ref<void(const InstanceSymbol&)> visit) {
+    auto cached = compilation.getVamsState().resolveWrealConnections(
+        compilation.getRootNoFinalize());
+
+    // Invalidate all mismatched entries before replay so a later instance
+    // cannot temporarily reuse a body that is about to be detached.
+    for (auto instance : cached) {
+        if (!wasVisited(instance->body))
+            instance->getCanonicalBody()->undoCachedReuse();
+        instance->setCanonicalBody(nullptr);
+    }
+    for (auto instance : cached)
+        visit(*instance);
+}
+
+bool requiresUniqueWrealBody(const InstanceBodySymbol& body) {
+    auto connections = getWrealConnections(body.getCompilation());
+    return connections && connections->uniqueBodies.contains(&body);
 }
 
 bool isCollapsedWrealPort(const PortSymbol& port) {
