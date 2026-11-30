@@ -124,15 +124,17 @@ paramset nch analog_all;
 endparamset
 
 connectmodule a2d(d, a);
+    parameter real vdd = 5.0;
     input d;
     output a;
+    \logic d;
     electrical a;
 endmodule
 
 connectrules mixedsignal;
     connect a2d merged #(.vdd(1.8)) input \logic , output electrical;
     connect a2d split;
-    connect a2d highvoltage, electrical;
+    connect a2d \logic , highvoltage;
     connect electrical, highvoltage resolveto electrical;
     connect \logic resolveto exclude;
 endconnectrules

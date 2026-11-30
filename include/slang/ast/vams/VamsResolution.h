@@ -58,6 +58,10 @@ struct SLANG_EXPORT ConnectInsertion {
     /// lower connection).
     size_t upper;
     size_t lower;
+
+    /// The connect statement that selects the connect module for this port
+    /// [7.8.1], or nullptr if no connect rule fits.
+    const ConnectInsertionRule* rule = nullptr;
 };
 
 /// The disciplines of the segments of every signal that reaches the continuous

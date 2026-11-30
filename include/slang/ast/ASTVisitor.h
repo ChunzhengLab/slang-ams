@@ -284,6 +284,7 @@ decltype(auto) Symbol::visit(TVisitor&& visitor, Args&&... args) const {
         SYMBOL(Nature);
         SYMBOL(Discipline);
         SYMBOL(Branch);
+        SYMBOL(ConnectRules);
         TYPE(PredefinedIntegerType);
         TYPE(ScalarType);
         TYPE(FloatingType);

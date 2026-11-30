@@ -3,6 +3,8 @@
 
 #include "VamsTest.h"
 
+#include "slang/ast/symbols/CompilationUnitSymbols.h"
+#include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
 #include "slang/ast/vams/VamsResolution.h"
 
@@ -20,9 +22,24 @@ discipline thermal; potential Temperature; enddiscipline
 discipline ddiscrete; domain discrete; enddiscipline
 
 module digital_out(out); output out; reg out; initial out = 0; endmodule
+module digital_in(in); input in; reg r; always @(in) r = in; endmodule
 module analog_in(in); input in; electrical in; analog V(in) <+ 0; endmodule
+module analog_out(out); output out; electrical out; analog V(out) <+ 1; endmodule
 module thermal_io(t); inout t; thermal t; endmodule
+
+connectmodule d2a(d, a); input d; output a; ddiscrete d; electrical a; endmodule
+connectmodule a2d(a, d); input a; output d; electrical a; ddiscrete d; endmodule
 )";
+
+/// All diagnostics of the given source, appended to the declarations.
+std::vector<DiagCode> allCodes(std::string_view source) {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, source)));
+    std::vector<DiagCode> codes;
+    for (auto& diag : compilation.getAllDiagnostics())
+        codes.push_back(diag.code);
+    return codes;
+}
 
 } // namespace
 
@@ -102,4 +119,116 @@ TEST_CASE("VAMS discipline resolution rules") {
          {diag::UnresolvedMixedSignal}},
     };
     checkCounterexamples(declarations, cases);
+}
+
+TEST_CASE("VAMS connect modules are selected by direction and discipline") {
+    Compilation compilation;
+    compilation.addSyntaxTree(
+        parseVams(fmt::format("`default_discipline ddiscrete\n{}\n{}", declarations, R"(
+connectrules rules;
+    connect d2a;
+    connect a2d;
+endconnectrules
+module top;
+    wire toAnalog, toDigital;
+    digital_out d(toAnalog);
+    analog_in a(toAnalog);
+    analog_out o(toDigital);
+    digital_in i(toDigital);
+endmodule
+)")));
+    NO_COMPILATION_ERRORS;
+
+    // Connect modules are inserted, so they are never top level [7.5].
+    CHECK(std::ranges::none_of(compilation.getRoot().topInstances, [](auto top) {
+        return vams::isConnectModule(top->getDefinition());
+    }));
+
+    // Data leaves digital_out through an output port and enters digital_in
+    // through an input port [7.8.1].
+    auto insertions = compilation.getVamsResolution().getInsertions();
+    REQUIRE(insertions.size() == 2);
+    flat_hash_map<std::string, std::string_view> modules;
+    for (auto& insertion : insertions) {
+        REQUIRE(insertion.rule);
+        modules[insertion.instancePath] = insertion.rule->module->name;
+    }
+    CHECK(modules["top.d"] == "d2a");
+    CHECK(modules["top.i"] == "a2d");
+}
+
+TEST_CASE("VAMS resolveto rules pick one discipline for a net") {
+    // Exact matches win over rules that merely cover the disciplines [7.7.2.1].
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, R"(
+discipline electrical2; potential Voltage; flow Current; enddiscipline
+discipline electrical3; potential Voltage; flow Current; enddiscipline
+module analog_in2(in); input in; electrical2 in; endmodule
+module analog_in3(in); input in; electrical3 in; endmodule
+connectrules rules;
+    connect electrical, electrical2, electrical3 resolveto electrical3;
+    connect electrical, electrical2 resolveto electrical2;
+endconnectrules
+module top;
+    wire exact, covered;
+    analog_in a1(exact);
+    analog_in2 a2(exact);
+    analog_in2 b2(covered);
+    analog_in3 b3(covered);
+endmodule
+)")));
+    NO_COMPILATION_ERRORS;
+
+    auto& resolution = compilation.getVamsResolution();
+    CHECK(resolution.findSegment("top.exact")->discipline->name == "electrical2");
+    CHECK(resolution.findSegment("top.covered")->discipline->name == "electrical3");
+}
+
+TEST_CASE("VAMS connect rule diagnostics") {
+    const Counterexample cases[] = {
+        {"a connect statement names a connect module [7.7.1]",
+         "connectrules r; connect thermal_io; endconnectrules",
+         {diag::NotAConnectModule}},
+        {"a connect module bridges one continuous and one discrete port [7.6]",
+         "connectmodule bad(x); inout x; electrical x; endmodule\n"
+         "connectrules r; connect bad; endconnectrules",
+         {diag::InvalidConnectModule}},
+        {"connect module ports pair input with output, or inout with inout [7.6]",
+         "connectmodule bad(d, a); input d; input a; ddiscrete d; electrical a; endmodule\n"
+         "connectrules r; connect bad; endconnectrules",
+         {diag::InvalidConnectDirections}},
+        {"overrides pair a continuous and a discrete discipline [7.7.1]",
+         "connectrules r; connect d2a electrical, thermal; endconnectrules",
+         {diag::ConnectOverrideDomains}},
+        {"overrides are compatible with the module's disciplines [7.7.1]",
+         "connectrules r; connect d2a ddiscrete, thermal; endconnectrules",
+         {diag::IncompatibleConnectOverride}},
+        {"resolveto exclude keeps disciplines apart [7.7.2]",
+         "discipline e2; potential Voltage; flow Current; enddiscipline\n"
+         "module in2(in); input in; e2 in; endmodule\n"
+         "connectrules r; connect electrical, e2 resolveto exclude; endconnectrules\n"
+         "module top; wire w; analog_in a(w); in2 b(w); endmodule",
+         {diag::ExcludedDisciplines}},
+    };
+    checkCounterexamples(declarations, cases);
+
+    // Warnings: several rules fit equally [7.7.2.1], and rules that exist but
+    // bridge nothing for a mixed port [7.8.1].
+    CHECK(std::ranges::count(allCodes(R"(
+discipline e2; potential Voltage; flow Current; enddiscipline
+module in2(in); input in; e2 in; endmodule
+connectrules r;
+    connect electrical, e2 resolveto electrical;
+    connect electrical, e2 resolveto e2;
+endconnectrules
+module top; wire w; analog_in a(w); in2 b(w); endmodule
+)"),
+                             diag::AmbiguousResolveTo) == 1);
+    CHECK(std::ranges::count(allCodes(R"(
+`default_discipline ddiscrete
+connectrules r; connect a2d; endconnectrules
+module digital_out2(out); output out; reg out; endmodule
+module top; wire w; digital_out2 d(w); analog_in a(w); endmodule
+)"),
+                             diag::NoConnectModule) == 1);
 }

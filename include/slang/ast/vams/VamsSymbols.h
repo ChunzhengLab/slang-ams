@@ -11,6 +11,7 @@
 #include <optional>
 
 #include "slang/ast/Expression.h"
+#include "slang/ast/SemanticFacts.h"
 #include "slang/ast/Symbol.h"
 #include "slang/syntax/SyntaxFwd.h"
 #include "slang/util/Enum.h"
@@ -225,6 +226,66 @@ private:
     const Resolved& resolve() const;
 
     mutable std::optional<Resolved> resolved;
+};
+
+/// One port of a connect module as a connect rule uses it: its direction and
+/// discipline, taken from the module or overridden by the rule [7.6, 7.7.1].
+struct SLANG_EXPORT ConnectPort {
+    ArgumentDirection direction;
+    not_null<const DisciplineSymbol*> discipline;
+};
+
+/// A connect statement naming a connect module to insert where the continuous
+/// and discrete domains meet [7.7.1].
+struct SLANG_EXPORT ConnectInsertionRule {
+    not_null<const syntax::ConnectInsertionSyntax*> syntax;
+
+    /// The connect module, or nullptr if the statement doesn't name a valid one.
+    const DefinitionSymbol* module = nullptr;
+
+    /// The module's continuous and discrete ports, as the rule uses them. Both
+    /// are present whenever the module is.
+    std::optional<ConnectPort> continuousPort = std::nullopt;
+    std::optional<ConnectPort> discretePort = std::nullopt;
+};
+
+/// A connect statement that resolves several disciplines meeting on one net
+/// to a single one, or excludes them from meeting [7.7.2].
+struct SLANG_EXPORT ConnectResolutionRule {
+    not_null<const syntax::ConnectResolutionSyntax*> syntax;
+    std::span<const DisciplineSymbol* const> disciplines;
+
+    /// The resulting discipline, or nullptr for `resolveto exclude`.
+    const DisciplineSymbol* result = nullptr;
+};
+
+/// A connectrules declaration: the connect statements that steer connect module
+/// insertion and discipline resolution [7.7].
+class SLANG_EXPORT ConnectRulesSymbol final : public Symbol {
+public:
+    ConnectRulesSymbol(std::string_view name, SourceLocation loc);
+
+    std::span<const ConnectInsertionRule> getInsertionRules() const { return resolve().insertions; }
+    std::span<const ConnectResolutionRule> getResolutionRules() const {
+        return resolve().resolutions;
+    }
+
+    void serializeTo(ASTSerializer& serializer) const;
+
+    static ConnectRulesSymbol& fromSyntax(const Scope& scope,
+                                          const syntax::ConnectRulesDeclarationSyntax& syntax);
+
+    static bool isKind(SymbolKind kind) { return kind == SymbolKind::ConnectRules; }
+
+private:
+    struct Rules {
+        std::span<const ConnectInsertionRule> insertions;
+        std::span<const ConnectResolutionRule> resolutions;
+    };
+
+    const Rules& resolve() const;
+
+    mutable std::optional<Rules> rules;
 };
 
 namespace vams {

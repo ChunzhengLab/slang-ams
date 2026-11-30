@@ -458,7 +458,8 @@ const RootSymbol& Compilation::getRoot(bool skipDefParamsAndBinds) {
                 if (!def.syntaxTree || !def.syntaxTree->isLibraryUnit) {
                     if (def.definitionKind == DefinitionKind::Module ||
                         def.definitionKind == DefinitionKind::Program) {
-                        if (isValidTop(def)) {
+                        // Verilog-AMS connect modules are inserted, never top level [VAMS 7.5].
+                        if (isValidTop(def) && !vams::isConnectModule(def)) {
                             // This definition can be automatically instantiated. Break out
                             // of the inner loop since there may be duplicate definitions
                             // with the same name; we only want to instantiate one of them.

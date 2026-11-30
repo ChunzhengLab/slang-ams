@@ -89,8 +89,9 @@ endconnectrules
 )");
     CHECK(std::ranges::count(diagCodes(*tree), diag::DirectiveInsideDesignElement) == 1);
 
+    // Connect rules have semantics now; this one names no connect module.
     CHECK(compileCodes(parseVams("connectrules r; connect a2d; endconnectrules")) ==
-          std::vector<DiagCode>{diag::VamsNotYetSupported});
+          std::vector<DiagCode>{diag::NotAConnectModule});
 }
 
 TEST_CASE("VAMS connect modules are modules") {

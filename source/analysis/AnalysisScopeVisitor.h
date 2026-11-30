@@ -485,7 +485,8 @@ struct AnalysisScopeVisitor {
                          ModportClockingSymbol, ElabSystemTaskSymbol, DefParamSymbol,
                          PrimitivePortSymbol, CoverageBinSymbol, TimingPathSymbol, PulseStyleSymbol,
                          SystemTimingCheckSymbol, NetAliasSymbol, ConfigBlockSymbol,
-                         CheckerInstanceBodySymbol, NatureSymbol, DisciplineSymbol, BranchSymbol> ||
+                         CheckerInstanceBodySymbol, NatureSymbol, DisciplineSymbol, BranchSymbol,
+                         ConnectRulesSymbol> ||
                  std::is_base_of_v<Type, T>)
     void visit(const T& symbol) {
         // Everything else doesn't need to be analyzed (except visiting expressions, if necessary).

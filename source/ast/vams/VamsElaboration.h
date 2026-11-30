@@ -27,6 +27,7 @@ class Symbol;
 class NatureSymbol;
 class DisciplineSymbol;
 class BranchSymbol;
+class ConnectRulesSymbol;
 class NetSymbol;
 class ParameterSymbol;
 class ProceduralBlockSymbol;
@@ -58,6 +59,7 @@ void diagnose(const NatureSymbol& symbol);
 void diagnose(const DisciplineSymbol& symbol);
 void diagnose(const NetSymbol& symbol);
 void diagnose(const BranchSymbol& symbol);
+void diagnose(const ConnectRulesSymbol& symbol);
 void diagnose(const ParameterSymbol& symbol);
 void diagnose(const SubroutineSymbol& symbol);
 

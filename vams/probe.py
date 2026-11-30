@@ -139,7 +139,10 @@ SNIPPETS = [
     ("paramset", "paramset nch my_nmos; parameter real l = 1u; .l = l; endparamset"),
     (
         "connectrules",
-        "connectrules mixedsignal; connect a2d input electrical, output ddiscrete; endconnectrules",
+        STANDARD_DISCIPLINES
+        + "connectmodule a2d(a, d); input a; output d; electrical a; ddiscrete d; endmodule\n"
+        + "connectrules mixedsignal; connect a2d input electrical, output ddiscrete; "
+        + "endconnectrules",
     ),
     ("connectmodule", "connectmodule a2d(i, o); input i; output o; endmodule"),
     (

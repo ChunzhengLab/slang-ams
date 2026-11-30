@@ -676,6 +676,225 @@ void BranchSymbol::serializeTo(ASTSerializer& serializer) const {
         serializer.write("range", range->toString());
 }
 
+namespace {
+
+const DisciplineSymbol* findDiscipline(const Scope& scope, Token name) {
+    if (name.isMissing())
+        return nullptr;
+
+    auto found = Lookup::unqualifiedAt(scope, name.valueText(), LookupLocation::max, name.range());
+    if (found && !found->as_if<DisciplineSymbol>())
+        scope.addDiag(diag::NotADiscipline, name.range()) << name.valueText();
+    return found ? found->as_if<DisciplineSymbol>() : nullptr;
+}
+
+// The port directions a connect module can have [7.6, Table 7-2].
+bool isValidConnectDirections(ArgumentDirection continuous, ArgumentDirection discrete) {
+    using enum ArgumentDirection;
+    return (continuous == In && discrete == Out) || (continuous == Out && discrete == In) ||
+           (continuous == InOut && discrete == InOut);
+}
+
+// The continuous and discrete ports of a connect module, or nothing (after a
+// diagnostic) if it doesn't have exactly one of each with valid directions.
+std::optional<std::pair<ConnectPort, ConnectPort>> getConnectPorts(const Scope& scope,
+                                                                   const DefinitionSymbol& module,
+                                                                   SourceRange range) {
+    auto& instance = InstanceSymbol::createDefault(scope.getCompilation(), module);
+    auto portList = instance.body.getPortList();
+
+    std::optional<ConnectPort> continuous, discrete;
+    bool valid = portList.size() == 2;
+    for (auto member : portList) {
+        auto port = member->as_if<PortSymbol>();
+        auto net = port && port->internalSymbol ? port->internalSymbol->as_if<NetSymbol>()
+                                                : nullptr;
+        if (!net || !net->discipline) {
+            valid = false;
+            break;
+        }
+
+        auto& slot = vams::getNetDomain(*net) == DisciplineDomain::Continuous ? continuous
+                                                                              : discrete;
+        valid &= !slot;
+        slot = ConnectPort{port->direction, net->discipline};
+    }
+
+    if (!valid || !continuous || !discrete) {
+        scope.addDiag(diag::InvalidConnectModule, range) << module.name;
+        return std::nullopt;
+    }
+    if (!isValidConnectDirections(continuous->direction, discrete->direction)) {
+        scope.addDiag(diag::InvalidConnectDirections, range);
+        return std::nullopt;
+    }
+    return std::pair{*continuous, *discrete};
+}
+
+// Applies `connect m d1, d2;` or `connect m input d1, output d2;`: the
+// disciplines replace the module's own, which they must be compatible with,
+// and directions, if given, replace its directions [7.7.1].
+bool applyOverrides(const Scope& scope, const ConnectPortOverridesSyntax& syntax,
+                    ConnectInsertionRule& rule) {
+    auto first = findDiscipline(scope, syntax.firstDiscipline);
+    auto second = findDiscipline(scope, syntax.secondDiscipline);
+    if (!first || !second)
+        return false;
+
+    auto isContinuous = [](const DisciplineSymbol& d) {
+        return d.getDomain() == DisciplineDomain::Continuous;
+    };
+    if (isContinuous(*first) == isContinuous(*second)) {
+        scope.addDiag(diag::ConnectOverrideDomains, syntax.sourceRange());
+        return false;
+    }
+
+    auto override = [&](ConnectPort& port, const DisciplineSymbol& discipline, Token direction,
+                        Token name) {
+        if (!discipline.isCompatibleWith(*port.discipline)) {
+            scope.addDiag(diag::IncompatibleConnectOverride, name.range())
+                << discipline.name << port.discipline->name << rule.module->name;
+            return false;
+        }
+        port.discipline = &discipline;
+        if (direction)
+            port.direction = SemanticFacts::getDirection(direction.kind);
+        return true;
+    };
+
+    // Both overrides are checked, so that each problem is reported.
+    auto& continuousPort = *rule.continuousPort;
+    auto& discretePort = *rule.discretePort;
+    const bool firstIsContinuous = isContinuous(*first);
+    const bool firstOk = override(firstIsContinuous ? continuousPort : discretePort, *first,
+                                  syntax.firstDirection, syntax.firstDiscipline);
+    const bool secondOk = override(firstIsContinuous ? discretePort : continuousPort, *second,
+                                   syntax.secondDirection, syntax.secondDiscipline);
+    bool ok = firstOk && secondOk;
+    if (ok && !isValidConnectDirections(continuousPort.direction, discretePort.direction)) {
+        scope.addDiag(diag::InvalidConnectDirections, syntax.sourceRange());
+        ok = false;
+    }
+    return ok;
+}
+
+ConnectInsertionRule resolveInsertion(const Scope& scope, const ConnectInsertionSyntax& syntax) {
+    ConnectInsertionRule rule{&syntax};
+    auto name = syntax.moduleName;
+    if (name.isMissing())
+        return rule;
+
+    auto found = scope.getCompilation().tryGetDefinition(name.valueText(), scope).definition;
+    auto module = found ? found->as_if<DefinitionSymbol>() : nullptr;
+    if (!module || !vams::isConnectModule(*module)) {
+        scope.addDiag(diag::NotAConnectModule, name.range()) << name.valueText();
+        return rule;
+    }
+
+    auto ports = getConnectPorts(scope, *module, name.range());
+    if (!ports)
+        return rule;
+
+    rule.module = module;
+    rule.continuousPort = ports->first;
+    rule.discretePort = ports->second;
+    if (syntax.overrides && !applyOverrides(scope, *syntax.overrides, rule)) {
+        rule.module = nullptr;
+        rule.continuousPort.reset();
+        rule.discretePort.reset();
+    }
+    return rule;
+}
+
+ConnectResolutionRule resolveResolution(const Scope& scope, const ConnectResolutionSyntax& syntax) {
+    SmallVector<const DisciplineSymbol*> disciplines;
+    for (auto name : syntax.disciplines) {
+        if (auto discipline = findDiscipline(scope, name->identifier))
+            disciplines.push_back(discipline);
+    }
+
+    ConnectResolutionRule rule{&syntax, disciplines.copy(scope.getCompilation())};
+    if (syntax.result.kind != TokenKind::ExcludeKeyword)
+        rule.result = findDiscipline(scope, syntax.result);
+    return rule;
+}
+
+void serializePort(ASTSerializer& serializer, std::string_view name,
+                   const std::optional<ConnectPort>& port) {
+    if (!port)
+        return;
+
+    serializer.writeProperty(name);
+    serializer.startObject();
+    serializer.write("direction", toString(port->direction));
+    serializer.writeLink("discipline", *port->discipline);
+    serializer.endObject();
+}
+
+} // namespace
+
+ConnectRulesSymbol::ConnectRulesSymbol(std::string_view name, SourceLocation loc) :
+    Symbol(SymbolKind::ConnectRules, name, loc) {
+}
+
+ConnectRulesSymbol& ConnectRulesSymbol::fromSyntax(const Scope& scope,
+                                                   const ConnectRulesDeclarationSyntax& syntax) {
+    auto rules = scope.getCompilation().emplace<ConnectRulesSymbol>(syntax.name.valueText(),
+                                                                    syntax.name.location());
+    rules->setSyntax(syntax);
+    rules->setAttributes(scope, syntax.attributes);
+    return *rules;
+}
+
+const ConnectRulesSymbol::Rules& ConnectRulesSymbol::resolve() const {
+    if (rules)
+        return *rules;
+
+    auto& scope = *getParentScope();
+    SmallVector<ConnectInsertionRule> insertions;
+    SmallVector<ConnectResolutionRule> resolutions;
+    for (auto item : getSyntax()->as<ConnectRulesDeclarationSyntax>().items) {
+        if (auto insertion = item->as_if<ConnectInsertionSyntax>())
+            insertions.push_back(resolveInsertion(scope, *insertion));
+        else if (auto resolution = item->as_if<ConnectResolutionSyntax>())
+            resolutions.push_back(resolveResolution(scope, *resolution));
+    }
+
+    auto& comp = scope.getCompilation();
+    rules = Rules{insertions.copy(comp), resolutions.copy(comp)};
+    return *rules;
+}
+
+void ConnectRulesSymbol::serializeTo(ASTSerializer& serializer) const {
+    serializer.startArray("insertions");
+    for (auto& rule : getInsertionRules()) {
+        serializer.startObject();
+        if (rule.module)
+            serializer.writeLink("module", *rule.module);
+        if (auto mode = rule.syntax->mode)
+            serializer.write("mode", mode.valueText());
+        serializePort(serializer, "continuousPort", rule.continuousPort);
+        serializePort(serializer, "discretePort", rule.discretePort);
+        serializer.endObject();
+    }
+    serializer.endArray();
+
+    serializer.startArray("resolutions");
+    for (auto& rule : getResolutionRules()) {
+        serializer.startObject();
+        serializer.startArray("disciplines");
+        for (auto discipline : rule.disciplines)
+            serializer.serialize(discipline->name);
+        serializer.endArray();
+        if (rule.result)
+            serializer.writeLink("result", *rule.result);
+        else
+            serializer.write("result", "exclude"sv);
+        serializer.endObject();
+    }
+    serializer.endArray();
+}
+
 namespace vams {
 
 const NatureSymbol* getBranchNature(const DisciplineSymbol& first, const DisciplineSymbol* second,

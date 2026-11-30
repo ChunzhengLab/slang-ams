@@ -45,8 +45,6 @@ std::string_view describeMember(SyntaxKind kind) {
     switch (kind) {
         case SyntaxKind::ParamSetDeclaration:
             return "paramset declarations";
-        case SyntaxKind::ConnectRulesDeclaration:
-            return "connectrules declarations";
         default:
             return {};
     }
@@ -135,6 +133,11 @@ bool Scope::addVamsMembers(const SyntaxNode& syntax) {
             }
             return true;
         }
+        case SyntaxKind::ConnectRulesDeclaration:
+            // The parser only allows these at the top level.
+            addMember(
+                ConnectRulesSymbol::fromSyntax(*this, syntax.as<ConnectRulesDeclarationSyntax>()));
+            return true;
         case SyntaxKind::BranchDeclaration: {
             // Elsewhere the parser has already reported the declaration.
             if (asSymbol().kind != SymbolKind::InstanceBody &&
@@ -394,6 +397,10 @@ void diagnose(const NatureSymbol& symbol) {
 
 void diagnose(const DisciplineSymbol& symbol) {
     symbol.checkBindings();
+}
+
+void diagnose(const ConnectRulesSymbol& symbol) {
+    symbol.getInsertionRules();
 }
 
 void diagnose(const BranchSymbol& symbol) {

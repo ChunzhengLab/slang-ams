@@ -130,6 +130,16 @@ public:
         for (auto& tree : compilation.getSyntaxTrees())
             defaults.visit(tree->root());
 
+        for (auto unit : compilation.getRoot().compilationUnits) {
+            // The rules live in their symbols, which outlive the resolution.
+            for (auto& rules : unit->membersOfType<ConnectRulesSymbol>()) {
+                for (auto& rule : rules.getInsertionRules())
+                    insertionRules.push_back(&rule);
+                for (auto& rule : rules.getResolutionRules())
+                    resolutionRules.push_back(&rule);
+            }
+        }
+
         for (auto top : compilation.getRoot().topInstances) {
             prefixes.emplace_back(top->name);
             expand(*top, prefixes.size() - 1);
@@ -154,8 +164,11 @@ public:
 
         for (auto& port : ports) {
             if (check(port, segments, renumbered)) {
-                insertions.push_back({prefixes[port.instancePrefix], port.port,
-                                      renumbered[port.upper], renumbered[port.lower]});
+                auto& insertion = insertions.emplace_back(prefixes[port.instancePrefix], port.port,
+                                                          renumbered[port.upper],
+                                                          renumbered[port.lower]);
+                insertion.rule = selectConnectModule(port, segments[insertion.upper],
+                                                     segments[insertion.lower]);
             }
         }
     }
@@ -193,6 +206,8 @@ private:
     std::vector<std::string> prefixes;
     DefaultDisciplineScanner defaults;
     flat_hash_map<const InstanceBodySymbol*, DigitalUses> digitalUses;
+    std::vector<const ConnectInsertionRule*> insertionRules;
+    std::vector<const ConnectResolutionRule*> resolutionRules;
 
     size_t addNode(const ValueSymbol& symbol, const InstanceSymbol& instance, size_t prefix) {
         Node node{&symbol, &instance.body, prefix, {}};
@@ -338,9 +353,23 @@ private:
             }
         }
 
-        // Several candidates need a resolveto connect statement [7.4.1], which
-        // connectrules support does not provide yet. Continuous ones must at
-        // least be compatible with each other [7.4.3].
+        // Several candidates need a resolveto connect statement [7.4.1]. Without
+        // one, continuous candidates must at least be compatible [7.4.3].
+        if (candidates.size() > 1) {
+            if (auto rule = findResolution(node, candidates)) {
+                if (rule->result) {
+                    node.discipline = rule->result;
+                    node.source = DisciplineSource::Resolved;
+                }
+                else {
+                    node.symbol->getParentScope()->addDiag(diag::ExcludedDisciplines,
+                                                           node.symbol->location)
+                        << pathOf(node) << candidates[0]->name << candidates[1]->name;
+                }
+                return;
+            }
+        }
+
         if (candidates.size() > 1 && node.domain == DisciplineDomain::Continuous) {
             for (auto other : std::span(candidates).subspan(1)) {
                 if (!candidates[0]->isCompatibleWith(*other)) {
@@ -360,6 +389,72 @@ private:
         else if (candidates.empty()) {
             applyDefault(node);
         }
+    }
+
+    // The resolveto statement for a set of disciplines meeting on one segment:
+    // one that lists exactly them, else one that lists them all [7.7.2.1]. If
+    // several fit equally well, the first applies, with a warning.
+    const ConnectResolutionRule* findResolution(const Node& node,
+                                                std::span<const DisciplineSymbol* const> set) {
+        auto covers = [&](const ConnectResolutionRule& rule) {
+            return std::ranges::all_of(set, [&](auto d) {
+                return std::ranges::find(rule.disciplines, d) != rule.disciplines.end();
+            });
+        };
+
+        for (bool exact : {true, false}) {
+            const ConnectResolutionRule* found = nullptr;
+            for (auto rule : resolutionRules) {
+                if (!covers(*rule) || (exact && rule->disciplines.size() != set.size()))
+                    continue;
+                if (found) {
+                    node.symbol->getParentScope()->addDiag(diag::AmbiguousResolveTo,
+                                                           node.symbol->location)
+                        << pathOf(node);
+                    break;
+                }
+                found = rule;
+            }
+            if (found)
+                return found;
+        }
+        return nullptr;
+    }
+
+    // The connect statement whose connect module bridges a mixed port [7.8.1].
+    // Data flows into the instance through an input port and out through an
+    // output port; an inout port needs a bidirectional module. Missing rules
+    // are reported only when the design has connect rules at all: otherwise they
+    // presumably come from the tool.
+    const ConnectInsertionRule* selectConnectModule(const Port& port, const NetSegment& upper,
+                                                    const NetSegment& lower) {
+        using enum ArgumentDirection;
+        auto direction = port.port->direction;
+        auto& continuous = upper.domain == DisciplineDomain::Continuous ? upper : lower;
+        auto& discrete = upper.domain == DisciplineDomain::Continuous ? lower : upper;
+        if (!continuous.discipline || !discrete.discipline)
+            return nullptr;
+
+        // The direction the connect module's continuous port needs.
+        ArgumentDirection wanted = InOut;
+        if (direction == In)
+            wanted = &continuous == &upper ? In : Out;
+        else if (direction == Out)
+            wanted = &continuous == &lower ? In : Out;
+
+        for (auto rule : insertionRules) {
+            if (rule->module && rule->continuousPort->direction == wanted &&
+                rule->continuousPort->discipline->isCompatibleWith(*continuous.discipline) &&
+                rule->discretePort->discipline->isCompatibleWith(*discrete.discipline)) {
+                return rule;
+            }
+        }
+
+        if (!insertionRules.empty()) {
+            port.scope->addDiag(diag::NoConnectModule, port.connection->sourceRange)
+                << port.port->name << continuous.discipline->name << discrete.discipline->name;
+        }
+        return nullptr;
     }
 
     // Applies `default_discipline to a segment whose children give it none [10.2].
