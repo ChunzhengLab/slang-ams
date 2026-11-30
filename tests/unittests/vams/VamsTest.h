@@ -62,11 +62,12 @@ struct Counterexample {
 
 /// Checks that each source, appended to the shared declarations, produces
 /// exactly its expected errors, so that no rule cascades into others.
-inline void checkCounterexamples(std::string_view declarations,
-                                 std::span<const Counterexample> cases) {
+inline void checkCounterexamples(
+    std::string_view declarations, std::span<const Counterexample> cases,
+    function_ref<std::vector<DiagCode>(std::string_view)> getErrors = errorCodes) {
     for (auto& c : cases) {
         INFO(c.rule << ":\n" << c.source);
-        CHECK(errorCodes(fmt::format("{}\n{}", declarations, c.source)) == c.expected);
+        CHECK(getErrors(fmt::format("{}\n{}", declarations, c.source)) == c.expected);
     }
 }
 

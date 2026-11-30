@@ -20,6 +20,7 @@ class Compilation;
 class DisciplineSymbol;
 class NatureSymbol;
 class ParamsetSymbol;
+class RootSymbol;
 class Symbol;
 class VariableSymbol;
 
@@ -28,6 +29,7 @@ class VariableSymbol;
 namespace slang::ast::vams {
 
 class DisciplineResolution;
+class WrealConnections;
 
 /// The Verilog-AMS declarations and analyses that span a whole compilation
 /// rather than one scope. The compilation owns one; see Compilation::getVamsState.
@@ -68,12 +70,26 @@ public:
     /// The discipline resolution of the elaborated design [7.4], computed on first use.
     const DisciplineResolution& getResolution(Compilation& compilation);
 
+    /// Records that an input text declares at least one wreal net or port.
+    void noteWrealNets() { anyWrealNets = true; }
+
+    /// True if elaboration needs to collapse real net segments before driver analysis.
+    bool hasWrealNets() const { return anyWrealNets; }
+
+    /// Builds the connections between segments of each wreal net [3.7].
+    void resolveWrealConnections(const RootSymbol& root);
+
+    /// Gets the real net connections after elaboration.
+    const WrealConnections* getWrealConnections() const { return wrealConnections.get(); }
+
 private:
     flat_hash_map<std::string_view, const Symbol*> globals;
     flat_hash_map<std::string_view, const NatureSymbol*> accessNatures;
     flat_hash_map<std::string_view, SmallVector<const ParamsetSymbol*>> paramsets;
     flat_hash_map<const VariableSymbol*, const DisciplineSymbol*> variableDisciplines;
     std::unique_ptr<DisciplineResolution> resolution;
+    std::unique_ptr<WrealConnections> wrealConnections;
+    bool anyWrealNets = false;
 };
 
 } // namespace slang::ast::vams

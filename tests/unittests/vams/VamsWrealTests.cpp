@@ -1,0 +1,260 @@
+// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-License-Identifier: MIT
+
+#include "VamsTest.h"
+
+#include "slang/analysis/AnalysisManager.h"
+#include "slang/ast/expressions/AssignmentExpressions.h"
+#include "slang/ast/symbols/CompilationUnitSymbols.h"
+#include "slang/ast/symbols/InstanceSymbols.h"
+#include "slang/ast/symbols/PortSymbols.h"
+#include "slang/ast/symbols/VariableSymbols.h"
+#include "slang/ast/types/NetType.h"
+#include "slang/ast/types/Type.h"
+#include "slang/ast/vams/VamsCompilation.h"
+#include "slang/ast/vams/VamsResolution.h"
+#include "slang/ast/vams/VamsSymbols.h"
+
+namespace {
+
+constexpr std::string_view disciplines = R"(
+nature Voltage; units = "V"; access = V; abstol = 1u; endnature
+discipline electrical; potential Voltage; domain continuous; enddiscipline
+discipline discrete_signal; domain discrete; enddiscipline
+)";
+
+std::vector<DiagCode> analysisErrors(std::string_view source) {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(source));
+    std::vector<DiagCode> codes;
+    for (auto& diag : compilation.getAllDiagnostics()) {
+        if (diag.isError())
+            codes.push_back(diag.code);
+    }
+    if (codes.empty()) {
+        compilation.freeze();
+        analysis::AnalysisManager analysis;
+        analysis.analyze(compilation);
+        for (auto& diag : analysis.getDiagnostics()) {
+            if (diag.isError())
+                codes.push_back(diag.code);
+        }
+    }
+    return codes;
+}
+
+} // namespace
+
+TEST_CASE("VAMS wreal net type, ranges, zero default and real ports") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", disciplines, R"(
+module receive(input discrete_signal wreal [1:0] data, spare);
+    real reading;
+    always @(data[0]) reading = data[0];
+endmodule
+module drive(out);
+    output discrete_signal wreal signed out;
+    assign out = 2.5;
+endmodule
+module vector_source(out);
+    output signed [0:1] out;
+    wreal [0:1] out;
+    assign out[0] = 3.0;
+    assign out[1] = 4.0;
+endmodule
+module top;
+    wreal discrete_signal [2:3] samples;
+    wreal [1:0] backup;
+    vector_source vector_driver(backup);
+    wreal undriven;
+    discrete_signal attached;
+    wreal attached;
+    wreal [2:1] tagged_vector;
+    discrete_signal tagged_vector;
+    receive receiver(samples, backup);
+    drive driver(attached);
+    assign samples[2] = attached;
+    assign samples[3] = 1.0;
+endmodule
+)")));
+    NO_COMPILATION_ERRORS;
+    auto& top = compilation.getRoot().topInstances.front()->body;
+    auto& netType = compilation.getNetType(TokenKind::WRealKeyword);
+    CHECK(netType.name == "wreal");
+    CHECK(netType.netKind == NetType::UserDefined);
+    CHECK(netType.getResolutionFunction() == nullptr);
+    CHECK(&netType.getDataType() == &compilation.getRealType());
+
+    auto& undriven = top.find<NetSymbol>("undriven");
+    CHECK(vams::isWreal(undriven));
+    CHECK(vams::getNetDomain(undriven) == DisciplineDomain::Discrete);
+    CHECK(&undriven.getType() == &compilation.getRealType());
+    CHECK(undriven.getType().getDefaultValue().real() == 0.0);
+
+    auto& samples = top.find<NetSymbol>("samples");
+    CHECK(vams::isWreal(samples));
+    CHECK(samples.discipline->name == "discrete_signal");
+    CHECK(samples.getType().getFixedRange() == ConstantRange{2, 3});
+    CHECK(samples.getType().getArrayElementType()->isFloating());
+    auto& receiver = top.find<InstanceSymbol>("receiver");
+    REQUIRE(receiver.getPortConnections().size() == 2);
+    CHECK(receiver.getPortConnections().front()->getExpression()->getSymbolReference() == &samples);
+    CHECK(receiver.body.find<NetSymbol>("spare").getType().getFixedRange() == ConstantRange{1, 0});
+
+    auto& attached = top.find<NetSymbol>("attached");
+    CHECK(vams::isWreal(attached));
+    CHECK(attached.discipline->name == "discrete_signal");
+    auto& taggedVector = top.find<NetSymbol>("tagged_vector");
+    CHECK(taggedVector.discipline->name == "discrete_signal");
+    CHECK(taggedVector.getType().getFixedRange() == ConstantRange{2, 1});
+
+    compilation.freeze();
+    analysis::AnalysisManager analysis;
+    analysis.analyze(compilation);
+    CHECK(report(analysis.getDiagnostics()) == "");
+}
+
+TEST_CASE("VAMS wreal compatible ports collapse without a numeric conversion") {
+    auto source = R"(
+module source(output wreal p);
+    assign p = 1.25;
+endmodule
+module bridge(inout wire p);
+    source s(p);
+endmodule
+module sink(input wreal p);
+    real sample;
+    always @(p) sample = p;
+endmodule
+module top;
+    tri p;
+    bridge b(.p);
+    sink s(.*);
+    real x;
+    sink s2(2.5 * x);
+    wire [63:0] bits;
+    wreal real_net;
+    assign real_net = $bitstoreal(bits);
+    assign bits = $realtobits(real_net);
+endmodule
+)";
+    CHECK(analysisErrors(source).empty());
+
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(source));
+    NO_COMPILATION_ERRORS;
+    auto& top = compilation.getRoot().topInstances.front()->body;
+    auto& p = top.find<NetSymbol>("p");
+    auto& sink = top.find<InstanceSymbol>("s");
+    auto expr = sink.getPortConnections().front()->getExpression();
+    REQUIRE(expr);
+    CHECK(expr->kind == ExpressionKind::NamedValue);
+    CHECK(expr->getSymbolReference() == &p);
+    CHECK(sink.body.find<NetSymbol>("p").getType().isFloating());
+}
+
+TEST_CASE("VAMS wreal stays discrete when connected to a continuous port") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", disciplines, R"(
+module sink(p);
+    input p;
+    electrical p;
+    analog V(p) <+ 0.0;
+endmodule
+module top;
+    wreal discrete_signal p;
+    sink s(p);
+endmodule
+)")));
+    NO_COMPILATION_ERRORS;
+    auto& resolution = compilation.getVamsState().getResolution(compilation);
+    auto segment = resolution.findSegment("top.p");
+    REQUIRE(segment);
+    CHECK(segment->domain == DisciplineDomain::Discrete);
+    CHECK(segment->symbol->getType().isFloating());
+    REQUIRE(resolution.getInsertions().size() == 1);
+}
+
+TEST_CASE("VAMS wreal declaration and connection counterexamples") {
+    const Counterexample cases[] = {
+        {"3.7: wreal carries real values",
+         "module m; wreal real n; endmodule",
+         {diag::WrealDeclarationType}},
+        {"3.7: the discipline identifier names a discipline",
+         "module m; wreal missing n; endmodule",
+         {diag::UnknownWrealDiscipline}},
+        {"6.5.2.2: the port discipline identifier names a discipline",
+         "module m(input missing wreal n); endmodule",
+         {diag::UnknownWrealDiscipline}},
+        {"6.5.3: wreal ports have a discrete-time discipline",
+         "module m(input electrical wreal n); endmodule",
+         {diag::WrealContinuousDiscipline}},
+        {"3.7: an ordinary wire needs an explicit conversion in an assignment to wreal",
+         "module m; wire [63:0] bits; wreal n; assign n = bits; endmodule",
+         {diag::WrealConnectionType}},
+        {"3.7: an ordinary wire needs an explicit conversion in an assignment from wreal",
+         "module m; wire [63:0] bits; wreal n; assign bits = n; endmodule",
+         {diag::WrealConnectionType}},
+        {"3.7: an integral net concatenation needs an explicit conversion from wreal",
+         "module m; wire a, b; wreal n; assign {a, b} = n; endmodule",
+         {diag::WrealConnectionType}},
+        {"3.7: a declaration assignment must also provide a real value",
+         "module m; wire n; wreal r = n; endmodule",
+         {diag::WrealConnectionType}},
+        {"3.7: a different net type cannot collapse into wreal",
+         "module sink(input wreal n); endmodule "
+         "module m; wand n; sink s(n); endmodule",
+         {diag::WrealConnectionType}},
+        {"3.7: incompatible net kinds also fail after a wire port alias",
+         "module source(output wreal n); endmodule "
+         "module sink(input wand n); endmodule "
+         "module m; wire n; source a(n); sink b(n); endmodule",
+         {diag::WrealConnectionType}},
+        {"3.7: a bit variable is not a real output destination",
+         "module source(output wreal n); endmodule "
+         "module m; reg n; source s(n); endmodule",
+         {diag::WrealConnectionType}},
+        {"6.5.2.2: split port declarations must have identical ranges",
+         "module m(n); input [1:0] n; wreal [0:1] n; endmodule",
+         {diag::PortDeclDimensionsMismatch}},
+        {"3.7: collapsing a selected net in an output connection remains unsupported",
+         "module source(output wreal n); endmodule "
+         "module m; wreal [1:0] n; source s(n[0]); endmodule",
+         {diag::VamsNotYetSupported}},
+        {"3.7: incompatible wire and real net array shapes cannot collapse",
+         "module sink(input wreal [1:0] n); endmodule "
+         "module m; wire [2:0] n; sink s(n); endmodule",
+         {diag::WrealConnectionShape}},
+    };
+    checkCounterexamples(disciplines, cases);
+}
+
+TEST_CASE("VAMS wreal permits a single driver across collapsed port segments") {
+    const Counterexample cases[] = {
+        {"3.7: multiple drivers on one net",
+         "module m; wreal n; assign n = 1.0; assign n = 2.0; endmodule",
+         {diag::MultipleUDNTDrivers}},
+        {"3.7: multiple drivers through two instances of the same module",
+         "module source(output wreal n); assign n = 1.0; endmodule "
+         "module m; wire n; source a(n), b(n); endmodule",
+         {diag::MultipleUDNTDrivers}},
+        {"3.7: initializers count across multiple transitive wire and tri aliases",
+         "module source(inout wreal n); assign n = 1.0; endmodule "
+         "module bridge(inout wire n); source a(n); endmodule "
+         "module m; tri n = 1'b0; bridge a(n); endmodule",
+         {diag::MultipleUDNTDrivers}},
+        {"3.7: packed and unpacked alias driver positions match in declaration order",
+         "module source(inout wreal [7:6] n); assign n[7] = 1.0; endmodule "
+         "module m; wire [0:1] n; assign n[0] = 1'b0; source s(n); endmodule",
+         {diag::MultipleUDNTDrivers}},
+        {"3.7: distinct array elements have distinct drivers",
+         "module source(inout wreal [7:6] n); assign n[7] = 1.0; endmodule "
+         "module m; wire [0:1] n; assign n[1] = 1'b0; source s(n); endmodule",
+         {}},
+        {"3.7: port aliases without drivers do not introduce a driver",
+         "module relay(inout wreal n); endmodule "
+         "module m; wreal n; relay a(n), b(n); endmodule",
+         {}},
+    };
+    checkCounterexamples("", cases, analysisErrors);
+}

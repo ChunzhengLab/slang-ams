@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/vams/VamsResolution.h"
 
+#include "VamsElaboration.h"
 #include <fmt/format.h>
 
 #include "slang/ast/ASTVisitor.h"
@@ -422,8 +423,11 @@ private:
 
         // A net used by digital behavioral code is discrete, and so is one whose
         // children are all discrete; any other is continuous [F.2.1 4a].
-        node.domain = anyContinuousChild && !isUsedDigitally(node) ? DisciplineDomain::Continuous
-                                                                   : DisciplineDomain::Discrete;
+        auto net = node.symbol->as_if<NetSymbol>();
+        const bool isRealNet = net && (isWreal(*net) || getCollapsedWrealType(*net));
+        node.domain = anyContinuousChild && !isRealNet && !isUsedDigitally(node)
+                          ? DisciplineDomain::Continuous
+                          : DisciplineDomain::Discrete;
 
         SmallVector<const DisciplineSymbol*> candidates;
         for (auto port : node.children) {

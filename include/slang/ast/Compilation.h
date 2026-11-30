@@ -539,6 +539,9 @@ public:
     /// [VAMS]. See slang/ast/vams/VamsCompilation.h.
     vams::CompilationState& getVamsState() const;
 
+    /// Gets the Verilog-AMS state if it has already been created.
+    const vams::CompilationState* getVamsStateIfPresent() const { return vamsState.get(); }
+
     /// Gets the built-in 'std' package.
     const PackageSymbol& getStdPackage() const { return *stdPkg; }
 

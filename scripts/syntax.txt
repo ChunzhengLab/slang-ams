@@ -1111,6 +1111,7 @@ DataType dataType
 
 NetPortHeader base=PortHeader
 token direction
+NamedType? discipline
 token netType
 DataType dataType
 

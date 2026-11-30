@@ -533,7 +533,8 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
     }
 
     bool tryApplyFromCache(const InstanceSymbol& symbol) {
-        if (disableCache)
+        // Collapsed Verilog-AMS real nets need the drivers of each actual instance [3.7].
+        if (disableCache || vams::hasWrealNets(compilation))
             return false;
 
         // We can use a cached version of this instance's body if we have already

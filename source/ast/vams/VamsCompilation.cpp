@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/vams/VamsCompilation.h"
 
+#include "WrealConnections.h"
+
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Scope.h"
 #include "slang/ast/vams/ParamsetSymbol.h"
@@ -89,6 +91,11 @@ const DisciplineResolution& CompilationState::getResolution(Compilation& compila
     if (!resolution)
         resolution = std::make_unique<DisciplineResolution>(compilation);
     return *resolution;
+}
+
+void CompilationState::resolveWrealConnections(const RootSymbol& root) {
+    if (anyWrealNets)
+        wrealConnections = std::make_unique<WrealConnections>(root);
 }
 
 } // namespace vams

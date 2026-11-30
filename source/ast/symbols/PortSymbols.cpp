@@ -80,13 +80,15 @@ std::tuple<const DefinitionSymbol*, std::string_view> getInterfacePortInfo(
 
 const Expression& bindExplicitConnection(Expression& expr, ArgumentDirection direction,
                                          const Type& type, const ASTContext& context,
-                                         SourceRange assignmentRange) {
+                                         SourceRange assignmentRange,
+                                         const PortSymbol* port = nullptr) {
+    auto& target = vams::checkWrealPort(port, type, expr, context);
     switch (direction) {
         case ArgumentDirection::In:
-            return Expression::convertAssignment(context, type, expr, assignmentRange);
+            return Expression::convertAssignment(context, target, expr, assignmentRange);
         case ArgumentDirection::Out:
         case ArgumentDirection::InOut:
-            return Expression::bindLValue(expr, type, context,
+            return Expression::bindLValue(expr, target, context,
                                           direction == ArgumentDirection::InOut
                                               ? AssignFlags::InOutPort
                                               : AssignFlags::None);
@@ -220,8 +222,7 @@ public:
             }
             case SyntaxKind::NetPortHeader: {
                 auto& header = syntax.header->as<NetPortHeaderSyntax>();
-                vams::checkNetType(scope, header.netType);
-                auto discipline = vams::findDiscipline(scope, *header.dataType);
+                auto discipline = vams::findPortDiscipline(scope, header);
                 return add(decl, getDirection(header.direction),
                            discipline ? nullptr : header.dataType,
                            &comp.getNetType(header.netType.kind), syntax.attributes, false,
@@ -647,12 +648,11 @@ private:
             case SyntaxKind::NetPortHeader: {
                 auto& netHeader = header.as<NetPortHeaderSyntax>();
                 info.direction = SemanticFacts::getDirection(netHeader.direction.kind);
-                vams::checkNetType(scope, netHeader.netType);
 
                 // Create a new symbol to represent this port internally to the instance.
                 auto net = comp.emplace<NetSymbol>(name, declLoc,
                                                    comp.getNetType(netHeader.netType.kind));
-                auto discipline = vams::findDiscipline(scope, *netHeader.dataType);
+                auto discipline = vams::findPortDiscipline(scope, netHeader);
                 setInternalSymbol(*net, decl, discipline ? nullptr : netHeader.dataType, info);
                 if (discipline)
                     vams::setDiscipline(*net, discipline);
@@ -1951,13 +1951,15 @@ const Expression* PortConnection::getExpression() const {
             if (port.kind == SymbolKind::MultiPort)
                 expr = &Expression::bind(*exprSyntax, context);
             else
-                expr = &Expression::bindArgument(*type, direction, {}, *exprSyntax, context);
+                expr = &Expression::bindArgument(*type, direction, {}, *exprSyntax, context,
+                                                 port.as_if<PortSymbol>());
             return expr;
         }
 
         Expression* e = &ValueExpressionBase::fromSymbol(context, *connectedSymbol, nullptr,
                                                          implicitNameRange);
-        expr = &bindExplicitConnection(*e, direction, *type, context, implicitNameRange);
+        expr = &bindExplicitConnection(*e, direction, *type, context, implicitNameRange,
+                                       port.as_if<PortSymbol>());
 
         // Implicit port connections have the additional restriction that they cannot
         // have implicit conversions attached. We issue a warning and continue on though.

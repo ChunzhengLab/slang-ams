@@ -282,7 +282,7 @@ endmodule
     CHECK(SyntaxPrinter::printFile(*tree) == text);
 }
 
-TEST_CASE("VAMS wreal nets are reported as not yet supported") {
+TEST_CASE("VAMS wreal nets elaborate") {
     auto codes = compileCodes(parseVams(R"(
 module m;
     wreal w;
@@ -290,7 +290,7 @@ endmodule
 module ports(input wreal i);
 endmodule
 )"));
-    CHECK(codes == std::vector<DiagCode>{diag::VamsNotYetSupported, diag::VamsNotYetSupported});
+    CHECK(codes.empty());
 }
 
 TEST_CASE("VAMS paramset declarations") {

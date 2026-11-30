@@ -110,6 +110,7 @@ public:
     }
 
     void visitToken(Token token) {
+        meta.hasWrealNets |= token.kind == TokenKind::WRealKeyword;
         // Look through the token's trivia for any preprocessor directives
         // that might need to be captured in the metadata for module decls.
         for (auto t : token.trivia()) {

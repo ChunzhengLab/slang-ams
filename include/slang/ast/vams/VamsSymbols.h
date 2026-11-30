@@ -309,6 +309,9 @@ SLANG_EXPORT DisciplineDomain getNetDomain(const NetSymbol& net);
 /// True for a module declared with `connectmodule` [7.6].
 SLANG_EXPORT bool isConnectModule(const DefinitionSymbol& definition);
 
+/// True for the built-in, single-driver real nettype [3.7].
+SLANG_EXPORT bool isWreal(const NetSymbol& net);
+
 /// True for a net declared with `ground` [3.6.4]: the global reference node.
 SLANG_EXPORT bool isGround(const NetSymbol& net);
 

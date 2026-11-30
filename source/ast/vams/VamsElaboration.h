@@ -23,7 +23,13 @@ struct ExpressionSyntax;
 struct PortReferenceSyntax;
 } // namespace slang::syntax
 
+namespace slang::analysis {
+class AnalysisContext;
+class DriverTracker;
+} // namespace slang::analysis
+
 namespace slang::ast {
+class Compilation;
 class ASTContext;
 class Scope;
 class Type;
@@ -33,6 +39,7 @@ class DisciplineSymbol;
 class BranchSymbol;
 class ConnectRulesSymbol;
 class NetSymbol;
+class NetType;
 class ParameterSymbol;
 class ParameterBuilder;
 class ParamsetSymbol;
@@ -116,16 +123,55 @@ struct DisciplineType {
 };
 
 DisciplineType findDiscipline(const Scope& scope, const syntax::DataTypeSyntax& syntax);
+
+/// Finds the discipline of an explicit net port and preserves its range syntax [6.5.2.2].
+DisciplineType findPortDiscipline(const Scope& scope, const syntax::NetPortHeaderSyntax& header);
 void setDiscipline(NetSymbol& net, DisciplineType type);
 bool addDisciplineNets(const Scope& scope, const syntax::DataDeclarationSyntax& syntax,
                        const Symbol* symbol, SmallVectorBase<const NetSymbol*>& results);
 bool mergeNetDeclaration(const Scope& scope, const Symbol& symbol);
 const Type* resolveNetType(const Symbol& symbol, const ASTContext& context,
                            const syntax::SyntaxList<syntax::VariableDimensionSyntax>* dimensions);
-void serializeNet(const NetSymbol& net, ASTSerializer& serializer);
+/// True if a separate port direction declaration applies to a wreal net.
+bool isWrealPortNet(const Symbol& symbol);
 
-/// Checks a net type keyword that only exists in Verilog-AMS.
-void checkNetType(const Scope& scope, parsing::Token netType);
+/// Forms the real element type and optional fixed range of a wreal net [3.7].
+const Type& resolveWrealType(const NetSymbol& net, const ASTContext& context,
+                             const syntax::SyntaxList<syntax::VariableDimensionSyntax>* dimensions);
+
+/// Checks the discrete discipline requirement for real nets [3.7, 6.5.3].
+void diagnoseWreal(const NetSymbol& net);
+
+/// Checks or adjusts the expected type for a port connection involving a real net [3.7].
+const Type& checkWrealPort(const PortSymbol* port, const Type& expected, const Expression& actual,
+                           const ASTContext& context);
+
+/// Whether real nets need distinct instances while elaborating the design [3.7].
+bool hasWrealNets(const Compilation& compilation);
+
+/// True when this port just connects two segments of one real net [3.7].
+bool isCollapsedWrealPort(const PortSymbol& port);
+
+/// Unconnected real net input ports have no driver and read as zero [3.7].
+bool isUndrivenWrealInput(const PortSymbol& port);
+
+/// Returns the effective wreal nettype for a discrete wire or tri segment, if any [3.7].
+const NetType* getCollapsedWrealType(const NetSymbol& net);
+
+/// Checks single-driver overlap across segments of the same real net [3.7].
+void checkCollapsedWrealDrivers(const Compilation& compilation,
+                                const analysis::DriverTracker& tracker,
+                                analysis::AnalysisContext& context);
+
+/// True when the VAMS real-net rules supersede SV nettype matching on this port.
+bool isWrealConnection(const PortSymbol& port, const Expression& actual);
+
+/// Checks that a continuous assignment or a real net's initializer connects real values [3.7].
+void checkWrealAssignment(const Expression& assignment, const ASTContext& context);
+void checkWrealInitializer(const Symbol& symbol, const Expression& initializer,
+                           const ASTContext& context);
+
+void serializeNet(const NetSymbol& net, ASTSerializer& serializer);
 
 /// Checks the edge keyword of a signal event for AMS-only events (driver_update).
 void checkEventEdge(const ASTContext& context, parsing::Token edge);

@@ -17,6 +17,7 @@
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
+#include "slang/ast/types/NetType.h"
 #include "slang/ast/types/Type.h"
 #include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/LookupDiags.h"
@@ -932,6 +933,14 @@ bool isConnectModule(const DefinitionSymbol& definition) {
     auto syntax = definition.getSyntax();
     return syntax && syntax->as<ModuleDeclarationSyntax>().header->moduleKeyword.kind ==
                          TokenKind::ConnectModuleKeyword;
+}
+
+bool isWreal(const NetSymbol& net) {
+    // Check the name before consulting the owning compilation. Ordinary nets
+    // can be queried before insertion into a scope.
+    return net.netType.name == "wreal"sv && net.getParentScope() &&
+           &net.netType ==
+               &net.getParentScope()->getCompilation().getNetType(TokenKind::WRealKeyword);
 }
 
 bool isGround(const NetSymbol& net) {

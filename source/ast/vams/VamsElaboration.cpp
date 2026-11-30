@@ -326,12 +326,6 @@ Expression* bindMissingCall(const NameSyntax& name, const InvocationExpressionSy
     return nullptr;
 }
 
-void checkNetType(const Scope& scope, Token netType) {
-    if (netType.kind == TokenKind::WRealKeyword)
-        reportNotYetSupported(scope, netType.range(),
-                              fmt::format("'{}' nets", netType.valueText()));
-}
-
 void checkEventEdge(const ASTContext& context, Token edge) {
     if (edge.kind == TokenKind::DriverUpdateKeyword)
         reportNotYetSupported(context, edge.range(), "driver_update events");
@@ -419,6 +413,7 @@ void diagnose(const ProceduralBlockSymbol& block) {
 }
 
 void diagnose(const NetSymbol& net) {
+    diagnoseWreal(net);
     if (net.isGround &&
         (!net.discipline || net.discipline->getDomain() != DisciplineDomain::Continuous)) {
         net.getParentScope()->addDiag(diag::GroundWithoutContinuousDiscipline, net.location)
@@ -445,8 +440,26 @@ DisciplineType findDiscipline(const Scope& scope, const DataTypeSyntax& syntax) 
     return {symbol ? symbol->as_if<DisciplineSymbol>() : nullptr, &syntax};
 }
 
+DisciplineType findPortDiscipline(const Scope& scope, const NetPortHeaderSyntax& header) {
+    if (!header.discipline)
+        return findDiscipline(scope, *header.dataType);
+
+    auto discipline = findDiscipline(scope, *header.discipline);
+    if (!discipline)
+        scope.addDiag(diag::UnknownWrealDiscipline, header.discipline->sourceRange())
+            << header.discipline->getFirstToken().valueText();
+    return {discipline.discipline, header.dataType};
+}
+
 void setDiscipline(NetSymbol& net, DisciplineType type) {
     net.discipline = type.discipline;
+    if (isWreal(net) && net.getDeclaredType()->getTypeSyntax()) {
+        // A separate scalar discipline declaration adds a binding without changing
+        // the real net's existing range [3.6.3].
+        auto named = type.syntax->as_if<NamedTypeSyntax>();
+        if (named && named->name->kind == SyntaxKind::IdentifierName)
+            return;
+    }
     net.setDeclaredType(*type.syntax);
 }
 
@@ -529,7 +542,11 @@ bool mergeNetDeclaration(const Scope& scope, const Symbol& symbol) {
 const Type* resolveNetType(const Symbol& symbol, const ASTContext& context,
                            const SyntaxList<VariableDimensionSyntax>* dimensions) {
     auto net = symbol.as_if<NetSymbol>();
-    if (!net || !net->discipline)
+    if (!net)
+        return nullptr;
+    if (isWreal(*net))
+        return &resolveWrealType(*net, context, dimensions);
+    if (!net->discipline)
         return nullptr;
 
     // Code reaches a continuous net only through access functions [3.13.3], and
