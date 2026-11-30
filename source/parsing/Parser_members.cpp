@@ -426,6 +426,11 @@ MemberSyntax* Parser::parseMemberImpl(AttrList attributes, SyntaxKind parentKind
             return &parseDisciplineDeclaration(attributes);
         case TokenKind::BranchKeyword:
             return &parseBranchDeclaration(attributes);
+        case TokenKind::AnalogKeyword:
+            return &parseAnalogMember(attributes, parentKind);
+        case TokenKind::AliasParamKeyword:
+            errorIfAttributes(attributes);
+            return &parseAliasParamDeclaration(attributes);
         default:
             break;
     }

@@ -949,6 +949,9 @@ DeclaratorSyntax& Parser::parseDeclarator(bitmask<DeclaratorOptions> options) {
         else
             expr = &parseExpression();
 
+        if (peek(TokenKind::FromKeyword) || peek(TokenKind::ExcludeKeyword))
+            expr = &parseParamValueRanges(*expr);
+
         initializer = &factory.equalsValueClause(equals, *expr);
     }
     else if (options.has(DeclaratorOptions::RequireInitializers)) {

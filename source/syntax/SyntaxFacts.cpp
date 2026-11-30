@@ -362,6 +362,13 @@ bool SyntaxFacts::isPossibleExpression(TokenKind kind) {
     if (isPossibleDataType(kind))
         return true;
 
+    // 'cross' only starts an expression in an AMS event control, where the
+    // event expression parser doesn't consult this function.
+    if ((isAnalogBuiltinFunction(kind) && kind != TokenKind::CrossKeyword) ||
+        kind == TokenKind::InfKeyword) {
+        return true;
+    }
+
     SyntaxKind opKind = getUnaryPrefixExpression(kind);
     if (opKind != SyntaxKind::Unknown)
         return true;
@@ -606,6 +613,7 @@ bool SyntaxFacts::isPossibleArgument(TokenKind kind) {
         case TokenKind::EdgeKeyword:
         case TokenKind::PosEdgeKeyword:
         case TokenKind::NegEdgeKeyword:
+        case TokenKind::LessThan: // Verilog-AMS port probe, as in I(<p>)
             return true;
         default:
             return isPossibleExpression(kind);
@@ -1331,6 +1339,8 @@ bool SyntaxFacts::isAllowedInGenerate(SyntaxKind kind) {
         case SyntaxKind::DefParam:
         case SyntaxKind::PrimitiveInstantiation:
         case SyntaxKind::BranchDeclaration:
+        case SyntaxKind::AnalogBlock:
+        case SyntaxKind::AnalogFunctionDeclaration:
             return true;
         default:
             return isModuleCommonItem(kind);
@@ -1348,6 +1358,7 @@ bool SyntaxFacts::isAllowedInModule(SyntaxKind kind) {
         case SyntaxKind::TimeUnitsDeclaration:
         case SyntaxKind::SpecparamDeclaration:
         case SyntaxKind::SpecifyBlock:
+        case SyntaxKind::AliasParamDeclaration:
             return true;
         default:
             return isAllowedInGenerate(kind);
@@ -1518,5 +1529,77 @@ bool SyntaxFacts::isAssignmentOperator(SyntaxKind kind) {
 }
 
 // clang-format on
+
+bool SyntaxFacts::isAnalogBuiltinFunction(TokenKind kind) {
+    switch (kind) {
+        // analog_built_in_function_name [A.8.2]
+        case TokenKind::LnKeyword:
+        case TokenKind::Ln1pKeyword:
+        case TokenKind::LogKeyword:
+        case TokenKind::ExpKeyword:
+        case TokenKind::Expm1Keyword:
+        case TokenKind::SqrtKeyword:
+        case TokenKind::MinKeyword:
+        case TokenKind::MaxKeyword:
+        case TokenKind::AbsKeyword:
+        case TokenKind::PowKeyword:
+        case TokenKind::FloorKeyword:
+        case TokenKind::CeilKeyword:
+        case TokenKind::SinKeyword:
+        case TokenKind::CosKeyword:
+        case TokenKind::TanKeyword:
+        case TokenKind::AsinKeyword:
+        case TokenKind::AcosKeyword:
+        case TokenKind::AtanKeyword:
+        case TokenKind::Atan2Keyword:
+        case TokenKind::HypotKeyword:
+        case TokenKind::SinhKeyword:
+        case TokenKind::CoshKeyword:
+        case TokenKind::TanhKeyword:
+        case TokenKind::AsinhKeyword:
+        case TokenKind::AcoshKeyword:
+        case TokenKind::AtanhKeyword:
+        // analog_filter_function_call
+        case TokenKind::DdtKeyword:
+        case TokenKind::DdxKeyword:
+        case TokenKind::IdtKeyword:
+        case TokenKind::IdtModKeyword:
+        case TokenKind::AbsDelayKeyword:
+        case TokenKind::TransitionKeyword:
+        case TokenKind::SlewKeyword:
+        case TokenKind::LastCrossingKeyword:
+        case TokenKind::LimExpKeyword:
+        case TokenKind::LaplaceNdKeyword:
+        case TokenKind::LaplaceNpKeyword:
+        case TokenKind::LaplaceZdKeyword:
+        case TokenKind::LaplaceZpKeyword:
+        case TokenKind::ZiNdKeyword:
+        case TokenKind::ZiNpKeyword:
+        case TokenKind::ZiZdKeyword:
+        case TokenKind::ZiZpKeyword:
+        // analog_small_signal_function_call
+        case TokenKind::AcStimKeyword:
+        case TokenKind::WhiteNoiseKeyword:
+        case TokenKind::FlickerNoiseKeyword:
+        case TokenKind::NoiseTableKeyword:
+        case TokenKind::NoiseTableLogKeyword:
+        // analysis_function_call
+        case TokenKind::AnalysisKeyword:
+        // analog_event_functions and analog event keywords [A.6.5]
+        case TokenKind::CrossKeyword:
+        case TokenKind::AboveKeyword:
+        case TokenKind::TimerKeyword:
+        case TokenKind::AbsDeltaKeyword:
+        case TokenKind::InitialStepKeyword:
+        case TokenKind::FinalStepKeyword:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool SyntaxFacts::isNatureAccessSelector(TokenKind kind) {
+    return kind == TokenKind::PotentialKeyword || kind == TokenKind::FlowKeyword;
+}
 
 } // namespace slang::syntax

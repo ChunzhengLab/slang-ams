@@ -161,6 +161,13 @@ StatementSyntax& Parser::parseStatement(bool allowEmpty, bool allowSuperNew) {
             options |= ExpressionOptions::AllowSuperNewCall;
 
         auto& expr = parseSubExpression(options, 0);
+
+        // Verilog-AMS contribution statements: probe <+ expr; probe : expr == expr;
+        if (peek(TokenKind::LessThanPlus))
+            return parseContributionStatement(label, attributes, expr);
+        if (peek(TokenKind::Colon) && expr.kind == SyntaxKind::InvocationExpression)
+            return parseIndirectContributionStatement(label, attributes, expr);
+
         return factory.expressionStatement(label, attributes, expr, expect(TokenKind::Semicolon));
     }
 

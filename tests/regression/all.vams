@@ -5,6 +5,7 @@
 `default_discipline logic wire
 `default_discipline
 `default_transition 1.5n
+`define P_K 1.3806503e-23
 
 nature Voltage;
     units = "V";
@@ -61,5 +62,42 @@ module vams_all(p, n, w);
     branch (p) toGround;
     branch (<p>) pbranch;
     real r = 1.5k + 10n + 2.2u;
+endmodule
+
+module analog_all(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real res = 1k from (0:inf);
+    parameter real cap = 1p from [0:inf) exclude 0.5p;
+    parameter integer mode = 1 from [0:3] exclude (2);
+    parameter string kind = "nmos" from '{"nmos", "pmos"};
+    aliasparam r = res;
+    real vout, q;
+
+    analog function real clamp;
+        input x, lo, hi;
+        real x, lo, hi;
+        begin
+            clamp = min(max(x, lo), hi);
+        end
+    endfunction
+
+    analog initial begin
+        q = 0;
+    end
+
+    analog begin
+        @(initial_step or initial_step("ac", "dc")) vout = 0;
+        @(cross(V(a, b) - 0.5, +1)) vout = V(a);
+        @(timer(0, 1n) or above(V(b)) or absdelta(V(a), 1m)) q = q + 1;
+        @(final_step) $strobe("done");
+        I(a, b) <+ V(a, b) / res + ddt(cap * V(a, b));
+        I(<a>) <+ white_noise(4 * `P_K * $temperature / res, "thermal");
+        V(b) : V(a) == 0;
+        vout = clamp(sin(V(a)) + ln(abs(V(b)) + 1) + pow(2, 3), -inf, inf);
+        vout = laplace_nd(V(a), '{1.0}, '{1.0, 1u}) + transition(q, 0, 1n);
+        if (analysis("ac"))
+            vout = a.potential.abstol + idt(V(a), 0) + limexp(V(b));
+    end
 endmodule
 `endif

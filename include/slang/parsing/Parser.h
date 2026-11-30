@@ -422,6 +422,14 @@ private:
     syntax::DisciplineItemSyntax* parseDisciplineItem();
     syntax::BranchDeclarationSyntax& parseBranchDeclaration(AttrList attributes);
     syntax::PortBranchExpressionSyntax& parsePortBranchExpression();
+    syntax::MemberSyntax& parseAnalogMember(AttrList attributes, syntax::SyntaxKind parentKind);
+    syntax::AliasParamDeclarationSyntax& parseAliasParamDeclaration(AttrList attributes);
+    syntax::StatementSyntax& parseContributionStatement(syntax::NamedLabelSyntax* label, AttrList attributes, syntax::ExpressionSyntax& lvalue);
+    syntax::StatementSyntax& parseIndirectContributionStatement(syntax::NamedLabelSyntax* label, AttrList attributes, syntax::ExpressionSyntax& lvalue);
+    syntax::AnalogBuiltinCallExpressionSyntax& parseAnalogBuiltinCall();
+    syntax::NatureAttributeReferenceSyntax& parseNatureAttributeReference(syntax::ExpressionSyntax& net);
+    syntax::ExpressionSyntax& parseParamValueRanges(syntax::ExpressionSyntax& expr);
+    void checkDelayScaleFactor(const syntax::ExpressionSyntax& delay);
     // clang-format on
 
     template<bool (*IsEnd)(TokenKind)>

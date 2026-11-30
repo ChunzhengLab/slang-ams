@@ -261,6 +261,16 @@ ExpressionSyntax& Parser::parseBinaryExpression(ExpressionSyntax* left,
 
 ExpressionSyntax& Parser::parsePrimaryExpression(bitmask<ExpressionOptions> options) {
     TokenKind kind = peek().kind;
+
+    // Verilog-AMS builtins are keywords; 'cross' is shared with covergroups,
+    // so only treat it as a call when an argument list follows.
+    if (isAnalogBuiltinFunction(kind) &&
+        (kind != TokenKind::CrossKeyword || peek(1).kind == TokenKind::OpenParenthesis)) {
+        return parseAnalogBuiltinCall();
+    }
+    if (kind == TokenKind::InfKeyword)
+        return factory.infinityLiteralExpression(consume());
+
     switch (kind) {
         case TokenKind::StringLiteral:
         case TokenKind::UnbasedUnsizedLiteral:
@@ -732,6 +742,11 @@ ExpressionSyntax& Parser::parsePostfixExpression(ExpressionSyntax& lhs,
                 break;
             }
             case TokenKind::Dot: {
+                if (isNatureAccessSelector(peek(1).kind)) {
+                    expr = &parseNatureAttributeReference(*expr);
+                    break;
+                }
+
                 auto dot = consume();
 
                 Token name;
@@ -835,6 +850,10 @@ NameSyntax& Parser::parseName(bitmask<NameOptions> options) {
 
     auto kind = peek().kind;
     while (kind == TokenKind::Dot || kind == TokenKind::DoubleColon) {
+        // net.potential.abstol is parsed as a postfix nature attribute reference.
+        if (kind == TokenKind::Dot && isNatureAccessSelector(peek(1).kind))
+            break;
+
         auto separator = consume();
         if (kind == TokenKind::Dot)
             usedDot = true;
@@ -1101,6 +1120,13 @@ ArgumentSyntax& Parser::parseArgument() {
     // check for empty arguments
     if (peek(TokenKind::Comma) || peek(TokenKind::CloseParenthesis))
         return factory.emptyArgument(placeholderToken());
+
+    // Verilog-AMS port probe argument, as in I(<p>)
+    if (peek(TokenKind::LessThan)) {
+        auto& port = parsePortBranchExpression();
+        return factory.orderedArgument(
+            factory.simplePropertyExpr(factory.simpleSequenceExpr(port, nullptr)));
+    }
 
     // check for named arguments
     if (peek(TokenKind::Dot)) {
@@ -1370,6 +1396,7 @@ TimingControlSyntax* Parser::parseTimingControl(bool inAssertion) {
                                                  ExpressionOptions::DisallowPatterns);
             if (!isValidDelayExpr(delay.kind))
                 addDiag(diag::InvalidDelayValue, delay.sourceRange());
+            checkDelayScaleFactor(delay);
 
             return &factory.delay(SyntaxKind::DelayControl, hash, delay);
         }

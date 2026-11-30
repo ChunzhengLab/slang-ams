@@ -8,6 +8,7 @@
 #include "slang/diagnostics/GeneralDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
 #include "slang/parsing/Parser.h"
+#include "slang/text/CharInfo.h"
 
 namespace slang::parsing {
 
@@ -51,10 +52,6 @@ bool isDescriptionStart(TokenKind kind) {
     }
 }
 
-bool isPotentialOrFlow(TokenKind kind) {
-    return kind == TokenKind::PotentialKeyword || kind == TokenKind::FlowKeyword;
-}
-
 } // namespace
 
 NatureAttributeSyntax& Parser::parseNatureAttribute() {
@@ -77,8 +74,9 @@ NatureDeclarationSyntax& Parser::parseNatureDeclaration(AttrList attributes) {
         Token dot, potentialOrFlow;
         if (peek(TokenKind::Dot)) {
             dot = consume();
-            potentialOrFlow = isPotentialOrFlow(peek().kind) ? consume()
-                                                             : expect(TokenKind::PotentialKeyword);
+            potentialOrFlow = isNatureAccessSelector(peek().kind)
+                                  ? consume()
+                                  : expect(TokenKind::PotentialKeyword);
         }
         parent = &factory.natureParentClause(colon, parentName, dot, potentialOrFlow);
     }
@@ -199,6 +197,130 @@ BranchDeclarationSyntax& Parser::parseBranchDeclaration(AttrList attributes) {
     auto declarators = parseDeclarators(semi);
     return factory.branchDeclaration(attributes, keyword, openParen, {alloc, terminals}, closeParen,
                                      declarators, semi);
+}
+
+MemberSyntax& Parser::parseAnalogMember(AttrList attributes, SyntaxKind parentKind) {
+    auto analog = consume();
+
+    // analog_function_declaration ::= analog function ... endfunction
+    if (peek(TokenKind::FunctionKeyword)) {
+        auto& function = parseFunctionDeclaration({}, SyntaxKind::FunctionDeclaration,
+                                                  TokenKind::EndFunctionKeyword, parentKind);
+        return factory.analogFunctionDeclaration(attributes, analog, function);
+    }
+
+    // analog_construct ::= analog analog_statement | analog initial analog_function_statement
+    Token initial;
+    if (peek(TokenKind::InitialKeyword))
+        initial = consume();
+
+    return factory.analogBlock(attributes, analog, initial, parseStatement());
+}
+
+AliasParamDeclarationSyntax& Parser::parseAliasParamDeclaration(AttrList attributes) {
+    // aliasparam_declaration ::= aliasparam parameter_identifier = parameter_identifier ;
+    auto keyword = consume();
+    auto name = expect(TokenKind::Identifier);
+    auto equals = expect(TokenKind::Equals);
+    auto target = expect(TokenKind::Identifier);
+    return factory.aliasParamDeclaration(attributes, keyword, name, equals, target,
+                                         expect(TokenKind::Semicolon));
+}
+
+StatementSyntax& Parser::parseContributionStatement(NamedLabelSyntax* label, AttrList attributes,
+                                                    ExpressionSyntax& lvalue) {
+    // contribution_statement ::= branch_lvalue <+ analog_expression ;
+    auto op = consume();
+    auto& expr = parseExpression();
+    return factory.contributionStatement(label, attributes, lvalue, op, expr,
+                                         expect(TokenKind::Semicolon));
+}
+
+StatementSyntax& Parser::parseIndirectContributionStatement(NamedLabelSyntax* label,
+                                                            AttrList attributes,
+                                                            ExpressionSyntax& lvalue) {
+    // indirect_contribution_statement ::=
+    //     branch_lvalue : indirect_expression == analog_expression ;
+    // Parse the indirect expression at equality precedence so it stops at '=='.
+    auto colon = consume();
+    auto& indirect = parseSubExpression(ExpressionOptions::None,
+                                        getPrecedence(SyntaxKind::EqualityExpression));
+    auto equals = expect(TokenKind::DoubleEquals);
+    auto& expr = parseExpression();
+    return factory.indirectContributionStatement(label, attributes, lvalue, colon, indirect, equals,
+                                                 expr, expect(TokenKind::Semicolon));
+}
+
+AnalogBuiltinCallExpressionSyntax& Parser::parseAnalogBuiltinCall() {
+    // Event keywords like initial_step may appear without an argument list.
+    auto name = consume();
+    ArgumentListSyntax* arguments = nullptr;
+    if (peek(TokenKind::OpenParenthesis))
+        arguments = &parseArgumentList();
+
+    return factory.analogBuiltinCallExpression(name, arguments);
+}
+
+NatureAttributeReferenceSyntax& Parser::parseNatureAttributeReference(ExpressionSyntax& net) {
+    // nature_attribute_reference ::= net_identifier . potential_or_flow .
+    // nature_attribute_identifier
+    auto firstDot = consume();
+    auto potentialOrFlow = consume();
+    auto secondDot = expect(TokenKind::Dot);
+    auto attribute = isNatureAttributeName(peek().kind) ? consume() : expect(TokenKind::Identifier);
+    return factory.natureAttributeReference(net, firstDot, potentialOrFlow, secondDot, attribute);
+}
+
+ExpressionSyntax& Parser::parseParamValueRanges(ExpressionSyntax& expr) {
+    // value_range ::= value_range_type ( expr : expr ) | ... [ expr : expr ]
+    //               | value_range_type '{ string { , string } }
+    //               | exclude constant_expression
+    // Interval bounds may mix bracket kinds, e.g. [0:inf).
+    SmallVector<ParamValueRangeSyntax*> ranges;
+    while (peek(TokenKind::FromKeyword) || peek(TokenKind::ExcludeKeyword)) {
+        auto keyword = consume();
+        if (!peek(TokenKind::OpenParenthesis) && !peek(TokenKind::OpenBracket)) {
+            ranges.push_back(&factory.paramValueSetRange(keyword, parseExpression()));
+            continue;
+        }
+
+        auto openToken = consume();
+        auto& left = parseExpression();
+
+        // 'exclude (value)' is a parenthesized single value, not an interval.
+        if (openToken.kind == TokenKind::OpenParenthesis && !peek(TokenKind::Colon)) {
+            auto closeParen = expect(TokenKind::CloseParenthesis);
+            ranges.push_back(&factory.paramValueSetRange(
+                keyword, factory.parenthesizedExpression(openToken, left, closeParen)));
+            continue;
+        }
+
+        auto colon = expect(TokenKind::Colon);
+        auto& right = parseExpression();
+
+        Token closeToken;
+        if (peek(TokenKind::CloseParenthesis) || peek(TokenKind::CloseBracket))
+            closeToken = consume();
+        else
+            closeToken = expect(openToken.kind == TokenKind::OpenParenthesis
+                                    ? TokenKind::CloseParenthesis
+                                    : TokenKind::CloseBracket);
+
+        ranges.push_back(
+            &factory.paramIntervalRange(keyword, openToken, left, colon, right, closeToken));
+    }
+
+    return factory.paramValueRangeExpression(expr, {alloc, ranges});
+}
+
+void Parser::checkDelayScaleFactor(const ExpressionSyntax& delay) {
+    // Scale factors are not allowed in digital delays, e.g. #5u [2.6.2].
+    if (delay.kind != SyntaxKind::RealLiteralExpression)
+        return;
+
+    auto raw = delay.as<LiteralExpressionSyntax>().literal.rawText();
+    if (!raw.empty() && isAlphaNumeric(raw.back()) && !isDecimalDigit(raw.back()))
+        addDiag(diag::ScaleFactorInDelay, delay.sourceRange());
 }
 
 } // namespace slang::parsing

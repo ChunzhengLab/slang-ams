@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "ParameterBuilder.h"
 
+#include "../VamsSupport.h"
+
 #include "slang/ast/ASTContext.h"
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Scope.h"
@@ -249,6 +251,7 @@ const ParameterSymbolBase& ParameterBuilder::createParam(
 
             param->setDeclaredType(*decl.valueSyntax->type);
             param->setFromDeclarator(*decl.valueDecl);
+            checkVamsValueRange(newScope, *decl.valueDecl);
         }
 
         if (newInitializer) {

@@ -552,6 +552,19 @@ void Scope::addMembers(const SyntaxNode& syntax) {
             reportVamsNotYetSupported(*this, syntax.as<DisciplineDeclarationSyntax>().name.range(),
                                       "discipline declarations"sv);
             break;
+        case SyntaxKind::AnalogBlock:
+            reportVamsNotYetSupported(*this, syntax.as<AnalogBlockSyntax>().keyword.range(),
+                                      "analog blocks"sv);
+            break;
+        case SyntaxKind::AnalogFunctionDeclaration:
+            reportVamsNotYetSupported(
+                *this, syntax.as<AnalogFunctionDeclarationSyntax>().analogKeyword.range(),
+                "analog functions"sv);
+            break;
+        case SyntaxKind::AliasParamDeclaration:
+            reportVamsNotYetSupported(*this, syntax.as<AliasParamDeclarationSyntax>().name.range(),
+                                      "aliasparam declarations"sv);
+            break;
         case SyntaxKind::BranchDeclaration:
             reportVamsNotYetSupported(*this, syntax.as<BranchDeclarationSyntax>().keyword.range(),
                                       "branch declarations"sv);

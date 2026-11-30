@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/Statement.h"
 
+#include "VamsSupport.h"
+
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
@@ -271,6 +273,11 @@ const Statement& Statement::bind(const StatementSyntax& syntax, const ASTContext
             result = &ProceduralCheckerStatement::fromSyntax(
                 comp, syntax.as<CheckerInstanceStatementSyntax>(), context, stmtCtx);
             break;
+        case SyntaxKind::ContributionStatement:
+        case SyntaxKind::IndirectContributionStatement:
+            reportVamsNotYetSupported(context, syntax.sourceRange(), "contribution statements"sv);
+            result = &badStmt(comp, nullptr);
+            break;
         default:
             SLANG_UNREACHABLE;
     }
@@ -505,6 +512,8 @@ static void findBlocks(const Scope& scope, const StatementSyntax& syntax,
         case SyntaxKind::ExpressionStatement:
         case SyntaxKind::WaitForkStatement:
         case SyntaxKind::VoidCastedCallStatement:
+        case SyntaxKind::ContributionStatement:
+        case SyntaxKind::IndirectContributionStatement:
             // These statements don't have child statements within them.
             return;
 

@@ -45,6 +45,7 @@ add_executable(
   parsing/VisitorTests.cpp
   parsing/StatementParsingTests.cpp
   parsing/SyntaxPrinterTests.cpp
+  vams/VamsAnalogTests.cpp
   vams/VamsLexerTests.cpp
   vams/VamsParsingTests.cpp
   util/CommandLineTests.cpp

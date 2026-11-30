@@ -7,6 +7,9 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/Expression.h"
 
+#include "VamsSupport.h"
+#include <limits>
+
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
@@ -1049,6 +1052,33 @@ Expression& Expression::create(Compilation& compilation, const ExpressionSyntax&
             result = &TaggedUnionExpression::fromSyntax(compilation,
                                                         syntax.as<TaggedUnionExpressionSyntax>(),
                                                         context, assignmentTarget);
+            break;
+        case SyntaxKind::InfinityLiteralExpression:
+            result = compilation.emplace<RealLiteral>(compilation.getRealType(),
+                                                      std::numeric_limits<double>::infinity(),
+                                                      syntax.sourceRange());
+            break;
+        case SyntaxKind::ParamValueRangeExpression:
+            // Verilog-AMS value ranges constrain a parameter's value; the value is
+            // the wrapped expression. The unchecked range is reported where the
+            // parameter is declared (ParameterSymbol::fromSyntax).
+            return create(compilation, *syntax.as<ParamValueRangeExpressionSyntax>().expr, ctx,
+                          extraFlags, assignmentTarget);
+        case SyntaxKind::AnalogBuiltinCallExpression:
+            reportVamsNotYetSupported(
+                context, syntax.sourceRange(),
+                "'" + std::string(syntax.as<AnalogBuiltinCallExpressionSyntax>().name.valueText()) +
+                    "' calls");
+            result = &badExpr(compilation, nullptr);
+            break;
+        case SyntaxKind::PortBranchExpression:
+            reportVamsNotYetSupported(context, syntax.sourceRange(), "port branches"sv);
+            result = &badExpr(compilation, nullptr);
+            break;
+        case SyntaxKind::NatureAttributeReference:
+            reportVamsNotYetSupported(context, syntax.sourceRange(),
+                                      "nature attribute references"sv);
+            result = &badExpr(compilation, nullptr);
             break;
         default:
             if (NameSyntax::isKind(syntax.kind)) {

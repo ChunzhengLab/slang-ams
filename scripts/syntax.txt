@@ -2452,3 +2452,64 @@ separated_list<Expression> terminals
 token closeParen
 separated_list<Declarator> declarators
 token semi
+
+AnalogBlock base=Member
+token keyword
+token initialKeyword
+Statement statement
+
+AnalogFunctionDeclaration base=Member
+token analogKeyword
+FunctionDeclaration function
+
+AliasParamDeclaration base=Member
+token keyword
+token name
+token equals
+token target
+token semi
+
+ContributionStatement base=Statement
+Expression lvalue
+token operatorToken
+Expression expr
+token semi
+
+IndirectContributionStatement base=Statement
+Expression lvalue
+token colon
+Expression indirectExpr
+token equals
+Expression expr
+token semi
+
+AnalogBuiltinCallExpression base=Expression
+token name
+ArgumentList? arguments
+
+NatureAttributeReference base=Expression
+Expression net
+token firstDot
+token potentialOrFlow
+token secondDot
+token attribute
+
+InfinityLiteralExpression base=PrimaryExpression
+token literal
+
+ParamValueRange final=false
+token keyword
+
+ParamIntervalRange base=ParamValueRange
+token openToken
+Expression left
+token colon
+Expression right
+token closeToken
+
+ParamValueSetRange base=ParamValueRange
+Expression value
+
+ParamValueRangeExpression base=Expression
+Expression expr
+list<ParamValueRange> ranges

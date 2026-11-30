@@ -109,6 +109,14 @@ public:
     /// @return true if the given token represents a net type.
     static bool isNetType(TokenKind kind);
 
+    /// Returns true if the token is a Verilog-AMS builtin function name
+    /// (math, analog operator, small-signal, analysis, or event function).
+    static bool isAnalogBuiltinFunction(TokenKind kind);
+
+    /// Returns true if the token can follow a '.' in a Verilog-AMS nature
+    /// attribute reference (net.potential.abstol).
+    static bool isNatureAccessSelector(TokenKind kind);
+
     /// @return true if the given token represents a port direction.
     static bool isPortDirection(TokenKind kind);
 
