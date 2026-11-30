@@ -7,8 +7,6 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/Scope.h"
 
-#include "VamsSupport.h"
-
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Expression.h"
 #include "slang/ast/symbols/BlockSymbols.h"
@@ -544,31 +542,6 @@ void Scope::addMembers(const SyntaxNode& syntax) {
         case SyntaxKind::ExternUdpDecl:
             compilation.noteExternDefinition(*this, syntax);
             break;
-        case SyntaxKind::NatureDeclaration:
-            reportVamsNotYetSupported(*this, syntax.as<NatureDeclarationSyntax>().name.range(),
-                                      "nature declarations"sv);
-            break;
-        case SyntaxKind::DisciplineDeclaration:
-            reportVamsNotYetSupported(*this, syntax.as<DisciplineDeclarationSyntax>().name.range(),
-                                      "discipline declarations"sv);
-            break;
-        case SyntaxKind::AnalogBlock:
-            reportVamsNotYetSupported(*this, syntax.as<AnalogBlockSyntax>().keyword.range(),
-                                      "analog blocks"sv);
-            break;
-        case SyntaxKind::AnalogFunctionDeclaration:
-            reportVamsNotYetSupported(
-                *this, syntax.as<AnalogFunctionDeclarationSyntax>().analogKeyword.range(),
-                "analog functions"sv);
-            break;
-        case SyntaxKind::AliasParamDeclaration:
-            reportVamsNotYetSupported(*this, syntax.as<AliasParamDeclarationSyntax>().name.range(),
-                                      "aliasparam declarations"sv);
-            break;
-        case SyntaxKind::BranchDeclaration:
-            reportVamsNotYetSupported(*this, syntax.as<BranchDeclarationSyntax>().keyword.range(),
-                                      "branch declarations"sv);
-            break;
         case SyntaxKind::WildcardPortList:
             // If we hit this case we've run into an error elsewhere.
             // Just silently ignore it here.
@@ -579,6 +552,8 @@ void Scope::addMembers(const SyntaxNode& syntax) {
             // library map construction.
             break;
         default:
+            if (addVamsMembers(syntax))
+                break;
             SLANG_UNREACHABLE;
     }
 }

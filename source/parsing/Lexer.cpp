@@ -1265,51 +1265,18 @@ std::optional<TimeUnit> Lexer::lexTimeLiteral() {
 }
 
 std::optional<int> Lexer::lexScaleFactor() {
-    // The scale factor must end the token; otherwise this is something like
-    // a hex digit sequence (e.g. 'h 1fa) that the number parser reassembles.
-    char next = peek(1);
-    if (isValidCIdChar(next) || next == '$')
+    // Verilog-AMS scale factor symbols and their exponents [2.6.2, Table 2-1].
+    static constexpr std::string_view Symbols = "TGMKkmunpfa";
+    static constexpr int Exponents[] = {12, 9, 6, 3, 3, -3, -6, -9, -12, -15, -18};
+
+    // The symbol must end the number; otherwise this is something like a hex
+    // digit sequence (e.g. 'h 1fa) that the number parser reassembles.
+    auto index = Symbols.find(peek());
+    if (index == std::string_view::npos || isValidCIdChar(peek(1)) || peek(1) == '$')
         return std::nullopt;
 
-    int exponent;
-    switch (peek()) {
-        case 'T':
-            exponent = 12;
-            break;
-        case 'G':
-            exponent = 9;
-            break;
-        case 'M':
-            exponent = 6;
-            break;
-        case 'K':
-        case 'k':
-            exponent = 3;
-            break;
-        case 'm':
-            exponent = -3;
-            break;
-        case 'u':
-            exponent = -6;
-            break;
-        case 'n':
-            exponent = -9;
-            break;
-        case 'p':
-            exponent = -12;
-            break;
-        case 'f':
-            exponent = -15;
-            break;
-        case 'a':
-            exponent = -18;
-            break;
-        default:
-            return std::nullopt;
-    }
-
     advance();
-    return exponent;
+    return Exponents[index];
 }
 
 template<bool StopAfterNewline>

@@ -245,6 +245,10 @@ protected:
     Statement(StatementKind kind, SourceRange sourceRange) : kind(kind), sourceRange(sourceRange) {}
 
     static Statement& badStmt(Compilation& compilation, const Statement* stmt);
+
+    // Verilog-AMS statements; defined in vams/VamsElaboration.cpp.
+    static Statement* bindVams(const syntax::StatementSyntax& syntax, const ASTContext& context,
+                               StatementContext& stmtCtx);
     static void bindScopeInitializers(const ASTContext& context,
                                       SmallVectorBase<const Statement*>& results);
 };

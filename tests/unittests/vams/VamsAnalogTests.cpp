@@ -6,30 +6,9 @@
 
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
-#include "slang/syntax/AllSyntax.h"
 #include "slang/syntax/SyntaxPrinter.h"
-#include "slang/syntax/SyntaxVisitor.h"
 
 namespace {
-
-const ModuleDeclarationSyntax& firstModule(const SyntaxTree& tree) {
-    for (auto member : tree.root().as<CompilationUnitSyntax>().members) {
-        if (member->kind == SyntaxKind::ModuleDeclaration)
-            return member->as<ModuleDeclarationSyntax>();
-    }
-    FAIL("no module in tree");
-    SLANG_UNREACHABLE;
-}
-
-template<typename T>
-std::vector<const T*> membersOfKind(const ModuleDeclarationSyntax& module) {
-    std::vector<const T*> results;
-    for (auto member : module.members) {
-        if (T::isKind(member->kind))
-            results.push_back(&member->as<T>());
-    }
-    return results;
-}
 
 // The statements directly inside the first analog block's begin/end.
 std::vector<const StatementSyntax*> analogStatements(const SyntaxTree& tree) {
@@ -42,25 +21,6 @@ std::vector<const StatementSyntax*> analogStatements(const SyntaxTree& tree) {
             results.push_back(&item->as<StatementSyntax>());
     }
     return results;
-}
-
-// Collects every syntax node of the given type in the tree.
-template<typename T>
-std::vector<const T*> findAll(const SyntaxTree& tree) {
-    std::vector<const T*> results;
-    tree.root().visit(makeSyntaxVisitor([&](auto& v, const auto& node) {
-        if constexpr (std::is_same_v<std::decay_t<decltype(node)>, T>)
-            results.push_back(&node);
-        v.visitDefault(node);
-    }));
-    return results;
-}
-
-std::vector<DiagCode> diagCodes(SyntaxTree& tree) {
-    std::vector<DiagCode> codes;
-    for (auto& diag : tree.diagnostics())
-        codes.push_back(diag.code);
-    return codes;
 }
 
 } // namespace
@@ -501,4 +461,34 @@ TEST_CASE("VAMS all.vams elaborates without crashing") {
         CHECK((diag.code == diag::VamsNotYetSupported || diag.code == diag::UndeclaredIdentifier ||
                diag.code == diag::InOutPortCannotBeVariable || diag.code == diag::Redefinition));
     }
+}
+
+TEST_CASE("VAMS hierarchical branch references") {
+    auto tree = parseVams(R"(
+module m;
+    real x;
+    analog x = V(top.inst.branch(a, b[1])) + I(inst.branch(<p>)) + V(inst.branch(n));
+endmodule
+)");
+    CHECK(report(tree->diagnostics()) == "");
+
+    auto refs = findAll<HierarchicalBranchReferenceSyntax>(*tree);
+    REQUIRE(refs.size() == 3);
+    CHECK(refs[0]->instance->getFirstToken().valueText() == "top");
+    CHECK(refs[0]->instance->getLastToken().valueText() == "inst");
+    CHECK(refs[0]->branchKeyword.kind == TokenKind::BranchKeyword);
+    CHECK(refs[0]->terminals.size() == 2);
+    REQUIRE(refs[1]->terminals.size() == 1);
+    CHECK(refs[1]->terminals[0]->kind == SyntaxKind::PortBranchExpression);
+    CHECK(refs[2]->terminals.size() == 1);
+
+    // Wherever they get elaborated, they are reported rather than misbound.
+    auto codes = compileCodes(
+        parseVams("module m; real x; initial x = inst.branch(a, b); endmodule"));
+    CHECK(codes == std::vector<DiagCode>{diag::VamsNotYetSupported});
+
+    // Inside an access function call the unknown access function is reported first.
+    codes = compileCodes(
+        parseVams("module m; real x; initial x = V(inst.branch(a, b)); endmodule"));
+    CHECK(codes == std::vector<DiagCode>{diag::UndeclaredIdentifier});
 }

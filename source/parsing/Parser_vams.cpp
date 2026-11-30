@@ -8,6 +8,7 @@
 #include "slang/diagnostics/GeneralDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
 #include "slang/parsing/Parser.h"
+#include "slang/parsing/Preprocessor.h"
 #include "slang/text/CharInfo.h"
 
 namespace slang::parsing {
@@ -169,29 +170,33 @@ PortBranchExpressionSyntax& Parser::parsePortBranchExpression() {
     return factory.portBranchExpression(openAngle, port, expect(TokenKind::GreaterThan));
 }
 
-BranchDeclarationSyntax& Parser::parseBranchDeclaration(AttrList attributes) {
-    auto keyword = consume();
-
-    // branch ( branch_terminal [ , branch_terminal ] ) or branch ( < port > )
-    Token openParen, closeParen;
-    SmallVector<TokenOrSyntax, 4> terminals;
+void Parser::parseBranchTerminalList(Token& openParen, SmallVectorBase<TokenOrSyntax>& terminals,
+                                     Token& closeParen) {
+    // ( branch_terminal [ , branch_terminal ] ) or ( < port > )
     if (peek(TokenKind::OpenParenthesis) && peek(1).kind == TokenKind::LessThan) {
         openParen = consume();
         terminals.push_back(&parsePortBranchExpression());
         closeParen = expect(TokenKind::CloseParenthesis);
+        return;
     }
-    else {
-        openParen = expect(TokenKind::OpenParenthesis);
-        if (openParen.isMissing()) {
-            closeParen = missingToken(TokenKind::CloseParenthesis, openParen.location());
-        }
-        else {
-            parseList<isPossibleExpressionOrComma, isEndOfParenList>(
-                terminals, TokenKind::CloseParenthesis, TokenKind::Comma, closeParen,
-                RequireItems::True, diag::ExpectedExpression,
-                [this] { return &parseExpression(); });
-        }
+
+    openParen = expect(TokenKind::OpenParenthesis);
+    if (openParen.isMissing()) {
+        closeParen = missingToken(TokenKind::CloseParenthesis, openParen.location());
+        return;
     }
+
+    parseList<isPossibleExpressionOrComma, isEndOfParenList>(
+        terminals, TokenKind::CloseParenthesis, TokenKind::Comma, closeParen, RequireItems::True,
+        diag::ExpectedExpression, [this] { return &parseExpression(); });
+}
+
+BranchDeclarationSyntax& Parser::parseBranchDeclaration(AttrList attributes) {
+    auto keyword = consume();
+
+    Token openParen, closeParen;
+    SmallVector<TokenOrSyntax, 4> terminals;
+    parseBranchTerminalList(openParen, terminals, closeParen);
 
     Token semi;
     auto declarators = parseDeclarators(semi);
@@ -321,6 +326,154 @@ void Parser::checkDelayScaleFactor(const ExpressionSyntax& delay) {
     auto raw = delay.as<LiteralExpressionSyntax>().literal.rawText();
     if (!raw.empty() && isAlphaNumeric(raw.back()) && !isDecimalDigit(raw.back()))
         addDiag(diag::ScaleFactorInDelay, delay.sourceRange());
+}
+
+HierarchicalBranchReferenceSyntax& Parser::parseHierarchicalBranchReference(
+    ExpressionSyntax& instance) {
+    // hierarchical_unnamed_branch_reference ::=
+    //     hierarchical_inst_identifier.branch ( branch_terminal [ , branch_terminal ] )
+    //   | hierarchical_inst_identifier.branch ( < port > )
+    auto dot = consume();
+    auto branchKeyword = consume();
+
+    Token openParen, closeParen;
+    SmallVector<TokenOrSyntax, 4> terminals;
+    parseBranchTerminalList(openParen, terminals, closeParen);
+
+    return factory.hierarchicalBranchReference(instance, dot, branchKeyword, openParen,
+                                               {alloc, terminals}, closeParen);
+}
+
+ParamSetAssignmentSyntax& Parser::parseParamSetAssignment() {
+    // .module_parameter_identifier = paramset_constant_expression ;
+    // (also module output variables and system parameters such as $mfactor)
+    auto dot = consume();
+    auto name = peek(TokenKind::SystemIdentifier) ? consume() : expect(TokenKind::Identifier);
+    auto equals = expect(TokenKind::Equals);
+    auto& expr = parseExpression();
+    return factory.paramSetAssignment(dot, name, equals, expr, expect(TokenKind::Semicolon));
+}
+
+ParamSetDeclarationSyntax& Parser::parseParamSetDeclaration(AttrList attributes) {
+    // paramset is a design element, which matters for directives like `begin_keywords.
+    auto& pp = getPP();
+    pp.pushDesignElementStack();
+
+    auto keyword = consume();
+    auto name = expect(TokenKind::Identifier);
+    auto moduleName = expect(TokenKind::Identifier);
+    auto semi = expect(TokenKind::Semicolon);
+
+    // Items are declarations (parameters, variables, aliasparams), parameter
+    // assignments (.name = expr;), and analog function statements.
+    SmallVector<SyntaxNode*> items;
+    bool recovering = false;
+    while (!peek(TokenKind::EndParamSetKeyword) && !isDescriptionStart(peek().kind)) {
+        SyntaxNode* item = nullptr;
+        if (peek(TokenKind::Dot)) {
+            item = &parseParamSetAssignment();
+        }
+        else if (peek(TokenKind::AliasParamKeyword) || isVariableDeclaration()) {
+            bool anyLocalModules = false;
+            item = parseMember(SyntaxKind::ParamSetDeclaration, anyLocalModules);
+        }
+        else if (isPossibleStatement(peek().kind)) {
+            item = &parseStatement();
+        }
+
+        if (item) {
+            items.push_back(item);
+            recovering = false;
+        }
+        else {
+            skipToken(recovering ? std::nullopt : std::make_optional(diag::ExpectedParamSetItem));
+            recovering = true;
+        }
+    }
+
+    auto endKeyword = expect(TokenKind::EndParamSetKeyword);
+    pp.popDesignElementStack();
+
+    return factory.paramSetDeclaration(attributes, keyword, name, moduleName, semi, {alloc, items},
+                                       endKeyword);
+}
+
+ConnectRulesItemSyntax& Parser::parseConnectRulesItem() {
+    auto connect = consume();
+
+    // connect_resolution ::= connect discipline { , discipline } resolveto discipline_or_exclude ;
+    // The other form starts with a single connect module name, so a comma or
+    // 'resolveto' right after the first name means this is a resolution.
+    if (peek(1).kind == TokenKind::Comma || peek(1).kind == TokenKind::ResolveToKeyword) {
+        SmallVector<TokenOrSyntax, 4> disciplines;
+        disciplines.push_back(&factory.identifierName(expect(TokenKind::Identifier)));
+        while (peek(TokenKind::Comma)) {
+            disciplines.push_back(consume());
+            disciplines.push_back(&factory.identifierName(expect(TokenKind::Identifier)));
+        }
+
+        auto resolveTo = expect(TokenKind::ResolveToKeyword);
+        auto result = peek(TokenKind::ExcludeKeyword) ? consume() : expect(TokenKind::Identifier);
+        return factory.connectResolution(connect, {alloc, disciplines}, resolveTo, result,
+                                         expect(TokenKind::Semicolon));
+    }
+
+    // connect_insertion ::= connect connectmodule [ merged | split ] [ #(...) ]
+    //                       [ connect_port_overrides ] ;
+    auto moduleName = expect(TokenKind::Identifier);
+
+    Token mode;
+    if (peek(TokenKind::MergedKeyword) || peek(TokenKind::SplitKeyword))
+        mode = consume();
+
+    ParameterValueAssignmentSyntax* parameters = nullptr;
+    if (peek(TokenKind::Hash))
+        parameters = parseParameterValueAssignment();
+
+    ConnectPortOverridesSyntax* overrides = nullptr;
+    if (!peek(TokenKind::Semicolon)) {
+        auto direction = [this] { return isPortDirection(peek().kind) ? consume() : Token(); };
+        auto firstDirection = direction();
+        auto firstDiscipline = expect(TokenKind::Identifier);
+        auto comma = expect(TokenKind::Comma);
+        auto secondDirection = direction();
+        auto secondDiscipline = expect(TokenKind::Identifier);
+        overrides = &factory.connectPortOverrides(firstDirection, firstDiscipline, comma,
+                                                  secondDirection, secondDiscipline);
+    }
+
+    return factory.connectInsertion(connect, moduleName, mode, parameters, overrides,
+                                    expect(TokenKind::Semicolon));
+}
+
+ConnectRulesDeclarationSyntax& Parser::parseConnectRulesDeclaration(AttrList attributes) {
+    // connectrules is a design element, which matters for directives like `begin_keywords.
+    auto& pp = getPP();
+    pp.pushDesignElementStack();
+
+    auto keyword = consume();
+    auto name = expect(TokenKind::Identifier);
+    auto semi = expect(TokenKind::Semicolon);
+
+    SmallVector<ConnectRulesItemSyntax*> items;
+    bool recovering = false;
+    while (!peek(TokenKind::EndConnectRulesKeyword) && !isDescriptionStart(peek().kind)) {
+        if (peek(TokenKind::ConnectKeyword)) {
+            items.push_back(&parseConnectRulesItem());
+            recovering = false;
+        }
+        else {
+            skipToken(recovering ? std::nullopt
+                                 : std::make_optional(diag::ExpectedConnectRulesItem));
+            recovering = true;
+        }
+    }
+
+    auto endKeyword = expect(TokenKind::EndConnectRulesKeyword);
+    pp.popDesignElementStack();
+
+    return factory.connectRulesDeclaration(attributes, keyword, name, semi, {alloc, items},
+                                           endKeyword);
 }
 
 } // namespace slang::parsing

@@ -2513,3 +2513,56 @@ Expression value
 ParamValueRangeExpression base=Expression
 Expression expr
 list<ParamValueRange> ranges
+
+ParamSetAssignment
+token dot
+token name
+token equals
+Expression expr
+token semi
+
+ParamSetDeclaration base=Member
+token keyword
+token name
+token moduleName
+token semi
+list<SyntaxNode> items
+token endKeyword
+
+ConnectRulesItem final=false
+token connect
+
+ConnectPortOverrides
+token firstDirection
+token firstDiscipline
+token comma
+token secondDirection
+token secondDiscipline
+
+ConnectInsertion base=ConnectRulesItem
+token moduleName
+token mode
+ParameterValueAssignment? parameters
+ConnectPortOverrides? overrides
+token semi
+
+ConnectResolution base=ConnectRulesItem
+separated_list<IdentifierName> disciplines
+token resolveTo
+token result
+token semi
+
+ConnectRulesDeclaration base=Member
+token keyword
+token name
+token semi
+list<ConnectRulesItem> items
+token endKeyword
+
+HierarchicalBranchReference base=Expression
+Expression instance
+token dot
+token branchKeyword
+token openParen
+separated_list<Expression> terminals
+token closeParen

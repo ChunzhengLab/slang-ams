@@ -146,7 +146,10 @@ enum class DeclaratorOptions {
     RequireInitializers = 1 << 1,
 
     /// Allow the initializer to be a 'new' expression.
-    AllowNew = 1 << 2
+    AllowNew = 1 << 2,
+
+    /// Allow Verilog-AMS value ranges (from / exclude) after the initializer.
+    AllowValueRanges = 1 << 3
 };
 SLANG_BITMASK(DeclaratorOptions, AllowNew)
 
@@ -430,6 +433,12 @@ private:
     syntax::NatureAttributeReferenceSyntax& parseNatureAttributeReference(syntax::ExpressionSyntax& net);
     syntax::ExpressionSyntax& parseParamValueRanges(syntax::ExpressionSyntax& expr);
     void checkDelayScaleFactor(const syntax::ExpressionSyntax& delay);
+    void parseBranchTerminalList(Token& openParen, SmallVectorBase<syntax::TokenOrSyntax>& terminals, Token& closeParen);
+    syntax::HierarchicalBranchReferenceSyntax& parseHierarchicalBranchReference(syntax::ExpressionSyntax& instance);
+    syntax::ParamSetDeclarationSyntax& parseParamSetDeclaration(AttrList attributes);
+    syntax::ParamSetAssignmentSyntax& parseParamSetAssignment();
+    syntax::ConnectRulesDeclarationSyntax& parseConnectRulesDeclaration(AttrList attributes);
+    syntax::ConnectRulesItemSyntax& parseConnectRulesItem();
     // clang-format on
 
     template<bool (*IsEnd)(TokenKind)>

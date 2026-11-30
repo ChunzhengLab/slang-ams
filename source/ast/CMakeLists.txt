@@ -50,6 +50,7 @@ target_sources(
           types/NetType.cpp
           types/TypePrinter.cpp
           types/Type.cpp
+          vams/VamsElaboration.cpp
           ASTContext.cpp
           ASTDiagMap.cpp
           ASTSerializer.cpp

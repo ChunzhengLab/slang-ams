@@ -211,6 +211,7 @@ MemberSyntax* Parser::parseMemberImpl(AttrList attributes, SyntaxKind parentKind
             return &parseTimeUnitsDeclaration(attributes);
         case TokenKind::ModuleKeyword:
         case TokenKind::MacromoduleKeyword:
+        case TokenKind::ConnectModuleKeyword:
         case TokenKind::ProgramKeyword:
         case TokenKind::PackageKeyword:
             // modules, interfaces, and programs share the same syntax
@@ -431,6 +432,11 @@ MemberSyntax* Parser::parseMemberImpl(AttrList attributes, SyntaxKind parentKind
         case TokenKind::AliasParamKeyword:
             errorIfAttributes(attributes);
             return &parseAliasParamDeclaration(attributes);
+        case TokenKind::ParamSetKeyword:
+            return &parseParamSetDeclaration(attributes);
+        case TokenKind::ConnectRulesKeyword:
+            errorIfAttributes(attributes);
+            return &parseConnectRulesDeclaration(attributes);
         default:
             break;
     }

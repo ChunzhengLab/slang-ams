@@ -4,6 +4,10 @@
 
 #include "Test.h"
 #include <fmt/format.h>
+#include <type_traits>
+
+#include "slang/syntax/AllSyntax.h"
+#include "slang/syntax/SyntaxVisitor.h"
 
 /// Wraps the given source text so that it is lexed with a Verilog-AMS
 /// keyword set (or any other `begin_keywords version).
@@ -16,4 +20,65 @@ inline std::string withKeywords(std::string_view version, std::string_view text)
 inline std::shared_ptr<SyntaxTree> parseVams(std::string_view text) {
     return SyntaxTree::fromFileInMemory(withKeywords("VAMS-2023", text),
                                         SyntaxTree::getDefaultSourceManager());
+}
+
+/// The codes of the tree's parse diagnostics, in order.
+inline std::vector<DiagCode> diagCodes(SyntaxTree& tree) {
+    std::vector<DiagCode> codes;
+    for (auto& diag : tree.diagnostics())
+        codes.push_back(diag.code);
+    return codes;
+}
+
+/// Elaborates the tree and returns the codes of all resulting diagnostics.
+inline std::vector<DiagCode> compileCodes(const std::shared_ptr<SyntaxTree>& tree) {
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    std::vector<DiagCode> codes;
+    for (auto& diag : compilation.getAllDiagnostics())
+        codes.push_back(diag.code);
+    return codes;
+}
+
+/// The single top-level member of the tree, which must be a T.
+template<typename T>
+const T& onlyMember(const SyntaxTree& tree) {
+    auto& unit = tree.root().as<CompilationUnitSyntax>();
+    REQUIRE(unit.members.size() == 1);
+    INFO("member kind: " << toString(unit.members[0]->kind));
+    REQUIRE(T::isKind(unit.members[0]->kind));
+    return unit.members[0]->as<T>();
+}
+
+/// The first module declared at the top level of the tree.
+inline const ModuleDeclarationSyntax& firstModule(const SyntaxTree& tree) {
+    for (auto member : tree.root().as<CompilationUnitSyntax>().members) {
+        if (member->kind == SyntaxKind::ModuleDeclaration)
+            return member->as<ModuleDeclarationSyntax>();
+    }
+    FAIL("no module in tree");
+    SLANG_UNREACHABLE;
+}
+
+/// The direct members of a module that are of type T.
+template<typename T>
+std::vector<const T*> membersOfKind(const ModuleDeclarationSyntax& module) {
+    std::vector<const T*> results;
+    for (auto member : module.members) {
+        if (T::isKind(member->kind))
+            results.push_back(&member->as<T>());
+    }
+    return results;
+}
+
+/// Every syntax node of type T anywhere in the tree, in source order.
+template<typename T>
+std::vector<const T*> findAll(const SyntaxTree& tree) {
+    std::vector<const T*> results;
+    tree.root().visit(makeSyntaxVisitor([&](auto& v, const auto& node) {
+        if constexpr (std::is_same_v<std::decay_t<decltype(node)>, T>)
+            results.push_back(&node);
+        v.visitDefault(node);
+    }));
+    return results;
 }

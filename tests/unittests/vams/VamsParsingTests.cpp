@@ -3,38 +3,12 @@
 
 #include "VamsTest.h"
 
-#include "slang/syntax/AllSyntax.h"
 #include "slang/syntax/SyntaxPrinter.h"
 
 namespace {
 
-template<typename T>
-const T& onlyMember(const SyntaxTree& tree) {
-    auto& unit = tree.root().as<CompilationUnitSyntax>();
-    REQUIRE(unit.members.size() == 1);
-    INFO("member kind: " << toString(unit.members[0]->kind));
-    REQUIRE(T::isKind(unit.members[0]->kind));
-    return unit.members[0]->as<T>();
-}
-
 const ModuleDeclarationSyntax& onlyModule(const SyntaxTree& tree) {
     return onlyMember<ModuleDeclarationSyntax>(tree);
-}
-
-std::vector<DiagCode> diagCodes(SyntaxTree& tree) {
-    std::vector<DiagCode> codes;
-    for (auto& diag : tree.diagnostics())
-        codes.push_back(diag.code);
-    return codes;
-}
-
-std::vector<DiagCode> compileCodes(const std::shared_ptr<SyntaxTree>& tree) {
-    Compilation compilation;
-    compilation.addSyntaxTree(tree);
-    std::vector<DiagCode> codes;
-    for (auto& diag : compilation.getAllDiagnostics())
-        codes.push_back(diag.code);
-    return codes;
 }
 
 } // namespace
@@ -323,4 +297,82 @@ module ports(input wreal i);
 endmodule
 )"));
     CHECK(std::ranges::count(codes, diag::VamsNotYetSupported) == 6);
+}
+
+TEST_CASE("VAMS paramset declarations") {
+    auto tree = parseVams(R"(
+paramset nch nmos_model;
+    (* desc = "length" *) parameter real l = 1u from (0:inf);
+    localparam real lmin = 0.1u;
+    real area;
+    aliasparam length = l;
+    .l = l;
+    .$mfactor = 2;
+    area = l * 1u;
+    if (l < lmin) area = 0;
+endparamset
+)");
+    CHECK(report(tree->diagnostics()) == "");
+
+    auto& ps = onlyMember<ParamSetDeclarationSyntax>(*tree);
+    CHECK(ps.name.valueText() == "nch");
+    CHECK(ps.moduleName.valueText() == "nmos_model");
+
+    std::vector<SyntaxKind> kinds;
+    for (auto item : ps.items)
+        kinds.push_back(item->kind);
+    CHECK(kinds ==
+          std::vector<SyntaxKind>{SyntaxKind::ParameterDeclarationStatement,
+                                  SyntaxKind::ParameterDeclarationStatement,
+                                  SyntaxKind::DataDeclaration, SyntaxKind::AliasParamDeclaration,
+                                  SyntaxKind::ParamSetAssignment, SyntaxKind::ParamSetAssignment,
+                                  SyntaxKind::ExpressionStatement,
+                                  SyntaxKind::ConditionalStatement});
+
+    auto& system = ps.items[5]->as<ParamSetAssignmentSyntax>();
+    CHECK(system.name.kind == TokenKind::SystemIdentifier);
+    CHECK(system.name.valueText() == "$mfactor");
+}
+
+TEST_CASE("VAMS paramset errors and placement") {
+    auto tree = parseVams(R"(
+paramset p m;
+    parameter real x = 1;
+    ) ] )
+    .x = x;
+endparamset
+)");
+    CHECK(diagCodes(*tree) == std::vector<DiagCode>{diag::ExpectedParamSetItem});
+    CHECK(onlyMember<ParamSetDeclarationSyntax>(*tree).items.size() == 2);
+
+    // .param = value is a paramset statement, not an analog statement [A.1.9].
+    tree = parseVams("paramset p m; real v; if (v > 0) .x = v; endparamset");
+    CHECK(!tree->diagnostics().empty());
+
+    // A missing endparamset stops at the next description.
+    tree = parseVams("paramset p m; .x = 1;\nmodule m; endmodule");
+    CHECK(diagCodes(*tree) == std::vector<DiagCode>{diag::ExpectedToken});
+    CHECK(tree->root().as<CompilationUnitSyntax>().members.size() == 2);
+
+    tree = parseVams("module m; paramset p m; .x = 1; endparamset endmodule");
+    CHECK(diagCodes(*tree) == std::vector<DiagCode>{diag::NotAllowedInModule});
+
+    // A paramset is a design element, so `begin_keywords can't appear inside it.
+    tree = parseVams("paramset p m;\n`begin_keywords \"VAMS-2023\"\n.x = 1;\nendparamset");
+    CHECK(std::ranges::count(diagCodes(*tree), diag::DirectiveInsideDesignElement) == 1);
+
+    CHECK(compileCodes(parseVams("paramset p m; .x = 1; endparamset")) ==
+          std::vector<DiagCode>{diag::VamsNotYetSupported});
+}
+
+TEST_CASE("VAMS value ranges are only allowed on parameters") {
+    // value_range is part of param_assignment only [A.2.4].
+    auto tree = parseVams("module m; real r = 1 from [0:1]; endmodule");
+    CHECK(!tree->diagnostics().empty());
+    CHECK(findAll<ParamValueRangeExpressionSyntax>(*tree).empty());
+
+    tree = parseVams(
+        "module m #(parameter p = 1 from [0:1], localparam q = 2 exclude 0); endmodule");
+    CHECK(report(tree->diagnostics()) == "");
+    CHECK(findAll<ParamValueRangeExpressionSyntax>(*tree).size() == 2);
 }

@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/types/DeclaredType.h"
 
+#include "../vams/VamsElaboration.h"
+
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Expression.h"
 #include "slang/ast/Scope.h"
@@ -533,8 +535,10 @@ bool DeclaredType::isBindingInitializer() const {
 void DeclaredType::setFromDeclarator(const DeclaratorSyntax& decl) {
     if (!decl.dimensions.empty())
         setDimensionSyntax(decl.dimensions);
-    if (decl.initializer)
-        setInitializerSyntax(*decl.initializer->expr, decl.initializer->equals.location());
+    if (decl.initializer) {
+        setInitializerSyntax(vams::stripValueRanges(*decl.initializer->expr),
+                             decl.initializer->equals.location());
+    }
 }
 
 // Declared type flags that imply an AST flag when resolving the type or initializer.

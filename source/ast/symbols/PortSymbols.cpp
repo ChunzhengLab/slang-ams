@@ -7,7 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/symbols/PortSymbols.h"
 
-#include "../VamsSupport.h"
+#include "../vams/VamsElaboration.h"
 
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
@@ -214,7 +214,7 @@ public:
             }
             case SyntaxKind::NetPortHeader: {
                 auto& header = syntax.header->as<NetPortHeaderSyntax>();
-                checkVamsNetType(scope, header.netType);
+                vams::checkNetType(scope, header.netType);
                 return add(decl, getDirection(header.direction), header.dataType,
                            &comp.getNetType(header.netType.kind), syntax.attributes);
             }
@@ -622,7 +622,7 @@ private:
             case SyntaxKind::NetPortHeader: {
                 auto& netHeader = header.as<NetPortHeaderSyntax>();
                 info.direction = SemanticFacts::getDirection(netHeader.direction.kind);
-                checkVamsNetType(scope, netHeader.netType);
+                vams::checkNetType(scope, netHeader.netType);
 
                 // Create a new symbol to represent this port internally to the instance.
                 auto net = comp.emplace<NetSymbol>(name, declLoc,

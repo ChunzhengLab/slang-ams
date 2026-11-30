@@ -949,8 +949,10 @@ DeclaratorSyntax& Parser::parseDeclarator(bitmask<DeclaratorOptions> options) {
         else
             expr = &parseExpression();
 
-        if (peek(TokenKind::FromKeyword) || peek(TokenKind::ExcludeKeyword))
+        if (options.has(DeclaratorOptions::AllowValueRanges) &&
+            (peek(TokenKind::FromKeyword) || peek(TokenKind::ExcludeKeyword))) {
             expr = &parseParamValueRanges(*expr);
+        }
 
         initializer = &factory.equalsValueClause(equals, *expr);
     }
@@ -1106,14 +1108,19 @@ ParameterDeclarationBaseSyntax& Parser::parseParameterDecl(Token keyword, Token*
         // If the semi pointer is given, we should parse a simple list of decls.
         // Otherwise we're in a parameter port list and don't know if we'll encounter
         // other non-decl things, so do the parsing manually.
+        // Parameter values are constant_mintypmax expressions and may carry
+        // Verilog-AMS value ranges.
+        constexpr auto declOptions = DeclaratorOptions::AllowMinTypMax |
+                                     DeclaratorOptions::AllowValueRanges;
+
         SeparatedSyntaxList<DeclaratorSyntax> decls;
         if (semi) {
-            decls = parseDeclarators(*semi, DeclaratorOptions::AllowMinTypMax);
+            decls = parseDeclarators(*semi, declOptions);
         }
         else {
             SmallVector<TokenOrSyntax, 2> buffer;
             while (true) {
-                buffer.push_back(&parseDeclarator(DeclaratorOptions::AllowMinTypMax));
+                buffer.push_back(&parseDeclarator(declOptions));
                 if (!peek(TokenKind::Comma) || peek(1).kind != TokenKind::Identifier)
                     break;
 
@@ -1221,6 +1228,15 @@ bool Parser::isMember() {
         case TokenKind::PrimitiveKeyword:
         case TokenKind::ConfigKeyword:
         case TokenKind::Semicolon:
+        // Verilog-AMS
+        case TokenKind::NatureKeyword:
+        case TokenKind::DisciplineKeyword:
+        case TokenKind::BranchKeyword:
+        case TokenKind::AnalogKeyword:
+        case TokenKind::AliasParamKeyword:
+        case TokenKind::ParamSetKeyword:
+        case TokenKind::ConnectRulesKeyword:
+        case TokenKind::ConnectModuleKeyword:
             return true;
         default:
             return isGateType(peek().kind);

@@ -419,6 +419,10 @@ protected:
 
     static Expression& badExpr(BumpAllocator& alloc, const Expression* expr);
 
+    // Verilog-AMS expressions; defined in vams/VamsElaboration.cpp.
+    static Expression* createVams(Compilation& compilation, const ExpressionSyntax& syntax,
+                                  const ASTContext& context, const Type* assignmentTarget);
+
     // Perform type propagation and constant folding of a context-determined subexpression.
     static void contextDetermined(const ASTContext& context, Expression*& expr,
                                   const Expression* parentExpr, const Type& newType,

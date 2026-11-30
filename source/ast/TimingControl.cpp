@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/TimingControl.h"
 
+#include "vams/VamsElaboration.h"
+
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
@@ -307,6 +309,7 @@ void Delay3Control::serializeTo(ASTSerializer& serializer) const {
 TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
                                               const SignalEventExpressionSyntax& syntax,
                                               const ASTContext& context) {
+    vams::checkEventEdge(context, syntax.edge);
     auto edge = SemanticFacts::getEdgeKind(syntax.edge.kind);
     auto& expr = Expression::bind(*syntax.expr, context,
                                   ASTFlags::EventExpression | ASTFlags::AllowClockingBlock);

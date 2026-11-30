@@ -7,7 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/symbols/ParameterSymbols.h"
 
-#include "../VamsSupport.h"
+#include "../vams/VamsElaboration.h"
 
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/Compilation.h"
@@ -161,7 +161,7 @@ void ParameterSymbol::fromSyntax(const Scope& scope, const ParameterDeclarationS
         param->setDeclaredType(*syntax.type);
         param->setFromDeclarator(*decl);
 
-        checkVamsValueRange(scope, *decl);
+        vams::checkValueRanges(scope, *decl);
 
         if (!decl->initializer) {
             if (!isPort)

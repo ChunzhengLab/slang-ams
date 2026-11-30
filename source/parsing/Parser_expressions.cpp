@@ -746,6 +746,10 @@ ExpressionSyntax& Parser::parsePostfixExpression(ExpressionSyntax& lhs,
                     expr = &parseNatureAttributeReference(*expr);
                     break;
                 }
+                if (peek(1).kind == TokenKind::BranchKeyword) {
+                    expr = &parseHierarchicalBranchReference(*expr);
+                    break;
+                }
 
                 auto dot = consume();
 
@@ -850,9 +854,12 @@ NameSyntax& Parser::parseName(bitmask<NameOptions> options) {
 
     auto kind = peek().kind;
     while (kind == TokenKind::Dot || kind == TokenKind::DoubleColon) {
-        // net.potential.abstol is parsed as a postfix nature attribute reference.
-        if (kind == TokenKind::Dot && isNatureAccessSelector(peek(1).kind))
+        // net.potential.abstol and inst.branch(a, b) are parsed as postfix
+        // Verilog-AMS references.
+        if (kind == TokenKind::Dot &&
+            (isNatureAccessSelector(peek(1).kind) || peek(1).kind == TokenKind::BranchKeyword)) {
             break;
+        }
 
         auto separator = consume();
         if (kind == TokenKind::Dot)
@@ -1244,6 +1251,8 @@ ConditionalPatternSyntax& Parser::parseConditionalPattern() {
 
 EventExpressionSyntax& Parser::parseSignalEvent() {
     Token edge = parseEdgeKeyword();
+    if (!edge && peek(TokenKind::DriverUpdateKeyword))
+        edge = consume(); // Verilog-AMS driver_update event
     auto& expr = parseExpression();
     return factory.signalEventExpression(edge, expr, parseIffEventClause());
 }

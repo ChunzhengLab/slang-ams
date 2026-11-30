@@ -1347,6 +1347,8 @@ error VamsNotYetSupported "Verilog-AMS construct is not supported yet: {}"
 error ExpectedNatureAttribute "expected a nature attribute assignment"
 error ExpectedDisciplineItem "expected a potential, flow, or domain binding"
 error ScaleFactorInDelay "scale factors are not allowed in digital delays"
+error ExpectedParamSetItem "expected a declaration, parameter assignment, or statement in paramset"
+error ExpectedConnectRulesItem "expected a connect statement"
 
 group default = { real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
                   unconnected-output-port unconnected-inout-port null-port
