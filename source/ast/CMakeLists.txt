@@ -51,6 +51,7 @@ target_sources(
           types/TypePrinter.cpp
           types/Type.cpp
           vams/VamsAccess.cpp
+          vams/VamsBehavior.cpp
           vams/VamsBuiltins.cpp
           vams/VamsCompilation.cpp
           vams/VamsElaboration.cpp

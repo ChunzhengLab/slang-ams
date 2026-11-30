@@ -272,7 +272,7 @@ Expression& bindAccess(std::string_view name, const ArgumentListSyntax* argument
     auto bad = [&]() -> Expression& {
         return *comp.emplace<InvalidExpression>(nullptr, comp.getErrorType());
     };
-    if (!context.flags.has(ASTFlags::Analog) ||
+    if (context.flags.has(ASTFlags::Analog) &&
         context.flags.has(ASTFlags::Function | ASTFlags::AnalogInitial)) {
         reportRestricted(context, range, "access functions"sv);
         return bad();

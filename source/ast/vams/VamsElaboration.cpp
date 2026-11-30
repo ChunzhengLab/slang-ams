@@ -206,8 +206,14 @@ bool isAnalogFunction(const SyntaxNode& function) {
 bool checkAnalogCall(const SubroutineSymbol& function, const ASTContext& context,
                      SourceRange range) {
     auto syntax = function.getSyntax();
-    if (!context.flags.has(ASTFlags::Analog) && syntax && isAnalogFunction(*syntax)) {
+    const bool analogFunction = syntax && isAnalogFunction(*syntax);
+    if (!context.flags.has(ASTFlags::Analog) && analogFunction) {
         context.addDiag(diag::AnalogCallInDigitalContext, range) << function.name;
+        return false;
+    }
+    if (context.flags.has(ASTFlags::Analog) && !analogFunction &&
+        function.subroutineKind == SubroutineKind::Function) {
+        context.addDiag(diag::DigitalCallInAnalogContext, range) << function.name;
         return false;
     }
     return true;
@@ -307,17 +313,19 @@ bool checkAnalogVariable(const Symbol& symbol, const ASTContext& context, Source
 
 Expression* bindMissingCall(const NameSyntax& name, const InvocationExpressionSyntax* invocation,
                             const ASTContext& context) {
-    if (!invocation || !context.flags.has(ASTFlags::Analog) ||
-        name.kind != SyntaxKind::IdentifierName)
+    if (!invocation || name.kind != SyntaxKind::IdentifierName)
         return nullptr;
 
     auto identifier = name.as<IdentifierNameSyntax>().identifier.valueText();
-    if (context.getCompilation().getVamsState().findAccessNature(identifier))
+    auto state = context.getCompilation().getVamsStateIfPresent();
+    if (state && state->findAccessNature(identifier))
         return &bindAccess(identifier, invocation->arguments, invocation->sourceRange(), context);
 
     // Under VAMS-2.3 these are identifiers, so ordinary user declarations take precedence.
-    if (identifier == "expm1"sv || identifier == "ln1p"sv || identifier == "absdelta"sv ||
-        identifier == "noise_table_log"sv) {
+    const bool analog = context.flags.has(ASTFlags::Analog);
+    if ((analog && (identifier == "expm1"sv || identifier == "ln1p"sv ||
+                    identifier == "noise_table_log"sv)) ||
+        ((analog || context.flags.has(ASTFlags::EventExpression)) && identifier == "absdelta"sv)) {
         if (auto builtin = findBuiltin(identifier, context)) {
             return &CallExpression::fromVamsBuiltin(*builtin, invocation->arguments,
                                                     invocation->sourceRange(), context);
@@ -360,6 +368,7 @@ void diagnose(const SubroutineSymbol& function) {
         scope.addDiag(diag::InvalidAnalogFunctionType, proto.returnType->sourceRange());
     }
 
+    checkContinuousBody(function.getBody(), function);
     for (auto arg : function.getArguments()) {
         if (!arg->getMergedVariable() && arg->getType().isIntegral() &&
             !arg->getType().isPredefinedInteger()) {
@@ -382,34 +391,6 @@ void diagnose(const ConnectRulesSymbol& symbol) {
 
 void diagnose(const BranchSymbol& symbol) {
     symbol.getTerminals();
-}
-
-void diagnose(const ProceduralBlockSymbol& block) {
-    if (!block.isAnalog())
-        return;
-
-    // Access functions, nature attribute references and port queries name a net
-    // without reading it, so their operands are not visited.
-    struct DirectNetReads
-        : ASTVisitor<DirectNetReads, VisitFlags::Statements | VisitFlags::Expressions> {
-        const Scope& scope;
-
-        explicit DirectNetReads(const Scope& scope) : scope(scope) {}
-
-        void handle(const BranchAccessExpression&) {}
-        void handle(const NatureAttributeExpression&) {}
-        void handle(const NamedValueExpression& expr) { check(expr); }
-        void handle(const HierarchicalValueExpression& expr) { check(expr); }
-
-        void check(const ValueExpressionBase& expr) {
-            auto net = expr.symbol.as_if<NetSymbol>();
-            if (net && getNetDomain(*net) == DisciplineDomain::Continuous) {
-                scope.addDiag(diag::AnalogNetReadDirectly, expr.sourceRange) << net->name;
-            }
-        }
-    };
-
-    block.getBody().visit(DirectNetReads(*block.getParentScope()));
 }
 
 void diagnose(const NetSymbol& net) {

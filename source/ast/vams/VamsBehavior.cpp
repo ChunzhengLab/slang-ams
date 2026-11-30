@@ -1,0 +1,269 @@
+//------------------------------------------------------------------------------
+// VamsBehavior.cpp
+// Verilog-AMS behavioral interaction [7.3]
+//
+// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-License-Identifier: MIT
+//------------------------------------------------------------------------------
+#include "VamsElaboration.h"
+#include <cmath>
+
+#include "slang/ast/ASTContext.h"
+#include "slang/ast/ASTVisitor.h"
+#include "slang/ast/Compilation.h"
+#include "slang/ast/symbols/MemberSymbols.h"
+#include "slang/ast/types/AllTypes.h"
+#include "slang/ast/vams/VamsAccess.h"
+#include "slang/ast/vams/VamsCompilation.h"
+#include "slang/ast/vams/VamsSymbols.h"
+#include "slang/diagnostics/VamsDiags.h"
+#include "slang/syntax/AllSyntax.h"
+
+namespace slang::ast::vams {
+
+namespace {
+
+bool isMonitoredEvent(const syntax::ExpressionSyntax& syntax) {
+    using namespace syntax;
+    using parsing::TokenKind;
+    if (auto paren = syntax.as_if<ParenthesizedExpressionSyntax>())
+        return isMonitoredEvent(*paren->expression);
+
+    if (auto call = syntax.as_if<AnalogBuiltinCallExpressionSyntax>()) {
+        switch (call->name.kind) {
+            case TokenKind::CrossKeyword:
+            case TokenKind::AboveKeyword:
+            case TokenKind::TimerKeyword:
+            case TokenKind::AbsDeltaKeyword:
+            case TokenKind::InitialStepKeyword:
+            case TokenKind::FinalStepKeyword:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // VAMS-2.3 parses absdelta as an ordinary invocation.
+    if (auto call = syntax.as_if<InvocationExpressionSyntax>()) {
+        auto name = call->left->as_if<IdentifierNameSyntax>();
+        return name && name->identifier.valueText() == "absdelta";
+    }
+    return false;
+}
+
+const NetSymbol* getNet(const Expression& expr) {
+    auto symbol = expr.getSymbolReference();
+    return symbol ? symbol->as_if<NetSymbol>() : nullptr;
+}
+
+bool isDiscreteLogicNet(const Expression& expr) {
+    auto net = getNet(expr);
+    return net && getNetDomain(*net) == DisciplineDomain::Discrete && expr.type->isIntegral() &&
+           expr.type->isFourState();
+}
+
+bool isMonitoredEvent(const Expression& expr) {
+    auto call = expr.as_if<CallExpression>();
+    return expr.type->isEvent() && call && call->isSystemCall();
+}
+
+struct DigitalNetChecks
+    : ASTVisitor<DigitalNetChecks, VisitFlags::Statements | VisitFlags::Expressions> {
+    const Scope& scope;
+
+    explicit DigitalNetChecks(const Scope& scope) : scope(scope) {}
+
+    void handle(const BranchAccessExpression&) {}
+    void handle(const NatureAttributeExpression&) {}
+
+    void handle(const SignalEventControl& event) {
+        // The event binder has already checked monitored arguments as analog.
+        if (!isMonitoredEvent(event.expr))
+            visitDefault(event);
+    }
+
+    void handle(const NamedValueExpression& expr) { checkValue(expr); }
+    void handle(const HierarchicalValueExpression& expr) { checkValue(expr); }
+
+    void checkValue(const ValueExpressionBase& expr) {
+        auto net = expr.symbol.as_if<NetSymbol>();
+        if (net && getNetDomain(*net) == DisciplineDomain::Continuous)
+            scope.addDiag(diag::DigitalContinuousNetReference, expr.sourceRange) << net->name;
+    }
+};
+
+bool hasDisciplines(const Scope& scope) {
+    auto state = scope.getCompilation().getVamsStateIfPresent();
+    return state && state->hasGlobals();
+}
+
+class ContinuousChecks
+    : public ASTVisitor<ContinuousChecks, VisitFlags::Statements | VisitFlags::Expressions> {
+public:
+    explicit ContinuousChecks(const Scope& scope) : scope(scope) {}
+
+    // Probe operands and attribute references name a net without reading its logic value.
+    void handle(const BranchAccessExpression&) {}
+    void handle(const NatureAttributeExpression&) {}
+
+    void handle(const NamedValueExpression& expr) { checkValue(expr); }
+    void handle(const HierarchicalValueExpression& expr) { checkValue(expr); }
+
+    void handle(const IntegerLiteral& expr) { checkBits(expr, expr.getValue()); }
+    void handle(const UnbasedUnsizedIntegerLiteral& expr) { checkBits(expr, expr.getValue()); }
+
+    void handle(const BinaryExpression& expr) {
+        if (expr.op == BinaryOperator::CaseEquality || expr.op == BinaryOperator::CaseInequality) {
+            checkCaseOperand(expr.left(), isDiscreteLogicNet(expr.right()));
+            checkCaseOperand(expr.right(), isDiscreteLogicNet(expr.left()));
+        }
+        else {
+            visitDefault(expr);
+        }
+    }
+
+    void handle(const CaseStatement& stmt) {
+        const bool allowCaseBits = isDiscreteLogicNet(stmt.expr);
+        stmt.expr.visit(*this);
+        for (auto& item : stmt.items) {
+            for (auto expr : item.expressions)
+                checkCaseOperand(*expr, allowCaseBits);
+            item.stmt->visit(*this);
+        }
+        if (stmt.defaultCase)
+            stmt.defaultCase->visit(*this);
+    }
+
+    void handle(const ElementSelectExpression& expr) {
+        checkSelection(expr, expr.value());
+        expr.selector().visit(*this);
+    }
+
+    void handle(const RangeSelectExpression& expr) {
+        checkSelection(expr, expr.value());
+        expr.left().visit(*this);
+        expr.right().visit(*this);
+    }
+
+    void handle(const SignalEventControl& event) {
+        // Digital event operands in an analog process are evaluated as digital [7.3.4].
+        // Monitored continuous events keep the continuous rules.
+        if (isMonitoredEvent(event.expr))
+            visitDefault(event);
+    }
+
+    void handle(const ContributionStatement& stmt) {
+        visitDefault(stmt);
+        ASTContext context(scope, LookupLocation::max);
+        auto value = context.tryEval(stmt.value);
+        if (value.isReal() && !std::isfinite(value.real()))
+            scope.addDiag(diag::AnalogNonFiniteContribution, stmt.value.sourceRange);
+    }
+
+private:
+    const Scope& scope;
+    bool inCaseOperand = false;
+    bool inSelection = false;
+
+    void checkCaseOperand(const Expression& operand, bool allowUnknown) {
+        auto& expr = operand.unwrapImplicitConversions();
+        if (allowUnknown && (expr.kind == ExpressionKind::IntegerLiteral ||
+                             expr.kind == ExpressionKind::UnbasedUnsizedIntegerLiteral ||
+                             expr.kind == ExpressionKind::NamedValue ||
+                             expr.kind == ExpressionKind::HierarchicalValue)) {
+            inCaseOperand = true;
+            expr.visit(*this);
+            inCaseOperand = false;
+        }
+        else {
+            operand.visit(*this);
+        }
+    }
+
+    void checkSelection(const Expression& expr, const Expression& base) {
+        // A selected group can be narrower than its declared net or variable.
+        if (!inSelection)
+            checkWidth(expr);
+        const bool wasInSelection = inSelection;
+        inSelection = true;
+        base.visit(*this);
+        inSelection = wasInSelection;
+    }
+
+    void checkValue(const ValueExpressionBase& expr) {
+        if (auto net = expr.symbol.as_if<NetSymbol>();
+            net && getNetDomain(*net) == DisciplineDomain::Continuous) {
+            scope.addDiag(diag::AnalogNetReadDirectly, expr.sourceRange) << net->name;
+        }
+        else if (auto parameter = expr.symbol.as_if<ParameterSymbol>()) {
+            const auto& value = parameter->getValue();
+            if (value.isInteger())
+                checkBits(expr, value.integer());
+        }
+        else if (!inSelection) {
+            checkWidth(expr);
+        }
+    }
+
+    void checkWidth(const Expression& expr) {
+        auto symbol = expr.getSymbolReference();
+        if (!symbol || !symbol->isValue() || symbol->kind == SymbolKind::Parameter)
+            return;
+
+        auto& type = expr.type->getCanonicalType();
+        if (!type.isIntegral() || type.getBitWidth() <= 31 || type.isPredefinedInteger())
+            return;
+
+        auto net = symbol->as_if<NetSymbol>();
+        if (!net || getNetDomain(*net) == DisciplineDomain::Discrete) {
+            scope.addDiag(diag::AnalogDiscreteVectorWidth, expr.sourceRange)
+                << symbol->name << type.getBitWidth();
+        }
+    }
+
+    void checkBits(const Expression& expr, const SVInt& bits) {
+        if (!inCaseOperand && bits.hasUnknown())
+            scope.addDiag(diag::AnalogUnknownBits, expr.sourceRange);
+    }
+};
+
+} // namespace
+
+void diagnose(const ProceduralBlockSymbol& block) {
+    auto& scope = *block.getParentScope();
+    if (block.isAnalog()) {
+        checkContinuousBody(block.getBody(), scope);
+    }
+    else if (hasDisciplines(scope)) {
+        DigitalNetChecks checks(scope);
+        block.getBody().visit(checks);
+    }
+}
+
+void diagnose(const ContinuousAssignSymbol& assignment) {
+    auto& scope = *assignment.getParentScope();
+    if (hasDisciplines(scope)) {
+        DigitalNetChecks checks(scope);
+        assignment.getAssignment().visit(checks);
+    }
+}
+
+void checkContinuousBody(const Statement& body, const Scope& scope) {
+    ContinuousChecks checks(scope);
+    body.visit(checks);
+}
+
+void checkContinuousExpression(const Expression& expr, const Scope& scope) {
+    ContinuousChecks checks(scope);
+    expr.visit(checks);
+}
+
+const Expression& bindSignalEventOperand(const syntax::ExpressionSyntax& syntax,
+                                         const ASTContext& context, bitmask<ASTFlags> flags) {
+    auto eventContext = context;
+    if (eventContext.flags.has(ASTFlags::Analog) && !isMonitoredEvent(syntax))
+        eventContext.flags &= ~ASTFlags::Analog;
+    return Expression::bind(syntax, eventContext, flags | ASTFlags::EventExpression);
+}
+
+} // namespace slang::ast::vams

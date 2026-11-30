@@ -48,6 +48,7 @@ add_executable(
   vams/VamsAccessTests.cpp
   vams/VamsAnalogBlockTests.cpp
   vams/VamsAnalogTests.cpp
+  vams/VamsBehaviorTests.cpp
   vams/VamsBuiltinTests.cpp
   vams/VamsDiagnosticTests.cpp
   vams/VamsDisciplineTests.cpp

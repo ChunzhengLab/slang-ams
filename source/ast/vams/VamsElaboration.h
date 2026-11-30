@@ -29,6 +29,7 @@ class DriverTracker;
 } // namespace slang::analysis
 
 namespace slang::ast {
+enum class ASTFlags : uint64_t;
 class Compilation;
 class ASTContext;
 class Scope;
@@ -46,6 +47,7 @@ class ParamsetSymbol;
 class InstanceBodySymbol;
 enum class SymbolKind : int;
 class ProceduralBlockSymbol;
+class ContinuousAssignSymbol;
 class PortSymbol;
 class DefinitionSymbol;
 class ASTSerializer;
@@ -78,9 +80,17 @@ void diagnose(const ConnectRulesSymbol& symbol);
 void diagnose(const ParameterSymbol& symbol);
 void diagnose(const SubroutineSymbol& symbol);
 
-/// Checks that an analog block reaches continuous nets only through access
-/// functions, never by reading them directly [3.13.3].
+/// Checks domain and value rules in procedural blocks and continuous assignments [7.3].
 void diagnose(const ProceduralBlockSymbol& block);
+void diagnose(const ContinuousAssignSymbol& assignment);
+
+/// Checks continuous statements and monitored event arguments [7.3.1–7.3.5].
+void checkContinuousBody(const Statement& body, const Scope& scope);
+void checkContinuousExpression(const Expression& expr, const Scope& scope);
+
+/// Binds a signal event operand in its digital or continuous context [7.3.4–7.3.5].
+const Expression& bindSignalEventOperand(const syntax::ExpressionSyntax& syntax,
+                                         const ASTContext& context, bitmask<ASTFlags> flags = {});
 
 Expression& bindAccess(std::string_view name, const syntax::ArgumentListSyntax* arguments,
                        SourceRange range, const ASTContext& context);

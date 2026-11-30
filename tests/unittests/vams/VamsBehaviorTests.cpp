@@ -1,0 +1,145 @@
+// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-License-Identifier: MIT
+
+#include "VamsTest.h"
+
+#include "slang/ast/ASTVisitor.h"
+#include "slang/ast/symbols/CompilationUnitSymbols.h"
+#include "slang/ast/vams/VamsAccess.h"
+#include "slang/ast/vams/VamsCompilation.h"
+
+namespace {
+
+constexpr std::string_view disciplines = R"(
+nature ElectricalPotential;
+    units = "V";
+    access = Sense;
+    abstol = 1u;
+endnature
+discipline electrical; potential ElectricalPotential; domain continuous; enddiscipline
+discipline discrete_signal; domain discrete; enddiscipline
+)";
+
+} // namespace
+
+TEST_CASE("VAMS digital processes bind analog probes and monitored events") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", disciplines, R"(
+module m;
+    electrical node;
+    wire clk;
+    real sample, stamp;
+    always @(posedge clk or cross(Sense(node) - 0.5, 1))
+        sample = Sense(node) + potential(node);
+    always @(timer(2n))
+        stamp = $abstime + $temperature + $vt;
+endmodule
+)")));
+    NO_COMPILATION_ERRORS;
+
+    SmallVector<std::string_view> builtins;
+    size_t probes = 0;
+    auto visitor = makeVisitor(
+        [&](auto&, const BranchAccessExpression& access) {
+            CHECK(&access.nature == compilation.getVamsState().findAccessNature("Sense"));
+            CHECK(access.type->isFloating());
+            CHECK(access.quantity == PotentialOrFlow::Potential);
+            probes++;
+        },
+        [&](auto& self, const CallExpression& call) {
+            builtins.push_back(call.getSubroutineName());
+            self.visitDefault(call);
+        });
+    auto& body = compilation.getRoot().find<InstanceSymbol>("m").body;
+    body.visit(visitor);
+    CHECK(probes == 3);
+    for (auto name : {"cross", "timer", "$abstime", "$temperature", "$vt"})
+        CHECK(std::ranges::find(builtins, name) != builtins.end());
+}
+
+TEST_CASE("VAMS analog case comparisons can inspect X and Z on a discrete net") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", disciplines, R"(
+module m;
+    discrete_signal [1:0] mode;
+    discrete_signal [39:0] bus_value;
+    reg known;
+    function integer sample_mode;
+        sample_mode = (mode[1] === 1'bz) ? 1 : 0;
+    endfunction
+    integer count;
+    real result;
+    initial known = 1'bz;
+    analog begin
+        if ((mode[1] === 1'bx) || ('z !== mode[0])) begin
+            if (bus_value[8:1] == 8'd0 && count == 0)
+                result = 1.0;
+        end
+        case (mode)
+            2'bx1: result = 2.0;
+            2'bz0: result = 3.0;
+            default: result = 0.0;
+        endcase
+        @(posedge (sample_mode() != 0)) result = 4.0;
+    end
+endmodule
+)")));
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("VAMS behavioral interaction counterexamples") {
+    const Counterexample cases[] = {
+        {"7.3.1: read a bit grouping wider than 31 bits",
+         "module m; wire [31:0] bus_value; integer i; analog i = bus_value; endmodule",
+         {diag::AnalogDiscreteVectorWidth}},
+        {"7.3.2: assign an X to an integer in analog code",
+         "module m; integer val; analog val = 1'bx; endmodule",
+         {diag::AnalogUnknownBits}},
+        {"7.3.2: assign a Z to a real in analog code",
+         "module m; real val; analog val = 1'bz; endmodule",
+         {diag::AnalogUnknownBits}},
+        {"7.3.2: case equality does not inspect X or Z on a reg",
+         "module m; reg state; integer val; analog if (state === 1'bx) val = 1; endmodule",
+         {diag::AnalogUnknownBits}},
+        {"7.3.2: equality cannot inspect X or Z even on a discrete net",
+         "module m; wire state; integer val; analog if (state == 1'bz) val = 1; endmodule",
+         {diag::AnalogUnknownBits}},
+        {"7.3.2: the comparison exception does not extend to arithmetic",
+         "module m; wire state; integer val; analog if (state === (1'bx + 1'b0)) val = 1; "
+         "endmodule",
+         {diag::AnalogUnknownBits}},
+        {"7.3.2: a contribution cannot use a Z as its value",
+         "module m; electrical n; analog Sense(n) <+ 1'bz; endmodule",
+         {diag::AnalogUnknownBits}},
+        {"7.3.2: X or Z in a named constant also needs a comparison",
+         "module m; parameter [0:0] mask = 1'bx; real val; analog val = mask; endmodule",
+         {diag::AnalogUnknownBits}},
+        {"7.3.2.1: a contribution cannot drive infinity",
+         "module m; electrical n; analog Sense(n) <+ inf; endmodule",
+         {diag::AnalogNonFiniteContribution}},
+        {"7.3.3: the digital context still checks the discipline of a probe terminal",
+         "module m; wire n; real val; initial val = Sense(n); endmodule",
+         {diag::BranchTerminalWithoutDiscipline}},
+        {"7.3.3: digital code must use a probe to read a continuous net",
+         "module m; electrical n; real val; initial val = n; endmodule",
+         {diag::DigitalContinuousNetReference}},
+        {"7.3.3: digital continuous assignments cannot drive a continuous net directly",
+         "module m; electrical n; assign n = 1'b0; endmodule",
+         {diag::DigitalContinuousNetReference}},
+        {"7.3.5: analog event arguments use analog expression rules",
+         "module m; always @(cross(1'bx, 1)) ; endmodule",
+         {diag::AnalogUnknownBits}},
+        {"7.3.5: event functions require an event control",
+         "module m; integer res; initial res = cross(1.0, 1); endmodule",
+         {diag::AnalogEventOutsideControl}},
+        {"7.3.7: a digital function cannot be called by analog code",
+         "module m; function integer f; f = 2; endfunction "
+         "integer dest; analog dest = f(); endmodule",
+         {diag::DigitalCallInAnalogContext}},
+        {"7.3.7: the argument of a monitored event cannot call a digital function",
+         "module m; function integer f; f = 2; endfunction "
+         "always @(cross(f(), 1)) ; endmodule",
+         {diag::DigitalCallInAnalogContext}},
+    };
+    checkCounterexamples(disciplines, cases);
+}
