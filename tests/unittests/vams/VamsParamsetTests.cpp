@@ -211,3 +211,70 @@ endmodule
     CHECK(body.find<InstanceSymbol>("inst").body.find<ParameterSymbol>("gain").getValue().real() ==
           8.0);
 }
+
+TEST_CASE("VAMS unknown paramset targets follow the unknown instance policy") {
+    Bag options;
+    CompilationOptions compileOptions;
+    compileOptions.flags |= CompilationFlags::IgnoreUnknownModules;
+    options.set(compileOptions);
+    Compilation compilation(options);
+    compilation.addSyntaxTree(parseVams(R"(
+module leaf;
+    parameter integer width = 0;
+endmodule
+paramset missing absent_module;
+    parameter integer ignored = undefined_default;
+    .width = ignored;
+endparamset
+paramset outer missing;
+    .ignored = 2;
+endparamset
+paramset overloaded unavailable;
+    parameter integer width = undefined_default;
+endparamset
+paramset overloaded leaf;
+    parameter integer width = 5;
+    .width = width;
+endparamset
+module top;
+    outer a();
+    overloaded b();
+endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+    auto& top = compilation.getRoot().find<InstanceSymbol>("top").body;
+    auto unresolved = top.find("a");
+    REQUIRE(unresolved);
+    CHECK(unresolved->kind == SymbolKind::UninstantiatedDef);
+    auto& known = top.find<InstanceSymbol>("b").body;
+    CHECK(known.find<ParameterSymbol>("width").getValue().integer() == 5);
+
+    Compilation invalid(options);
+    invalid.addSyntaxTree(SyntaxTree::fromFileInMemory("interface ifc; endinterface",
+                                                       SyntaxTree::getDefaultSourceManager()));
+    invalid.addSyntaxTree(parseVams(R"(
+paramset bad ifc; endparamset
+module m; bad b(); endmodule
+)"));
+    std::vector<DiagCode> errors;
+    for (auto& diag : invalid.getAllDiagnostics()) {
+        if (diag.isError())
+            errors.push_back(diag.code);
+    }
+    CHECK(errors == std::vector<DiagCode>{diag::InvalidParamsetTarget});
+}
+
+TEST_CASE("VAMS statistical parameter expressions retain their unsupported diagnostic") {
+    const Counterexample cases[] = {
+        {"6.4.1 statistical parameters may be declared in an associated module",
+         "module m; localparam real sample = $rdist_normal(1, 0, 1, \"global\"); endmodule "
+         "paramset p m; endparamset",
+         {diag::VamsNotYetSupported}},
+        {"6.4.1 failed paramset matching preserves unsupported statistical calls",
+         "module core; parameter real p = 0.0; endmodule "
+         "paramset sample core; parameter real x = $rdist_normal(1, 0, 1); .p = x; endparamset "
+         "module m; sample p(); endmodule",
+         {diag::VamsNotYetSupported}},
+    };
+    checkCounterexamples("", cases);
+}

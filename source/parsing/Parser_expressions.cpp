@@ -280,9 +280,9 @@ ExpressionSyntax& Parser::parsePrimaryExpression(bitmask<ExpressionOptions> opti
     }
     if (kind == TokenKind::InfKeyword)
         return factory.infinityLiteralExpression(consume());
-    if (kind == TokenKind::SystemIdentifier && peek().valueText() == "$simparam"sv &&
-        LexerFacts::isVamsKeywordVersion(getPP().getCurrentKeywordVersion())) {
-        return parseAnalogBuiltinCall();
+    if (kind == TokenKind::SystemIdentifier) {
+        if (auto call = tryParseVamsSystemCall())
+            return *call;
     }
 
     switch (kind) {

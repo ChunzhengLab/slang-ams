@@ -98,6 +98,22 @@ const ParamSetDeclarationSyntax& getDeclaration(const ParamsetSymbol& symbol) {
     return symbol.getSyntax()->as<ParamSetDeclarationSyntax>();
 }
 
+// Unknown leaves can be ignored without evaluating their parameter defaults.
+bool hasAvailableTarget(const ParamsetSymbol& declaration,
+                        SmallSet<const ParamsetSymbol*, 8>& active) {
+    auto name = getDeclaration(declaration).moduleName.valueText();
+    auto& comp = declaration.getCompilation();
+    if (comp.tryGetDefinition(name, *declaration.getParentScope()).definition)
+        return true;
+
+    // Leave cycles to the overload resolver so they are still diagnosed.
+    if (!active.insert(&declaration).second)
+        return true;
+    auto guard = ScopeGuard([&] { active.erase(&declaration); });
+    return std::ranges::any_of(comp.getVamsState().getParamsets(name),
+                               [&](auto target) { return hasAvailableTarget(*target, active); });
+}
+
 bool isOutput(const Symbol& symbol) {
     auto variable = symbol.as_if<VariableSymbol>();
     return variable && (variable->getType().isIntegral() || variable->getType().isFloating()) &&
@@ -252,7 +268,14 @@ public:
         Candidate best;
         Candidate failure;
         bool ambiguous = false;
+        bool available = false;
         for (auto declaration : declarations) {
+            if (comp.hasFlag(CompilationFlags::IgnoreUnknownModules)) {
+                SmallSet<const ParamsetSymbol*, 8> targets;
+                if (!hasAvailableTarget(*declaration, targets))
+                    continue;
+            }
+            available = true;
             if (std::ranges::find(active, declaration) != active.end()) {
                 failure.failure.emplace(diag::RecursiveParamset, declaration->name);
                 continue;
@@ -279,6 +302,7 @@ public:
             result.failure.emplace(diag::AmbiguousParamset, name);
             return result;
         }
+        failure.invalidTarget |= !available;
         return best.scope ? std::move(best) : std::move(failure);
     }
 
@@ -326,9 +350,12 @@ private:
         addLocalMembers(*scope);
         size_t defaults = 0;
         size_t rangedLocals = 0;
+        bool valid = true;
         for (auto& parameter : scope->membersOfType<ParameterSymbol>()) {
-            if (!parameter.getValue())
-                return {};
+            if (!parameter.getValue()) {
+                valid = false;
+                continue;
+            }
             diagnose(parameter);
             if (!parameter.isLocalParam())
                 defaults += !parameter.isOverridden();
@@ -337,7 +364,17 @@ private:
         }
 
         auto diags = capture.finish();
-        if (std::ranges::any_of(diags, &Diagnostic::isError))
+        for (auto& diag : diags) {
+            if (diag.code == diag::VamsNotYetSupported && !diag.args.empty() &&
+                std::get_if<std::string>(&diag.args.front()) &&
+                std::get<std::string>(diag.args.front()) == "statistical functions") {
+                Candidate failure;
+                failure.failure.emplace(diag.code,
+                                        "statistical functions in parameter expressions"sv);
+                return failure;
+            }
+        }
+        if (!valid || std::ranges::any_of(diags, &Diagnostic::isError))
             return {};
 
         auto targetName = syntax.moduleName.valueText();
@@ -439,6 +476,8 @@ void diagnose(const ParamsetSymbol& symbol) {
     if (!comp.getVamsState().getParamsets(name.valueText()).empty())
         return;
     auto target = comp.tryGetDefinition(name.valueText(), *symbol.getParentScope()).definition;
+    if (!target && comp.hasFlag(CompilationFlags::IgnoreUnknownModules))
+        return;
     if (!target || target->kind != SymbolKind::Definition ||
         target->as<DefinitionSymbol>().definitionKind != DefinitionKind::Module) {
         symbol.addDiag(diag::InvalidParamsetTarget, name.range()) << name.valueText();
@@ -670,10 +709,15 @@ bool checkParamsetDefparam(const ASTContext& context, const Symbol* target,
     return true;
 }
 
-bool reportUnsupportedParamsetSystemCall(std::string_view name, SourceRange range,
-                                         const ASTContext& context) {
-    if ((name == "$arandom"sv || name.starts_with("$rdist_"sv)) && parentParamset(*context.scope)) {
-        context.addDiag(diag::VamsNotYetSupported, range) << "paramset statistical functions"sv;
+bool reportUnsupportedStatisticalCall(std::string_view name, SourceRange range,
+                                      const ASTContext& context) {
+    if (name != "$arandom"sv && !name.starts_with("$rdist_"sv))
+        return false;
+
+    auto state = context.getCompilation().getVamsStateIfPresent();
+    if (context.flags.has(ASTFlags::Analog) || parentParamset(*context.scope) ||
+        (state && (state->hasGlobals() || state->hasParamsets()))) {
+        context.addDiag(diag::VamsNotYetSupported, range) << "statistical functions"sv;
         return true;
     }
     return false;

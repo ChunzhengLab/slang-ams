@@ -286,6 +286,17 @@ StatementSyntax& Parser::parseIndirectContributionStatement(NamedLabelSyntax* la
                                                  expr, expect(TokenKind::Semicolon));
 }
 
+ExpressionSyntax* Parser::tryParseVamsSystemCall() {
+    if (!LexerFacts::isVamsKeywordVersion(getPP().getCurrentKeywordVersion()))
+        return nullptr;
+
+    auto name = peek().valueText();
+    if (name == "$simparam"sv || name == "$table_model"sv)
+        return &parseAnalogBuiltinCall();
+
+    return nullptr;
+}
+
 AnalogBuiltinCallExpressionSyntax& Parser::parseAnalogBuiltinCall() {
     // Event keywords like initial_step may appear without an argument list.
     auto name = consume();

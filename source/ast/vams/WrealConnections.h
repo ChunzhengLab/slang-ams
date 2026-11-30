@@ -12,6 +12,8 @@
 #include "slang/util/FlatMap.h"
 
 namespace slang::ast {
+class InstanceBodySymbol;
+class InstanceSymbol;
 class NetSymbol;
 class PortSymbol;
 class RootSymbol;
@@ -26,6 +28,8 @@ public:
     std::vector<std::vector<const NetSymbol*>> groups;
     flat_hash_set<const PortSymbol*> ports;
     flat_hash_set<const NetSymbol*> nets;
+    flat_hash_set<const InstanceBodySymbol*> uniqueBodies;
+    std::vector<const InstanceSymbol*> cachedInstances;
 };
 
 } // namespace vams

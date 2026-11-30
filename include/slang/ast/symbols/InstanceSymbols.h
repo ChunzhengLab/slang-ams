@@ -220,6 +220,10 @@ public:
 
     /// Notes that another instance has reused this body via instance caching.
     void noteCachedReuse() const { numCachedReuses++; }
+    void undoCachedReuse() const {
+        SLANG_ASSERT(numCachedReuses > 0);
+        numCachedReuses--;
+    }
 
     static InstanceBodySymbol& fromDefinition(
         Compilation& compilation, const DefinitionSymbol& definition, SourceLocation instanceLoc,

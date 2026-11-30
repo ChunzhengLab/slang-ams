@@ -267,31 +267,30 @@ const Expression& Expression::bind(const ExpressionSyntax& syntax, const ASTCont
 }
 
 const Expression& Expression::bindLValue(const ExpressionSyntax& lhs, const Type& rhs,
-                                         const ASTContext& context, bool isInout,
-                                         const PortSymbol* port) {
+                                         const ASTContext& context, bool isInout) {
+    auto& expr = createLValue(lhs, rhs, context, isInout);
+    bitmask<AssignFlags> assignFlags;
+    if (context.getInstance() && isInout)
+        assignFlags = AssignFlags::InOutPort;
+    return bindLValue(expr, rhs, context, assignFlags);
+}
+
+Expression& Expression::createLValue(const ExpressionSyntax& syntax, const Type& target,
+                                     const ASTContext& context, bool isInout) {
     auto& comp = context.getCompilation();
     auto instance = context.getInstance();
-    Expression* lhsExpr;
-    if (lhs.kind == SyntaxKind::StreamingConcatenationExpression && !isInout &&
+    if (syntax.kind == SyntaxKind::StreamingConcatenationExpression && !isInout &&
         (!instance || instance->arrayPath.empty())) {
-        lhsExpr = &selfDetermined(comp, lhs, context,
-                                  ASTFlags::StreamingAllowed | ASTFlags::LValue);
-    }
-    else {
-        bitmask<ASTFlags> astFlags = ASTFlags::LValue;
-        if (isInout)
-            astFlags |= ASTFlags::LAndRValue;
-
-        lhsExpr = &create(comp, lhs, context, astFlags, &rhs);
-        selfDetermined(context, lhsExpr);
+        return selfDetermined(comp, syntax, context, ASTFlags::StreamingAllowed | ASTFlags::LValue);
     }
 
-    bitmask<AssignFlags> assignFlags;
-    if (instance && isInout)
-        assignFlags = AssignFlags::InOutPort;
+    bitmask<ASTFlags> flags = ASTFlags::LValue;
+    if (isInout)
+        flags |= ASTFlags::LAndRValue;
 
-    auto& target = vams::checkWrealPort(port, rhs, *lhsExpr, context);
-    return bindLValue(*lhsExpr, target, context, assignFlags);
+    auto expr = &create(comp, syntax, context, flags, &target);
+    selfDetermined(context, expr);
+    return *expr;
 }
 
 const Expression& Expression::bindLValue(const ExpressionSyntax& syntax, const ASTContext& context,
@@ -319,28 +318,26 @@ const Expression& Expression::bindLValue(Expression& lhs, const Type& rhs,
 
 const Expression& Expression::bindRValue(const Type& lhs, const ExpressionSyntax& rhs,
                                          SourceRange assignmentRange, const ASTContext& context,
-                                         bitmask<ASTFlags> extraFlags, const PortSymbol* port) {
-    Compilation& comp = context.getCompilation();
+                                         bitmask<ASTFlags> extraFlags) {
+    auto ctx = context.resetFlags(extraFlags);
+    auto& expr = createRValue(rhs, lhs, ctx, extraFlags);
+    if (!assignmentRange.start())
+        assignmentRange = expr.sourceRange;
+    return convertAssignment(ctx, lhs, expr, assignmentRange);
+}
 
-    ASTContext ctx = context.resetFlags(extraFlags);
-    if (lhs.isVirtualInterfaceOrArray()) {
-        if (auto ref = tryBindInterfaceRef(ctx, rhs, /* isInterfacePort */ false)) {
-            if (!assignmentRange.start())
-                assignmentRange = ref->sourceRange;
-            return convertAssignment(ctx, lhs, *ref, assignmentRange);
-        }
+Expression& Expression::createRValue(const ExpressionSyntax& syntax, const Type& target,
+                                     const ASTContext& context, bitmask<ASTFlags> extraFlags) {
+    if (target.isVirtualInterfaceOrArray()) {
+        if (auto ref = tryBindInterfaceRef(context, syntax, /* isInterfacePort */ false))
+            return *ref;
     }
 
     auto instance = context.getInstance();
     if (!instance || instance->arrayPath.empty())
         extraFlags |= ASTFlags::StreamingAllowed;
 
-    Expression& expr = create(comp, rhs, ctx, extraFlags, &lhs);
-    if (!assignmentRange.start())
-        assignmentRange = expr.sourceRange;
-
-    auto& target = vams::checkWrealPort(port, lhs, expr, ctx);
-    return convertAssignment(ctx, target, expr, assignmentRange);
+    return create(context.getCompilation(), syntax, context, extraFlags, &target);
 }
 
 static bool canConnectToRefArg(const ASTContext& context, const Expression& expr,
@@ -443,14 +440,13 @@ const Expression& Expression::bindRefArg(const Type& lhs, bitmask<VariableFlags>
 const Expression& Expression::bindArgument(const Type& argType, ArgumentDirection direction,
                                            bitmask<VariableFlags> argFlags,
                                            const ExpressionSyntax& syntax,
-                                           const ASTContext& context, const PortSymbol* port) {
+                                           const ASTContext& context) {
     switch (direction) {
         case ArgumentDirection::In:
-            return bindRValue(argType, syntax, {}, context, {}, port);
+            return bindRValue(argType, syntax, {}, context);
         case ArgumentDirection::Out:
         case ArgumentDirection::InOut:
-            return bindLValue(syntax, argType, context, direction == ArgumentDirection::InOut,
-                              port);
+            return bindLValue(syntax, argType, context, direction == ArgumentDirection::InOut);
         case ArgumentDirection::Ref:
             return bindRefArg(argType, argFlags, syntax, context);
     }

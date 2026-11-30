@@ -10,6 +10,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "slang/ast/vams/VamsResolution.h"
 #include "slang/util/FlatMap.h"
@@ -19,6 +20,7 @@ namespace slang::ast {
 
 class Compilation;
 class DisciplineSymbol;
+class InstanceSymbol;
 class NatureSymbol;
 class ParamsetSymbol;
 class RootSymbol;
@@ -80,8 +82,8 @@ public:
     /// True if elaboration needs to collapse real net segments before driver analysis.
     bool hasWrealNets() const { return anyWrealNets; }
 
-    /// Builds the connections between segments of each wreal net [3.7].
-    void resolveWrealConnections(const RootSymbol& root);
+    /// Builds the real net connections and returns cached instances to revisit [3.7].
+    std::vector<const InstanceSymbol*> resolveWrealConnections(const RootSymbol& root);
 
     /// Gets the real net connections after elaboration.
     const WrealConnections* getWrealConnections() const { return wrealConnections.get(); }

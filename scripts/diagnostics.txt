@@ -1438,6 +1438,9 @@ error VamsAnalogAliasPort "analog node '{}' participates in a port connection"
 error VamsAnalogAliasPath "analog node alias target must be a constant string"
 error VamsAnalogAliasConditional "analog node aliases require constant conditional guards"
 
+error VamsTableData "$table_model requires numeric inputs followed by a table file, a numeric matrix, or numeric columns"
+error VamsTableControl "invalid $table_model control string"
+
 group default = { real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
                   unconnected-output-port unconnected-inout-port null-port
                   unconnected-unnamed-port redef-macro unknown-pragma unknown-warning-option

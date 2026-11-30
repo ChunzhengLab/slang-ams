@@ -23,7 +23,8 @@ using namespace syntax;
 // evaluated members have been realized and we have recorded every diagnostic.
 struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
     DiagnosticVisitor(Compilation& compilation, const size_t& numErrors, uint32_t errorLimit) :
-        compilation(compilation), numErrors(numErrors), errorLimit(errorLimit) {}
+        compilation(compilation), numErrors(numErrors), errorLimit(errorLimit),
+        trackWrealBodies(vams::hasWrealNets(compilation)) {}
 
     bool finishedEarly() const { return numErrors > errorLimit || hierarchyProblem; }
 
@@ -308,6 +309,10 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
     void handle(const InstanceSymbol& symbol) {
         if (finishedEarly())
             return;
+        if (replayingWrealBodies &&
+            (symbol.getCanonicalBody() || visitedWrealBodies.contains(&symbol.body))) {
+            return;
+        }
 
         // If we're not visiting instances and this instance came from a bind directive
         // we don't even want to look at its port connections right now. This is because
@@ -345,6 +350,8 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
         // it again, because all possible diagnostics have already been collected.
         // Otherwise descend into the body and visit everything.
         if (symbol.body.paramset || !tryApplyFromCache(symbol)) {
+            if (trackWrealBodies)
+                visitedWrealBodies.emplace(&symbol.body);
             visit(symbol.body);
             vams::finalizeParamset(symbol.body);
         }
@@ -431,6 +438,14 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
     }
 
     void finalize() {
+        if (trackWrealBodies) {
+            replayingWrealBodies = true;
+            vams::revisitWrealInstances(
+                compilation, [&](const auto& body) { return visitedWrealBodies.contains(&body); },
+                [&](const auto& instance) { instance.visit(*this); });
+            replayingWrealBodies = false;
+        }
+
         // Once everything has been visited, go back over and check things that might
         // have been influenced by visiting later symbols.
 
@@ -533,8 +548,7 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
     }
 
     bool tryApplyFromCache(const InstanceSymbol& symbol) {
-        // Collapsed Verilog-AMS real nets need the drivers of each actual instance [3.7].
-        if (disableCache || vams::hasWrealNets(compilation))
+        if (disableCache || vams::requiresUniqueWrealBody(symbol.body))
             return false;
 
         // We can use a cached version of this instance's body if we have already
@@ -566,6 +580,10 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
         // If we haven't resolved the side effects entry yet do that now.
         // We do this opportunistically here because we know we have a cache hit.
         auto& entry = it->second;
+        if (vams::requiresUniqueWrealBody(*entry.canonicalBody)) {
+            entry = InstanceCacheEntry(symbol.body);
+            return false;
+        }
         if (!entry.sideEffects) {
             if (auto sideEffectIt = compilation.instanceSideEffectMap.find(entry.canonicalBody);
                 sideEffectIt != compilation.instanceSideEffectMap.end()) {
@@ -618,6 +636,9 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
     Compilation& compilation;
     const size_t& numErrors;
     uint32_t errorLimit;
+    bool trackWrealBodies;
+    bool replayingWrealBodies = false;
+    flat_hash_set<const InstanceBodySymbol*> visitedWrealBodies;
     bool visitInstances = true;
     bool disableCache = false;
     bool hierarchyProblem = false;

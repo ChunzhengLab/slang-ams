@@ -434,6 +434,7 @@ private:
     syntax::StatementSyntax& parseContributionStatement(syntax::NamedLabelSyntax* label, AttrList attributes, syntax::ExpressionSyntax& lvalue);
     syntax::StatementSyntax& parseIndirectContributionStatement(syntax::NamedLabelSyntax* label, AttrList attributes, syntax::ExpressionSyntax& lvalue);
     syntax::AnalogBuiltinCallExpressionSyntax& parseAnalogBuiltinCall();
+    syntax::ExpressionSyntax* tryParseVamsSystemCall();
     syntax::NatureAttributeReferenceSyntax& parseNatureAttributeReference(syntax::ExpressionSyntax& net);
     syntax::ExpressionSyntax& parseParamValueRanges(syntax::ExpressionSyntax& expr);
     void checkDelayScaleFactor(const syntax::ExpressionSyntax& delay);
