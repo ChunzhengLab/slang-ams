@@ -8,6 +8,7 @@
 #include "slang/ast/symbols/MemberSymbols.h"
 
 #include "../FmtHelpers.h"
+#include "../vams/VamsElaboration.h"
 #include <set>
 
 #include "slang/ast/ASTSerializer.h"
@@ -480,6 +481,7 @@ const Expression& ContinuousAssignSymbol::getAssignment() const {
     ASTContext context(*scope, LookupLocation::after(*this), ASTFlags::NonProcedural);
     assign = &Expression::bind(syntax->as<ExpressionSyntax>(), context,
                                ASTFlags::AssignmentAllowed);
+    vams::checkWrealAssignment(*assign, context);
 
     return *assign;
 }

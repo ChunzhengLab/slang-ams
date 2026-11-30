@@ -376,7 +376,8 @@ void DeclaredType::mergePortTypes(
     //   logic foo;                 // sourceSymbol
     const Type* destType = &sourceSymbol.getType();
 
-    if (implicit.signing) {
+    const bool isRealNet = vams::isWrealPortNet(sourceSymbol);
+    if (implicit.signing && (!isRealNet || implicit.signing.kind != TokenKind::SignedKeyword)) {
         // Drill past any unpacked arrays to figure out if this thing is even integral.
         SmallVector<ConstantRange, 4> destDims;
         const Type* sourceType = destType;
@@ -467,7 +468,9 @@ void DeclaredType::mergePortTypes(
     // Unpacked dim checks have to come first because it unwraps the destType
     // for the packed one to look at.
     checkDims(unpackedDimensions, SymbolKind::FixedSizeUnpackedArrayType, false);
-    checkDims(implicit.dimensions, SymbolKind::PackedArrayType, true);
+    checkDims(implicit.dimensions,
+              isRealNet ? SymbolKind::FixedSizeUnpackedArrayType : SymbolKind::PackedArrayType,
+              true);
 }
 
 void DeclaredType::resolveAt(const ASTContext& context) const {
@@ -503,6 +506,7 @@ void DeclaredType::resolveAt(const ASTContext& context) const {
     initializer = &Expression::bindRValue(*targetType, *initializerSyntax,
                                           {initializerLocation, initializerLocation + 1}, context,
                                           extraFlags);
+    vams::checkWrealInitializer(parent, *initializer, context);
 }
 
 void DeclaredType::forceResolveAt(const ASTContext& context) const {

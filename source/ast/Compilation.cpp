@@ -178,6 +178,10 @@ Compilation::Compilation(const Bag& options, const SourceLibrary* defaultLib) :
     knownNetTypes[TokenKind::GroundKeyword] = std::make_unique<NetType>(
         NetType::Wire, LexerFacts::getTokenKindText(TokenKind::GroundKeyword), *logicType);
 
+    // A Verilog-AMS wreal net carries real values and has no resolver [VAMS 3.7].
+    knownNetTypes[TokenKind::WRealKeyword] = std::make_unique<NetType>(
+        NetType::UserDefined, LexerFacts::getTokenKindText(TokenKind::WRealKeyword), *realType);
+
     knownNetTypes[TokenKind::Unknown] = std::make_unique<NetType>(NetType::Unknown, "<error>",
                                                                   *logicType);
     wireNetType = knownNetTypes[TokenKind::WireKeyword].get();
@@ -264,6 +268,8 @@ void Compilation::addSyntaxTree(std::shared_ptr<SyntaxTree> tree) {
     root->addMember(*unit);
     compilationUnits.push_back(unit);
 
+    if (tree->getMetadata().hasWrealNets)
+        getVamsState().noteWrealNets();
     for (auto& [n, meta] : tree->getMetadata().nodeMeta) {
         SyntaxMetadata result;
         result.tree = tree.get();
@@ -1765,9 +1771,13 @@ void Compilation::elaborate() {
         }
     }
 
-    // Resolve the disciplines of Verilog-AMS signals across the hierarchy [VAMS 7.4].
-    if (vamsState && vamsState->hasGlobals())
-        vamsState->getResolution(*this);
+    if (vamsState) {
+        vamsState->resolveWrealConnections(rootSym);
+
+        // Resolve the disciplines of Verilog-AMS signals across the hierarchy [VAMS 7.4].
+        if (vamsState->hasGlobals())
+            vamsState->getResolution(*this);
+    }
 
     // Remove definitions from the "unused" set if they were referenced
     // in an interface port somewhere.

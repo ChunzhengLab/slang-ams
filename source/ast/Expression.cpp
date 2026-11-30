@@ -267,7 +267,8 @@ const Expression& Expression::bind(const ExpressionSyntax& syntax, const ASTCont
 }
 
 const Expression& Expression::bindLValue(const ExpressionSyntax& lhs, const Type& rhs,
-                                         const ASTContext& context, bool isInout) {
+                                         const ASTContext& context, bool isInout,
+                                         const PortSymbol* port) {
     auto& comp = context.getCompilation();
     auto instance = context.getInstance();
     Expression* lhsExpr;
@@ -289,7 +290,8 @@ const Expression& Expression::bindLValue(const ExpressionSyntax& lhs, const Type
     if (instance && isInout)
         assignFlags = AssignFlags::InOutPort;
 
-    return bindLValue(*lhsExpr, rhs, context, assignFlags);
+    auto& target = vams::checkWrealPort(port, rhs, *lhsExpr, context);
+    return bindLValue(*lhsExpr, target, context, assignFlags);
 }
 
 const Expression& Expression::bindLValue(const ExpressionSyntax& syntax, const ASTContext& context,
@@ -317,7 +319,7 @@ const Expression& Expression::bindLValue(Expression& lhs, const Type& rhs,
 
 const Expression& Expression::bindRValue(const Type& lhs, const ExpressionSyntax& rhs,
                                          SourceRange assignmentRange, const ASTContext& context,
-                                         bitmask<ASTFlags> extraFlags) {
+                                         bitmask<ASTFlags> extraFlags, const PortSymbol* port) {
     Compilation& comp = context.getCompilation();
 
     ASTContext ctx = context.resetFlags(extraFlags);
@@ -337,7 +339,8 @@ const Expression& Expression::bindRValue(const Type& lhs, const ExpressionSyntax
     if (!assignmentRange.start())
         assignmentRange = expr.sourceRange;
 
-    return convertAssignment(ctx, lhs, expr, assignmentRange);
+    auto& target = vams::checkWrealPort(port, lhs, expr, ctx);
+    return convertAssignment(ctx, target, expr, assignmentRange);
 }
 
 static bool canConnectToRefArg(const ASTContext& context, const Expression& expr,
@@ -440,13 +443,14 @@ const Expression& Expression::bindRefArg(const Type& lhs, bitmask<VariableFlags>
 const Expression& Expression::bindArgument(const Type& argType, ArgumentDirection direction,
                                            bitmask<VariableFlags> argFlags,
                                            const ExpressionSyntax& syntax,
-                                           const ASTContext& context) {
+                                           const ASTContext& context, const PortSymbol* port) {
     switch (direction) {
         case ArgumentDirection::In:
-            return bindRValue(argType, syntax, {}, context);
+            return bindRValue(argType, syntax, {}, context, {}, port);
         case ArgumentDirection::Out:
         case ArgumentDirection::InOut:
-            return bindLValue(syntax, argType, context, direction == ArgumentDirection::InOut);
+            return bindLValue(syntax, argType, context, direction == ArgumentDirection::InOut,
+                              port);
         case ArgumentDirection::Ref:
             return bindRefArg(argType, argFlags, syntax, context);
     }

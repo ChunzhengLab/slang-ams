@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/analysis/AnalysisManager.h"
 
+#include "../ast/vams/VamsElaboration.h"
 #include "AnalysisScopeVisitor.h"
 #include "ConstraintAnalysis.h"
 #include <fmt/format.h>
@@ -101,6 +102,7 @@ void AnalysisManager::analyze(const Compilation& compilation) {
     // Finalize all drivers that are applied through indirect drivers.
     auto& state = getState();
     driverTracker.propagateIndirectDrivers(state.context, state.driverAlloc);
+    vams::checkCollapsedWrealDrivers(compilation, driverTracker, state.context);
 
     if (hasFlag(AnalysisFlags::CheckInstanceDrivers))
         checkInstanceDrivers();

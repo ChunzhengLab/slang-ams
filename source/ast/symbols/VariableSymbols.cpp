@@ -442,7 +442,6 @@ void NetSymbol::fromSyntax(const Scope& scope, const NetDeclarationSyntax& synta
                            SmallVectorBase<const NetSymbol*>& results) {
     auto& comp = scope.getCompilation();
     const NetType& netType = comp.getNetType(syntax.netType.kind);
-    vams::checkNetType(scope, syntax.netType);
 
     // A Verilog-AMS discipline can take the place of the data type [VAMS 3.6.3].
     auto discipline = vams::findDiscipline(scope, *syntax.type);

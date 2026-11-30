@@ -52,6 +52,9 @@ struct SLANG_EXPORT ParserMetadata {
     /// Indicates whether the parse tree has any bind directives.
     bool hasBindDirectives = false;
 
+    /// Whether the source declares a Verilog-AMS real net or port.
+    bool hasWrealNets = false;
+
     /// Constructs a new set of parser metadata by walking the provided syntax tree.
     static ParserMetadata fromSyntax(const syntax::SyntaxNode& root);
 

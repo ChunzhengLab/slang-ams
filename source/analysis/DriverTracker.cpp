@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/analysis/DriverTracker.h"
 
+#include "../ast/vams/VamsElaboration.h"
+
 #include "slang/analysis/AnalysisManager.h"
 #include "slang/analysis/AnalyzedProcedure.h"
 #include "slang/analysis/ValueDriver.h"
@@ -34,8 +36,13 @@ void DriverTracker::add(AnalysisContext& context, DriverAlloc& driverAlloc,
 
     ArgumentDirection direction;
     if (port.kind == SymbolKind::Port) {
-        direction = port.as<PortSymbol>().direction;
-        checkNetCollapsing(context, connection);
+        auto& ps = port.as<PortSymbol>();
+        if (vams::isCollapsedWrealPort(ps))
+            return;
+
+        direction = ps.direction;
+        if (!vams::isWrealConnection(ps, *expr))
+            checkNetCollapsing(context, connection);
     }
     else {
         direction = port.as<MultiPortSymbol>().direction;
@@ -63,6 +70,9 @@ void DriverTracker::add(AnalysisContext& context, DriverAlloc& driverAlloc,
     auto kind = DriverKind::Continuous;
     auto dir = symbol.direction;
     if (dir == ArgumentDirection::Ref)
+        return;
+
+    if (vams::isCollapsedWrealPort(symbol) || vams::isUndrivenWrealInput(symbol))
         return;
 
     if (dir == ArgumentDirection::In) {
@@ -442,7 +452,10 @@ void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc
     const NetType* netType = nullptr;
 
     if (isNet) {
-        netType = &symbol.as<NetSymbol>().netType;
+        auto& net = symbol.as<NetSymbol>();
+        netType = vams::getCollapsedWrealType(net);
+        if (!netType)
+            netType = &net.netType;
         isUWire = netType->netKind == NetType::UWire;
         isSingleDriverUDNT = netType->netKind == NetType::UserDefined &&
                              netType->getResolutionFunction() == nullptr;

@@ -219,8 +219,15 @@ PortHeaderSyntax& Parser::parsePortHeader(Token constKeyword, Token direction,
     auto kind = peek().kind;
 
     if (!constKeyword && !staticKeyword) {
+        NamedTypeSyntax* discipline = nullptr;
+        if (kind == TokenKind::Identifier && peek(1).kind == TokenKind::WRealKeyword) {
+            discipline = &factory.namedType(factory.identifierName(consume()));
+            kind = peek().kind;
+        }
+
         if (isNetType(kind)) {
             auto netType = consume();
+            meta.hasWrealNets |= netType.kind == TokenKind::WRealKeyword;
             auto& dataType = parseDataType(TypeOptions::AllowImplicit);
 
             if (netType.kind == TokenKind::InterconnectKeyword &&
@@ -229,7 +236,7 @@ PortHeaderSyntax& Parser::parsePortHeader(Token constKeyword, Token direction,
                 addDiag(diag::InterconnectTypeSyntax, dataType.sourceRange());
             }
 
-            return factory.netPortHeader(direction, netType, dataType);
+            return factory.netPortHeader(direction, discipline, netType, dataType);
         }
 
         if (kind == TokenKind::InterfaceKeyword) {
@@ -728,6 +735,7 @@ TimingControlSyntax* Parser::parseDelay3() {
 
 MemberSyntax& Parser::parseNetDeclaration(AttrList attributes) {
     auto netType = consume();
+    meta.hasWrealNets |= netType.kind == TokenKind::WRealKeyword;
     if (netType.kind == TokenKind::Identifier) {
         // We will only be called in this case if isNetDeclaration returns true, which
         // itself will only do so for an identifier if the following token is a hash,

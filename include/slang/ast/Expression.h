@@ -19,6 +19,7 @@ class ASTSerializer;
 class ClassPropertySymbol;
 class EvalContext;
 class InstanceSymbolBase;
+class PortSymbol;
 class Type;
 class TypeProvider;
 class ValueSymbol;
@@ -114,8 +115,10 @@ public:
     /// @param rhs The type of the right hand side, for type checking
     /// @param context The AST context under which binding is performed
     /// @param isInout true if the assignment is for an inout port
+    /// @param port The port whose connection is being bound, if any
     static const Expression& bindLValue(const ExpressionSyntax& lhs, const Type& rhs,
-                                        const ASTContext& context, bool isInout);
+                                        const ASTContext& context, bool isInout,
+                                        const PortSymbol* port = nullptr);
 
     /// Binds an lvalue that is not a typical assignment-like context. For example, the
     /// output argument of certain system tasks that accept almost any type.
@@ -132,9 +135,11 @@ public:
     /// @param assignmentRange The source range of the assignment, for reporting diagnostics
     /// @param context The AST context under which binding is performed
     /// @param extraFlags Extra flags to apply when binding
+    /// @param port The port whose connection is being bound, if any
     static const Expression& bindRValue(const Type& lhs, const ExpressionSyntax& rhs,
                                         SourceRange assignmentRange, const ASTContext& context,
-                                        bitmask<ASTFlags> extraFlags = ASTFlags::None);
+                                        bitmask<ASTFlags> extraFlags = ASTFlags::None,
+                                        const PortSymbol* port = nullptr);
 
     /// Binds a connection to a ref argument from the given syntax nodes.
     static const Expression& bindRefArg(const Type& lhs, bitmask<VariableFlags> argFlags,
@@ -148,8 +153,8 @@ public:
     /// Binds an argument or port connection with the given direction.
     static const Expression& bindArgument(const Type& argType, ArgumentDirection direction,
                                           bitmask<VariableFlags> argFlags,
-                                          const ExpressionSyntax& syntax,
-                                          const ASTContext& context);
+                                          const ExpressionSyntax& syntax, const ASTContext& context,
+                                          const PortSymbol* port = nullptr);
 
     /// Checks that the given expression is valid for the specified connection direction.
     /// @returns true if the connection is valid and false otherwise.
