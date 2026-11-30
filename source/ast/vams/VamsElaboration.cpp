@@ -539,6 +539,36 @@ bool mergeNetDeclaration(const Scope& scope, const Symbol& symbol) {
     return true;
 }
 
+// For a net that a discipline declaration without a range gives its discipline,
+// the packed dimensions of the port declaration of the same name, if any.
+std::optional<std::span<const VariableDimensionSyntax* const>> findPortDimensions(
+    const NetSymbol& net) {
+    auto declarator = net.getSyntax();
+    auto declaration = declarator ? declarator->parent : nullptr;
+    if (!declaration || declaration->kind != SyntaxKind::DataDeclaration)
+        return std::nullopt;
+
+    auto module = declaration->parent;
+    while (module && module->kind != SyntaxKind::ModuleDeclaration)
+        module = module->parent;
+    if (!module)
+        return std::nullopt;
+
+    for (auto member : module->as<ModuleDeclarationSyntax>().members) {
+        auto port = member->as_if<PortDeclarationSyntax>();
+        auto header = port ? port->header->as_if<VariablePortHeaderSyntax>() : nullptr;
+        auto implicit = header ? header->dataType->as_if<ImplicitTypeSyntax>() : nullptr;
+        if (!implicit || implicit->dimensions.empty())
+            continue;
+
+        for (auto portDeclarator : port->declarators) {
+            if (portDeclarator->name.valueText() == net.name)
+                return std::span<const VariableDimensionSyntax* const>(implicit->dimensions);
+        }
+    }
+    return std::nullopt;
+}
+
 const Type* resolveNetType(const Symbol& symbol, const ASTContext& context,
                            const SyntaxList<VariableDimensionSyntax>* dimensions) {
     auto net = symbol.as_if<NetSymbol>();
@@ -558,6 +588,17 @@ const Type* resolveNetType(const Symbol& symbol, const ASTContext& context,
     if (auto select = name.as_if<IdentifierSelectNameSyntax>()) {
         for (size_t i = select->selectors.size(); i > 0; i--) {
             auto& syntax = *select->selectors[i - 1];
+            auto dim = context.evalPackedDimension(syntax);
+            if (!dim.isRange())
+                return &comp.getErrorType();
+            type = &PackedArrayType::fromSyntax(context, *type, dim, syntax);
+        }
+    }
+    else if (auto portDimensions = findPortDimensions(*net)) {
+        // `input [3:0] a; electrical a;` gives the discipline to the whole port,
+        // as tools do: the port declaration gives the net its shape [6.5.2].
+        for (size_t i = portDimensions->size(); i > 0; i--) {
+            auto& syntax = *(*portDimensions)[i - 1];
             auto dim = context.evalPackedDimension(syntax);
             if (!dim.isRange())
                 return &comp.getErrorType();

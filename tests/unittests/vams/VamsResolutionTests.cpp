@@ -7,6 +7,7 @@
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
+#include "slang/ast/types/Type.h"
 #include "slang/ast/vams/VamsCompilation.h"
 #include "slang/ast/vams/VamsResolution.h"
 
@@ -402,4 +403,22 @@ module sv_top; mixed_top m(); endmodule
     CHECK(insertions[0].instancePath == "sv_top.m.drv");
     REQUIRE(insertions[0].rule);
     CHECK(insertions[0].rule->module->name == "d2a");
+}
+
+TEST_CASE("VAMS discipline declarations without a range on vector ports") {
+    // The discipline goes to the whole port, which gives the net its shape.
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, R"(
+module m(trim, bus);
+    input signed [3:0] trim; ddiscrete trim;
+    inout [2:0] bus; electrical bus;
+endmodule
+)")));
+    NO_COMPILATION_ERRORS;
+
+    auto& body = compilation.getRoot().lookupName<InstanceSymbol>("m").body;
+    auto& trim = body.find<NetSymbol>("trim").getType();
+    CHECK(trim.getBitWidth() == 4);
+    CHECK(trim.isSigned());
+    CHECK(body.find<NetSymbol>("bus").getType().getFixedRange() == ConstantRange(2, 0));
 }
