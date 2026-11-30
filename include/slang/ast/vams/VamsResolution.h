@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "slang/ast/vams/VamsSymbols.h"
-#include "slang/util/Hash.h"
+#include "slang/util/FlatMap.h"
 
 namespace slang::ast {
 

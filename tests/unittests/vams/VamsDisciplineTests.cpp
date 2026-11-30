@@ -8,6 +8,7 @@
 #include "slang/ast/symbols/PortSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/Type.h"
+#include "slang/ast/vams/VamsCompilation.h"
 #include "slang/ast/vams/VamsSymbols.h"
 
 using namespace slang::ast;
@@ -43,7 +44,7 @@ endmodule
     compilation.addSyntaxTree(*header);
     NO_COMPILATION_ERRORS;
 
-    auto global = compilation.getVamsGlobal("electrical");
+    auto global = compilation.getVamsState().findGlobal("electrical");
     REQUIRE(global);
     auto& electrical = global->as<DisciplineSymbol>();
     REQUIRE(electrical.getNature(PotentialOrFlow::Potential));
@@ -103,7 +104,7 @@ endnature
     CHECK(std::ranges::count(diags, diag::MissingNatureAttribute, &Diagnostic::code) == 1);
     CHECK(std::ranges::count(diags, diag::Redefinition, &Diagnostic::code) == 1);
 
-    auto global = compilation.getVamsGlobal("Precise");
+    auto global = compilation.getVamsState().findGlobal("Precise");
     REQUIRE(global);
     auto& precise = global->as<NatureSymbol>();
     CHECK(precise.getAccessFunctionName() == "V");

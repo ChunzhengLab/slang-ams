@@ -18,6 +18,7 @@
 #include "slang/ast/symbols/PortSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/Type.h"
+#include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/LookupDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
 #include "slang/syntax/AllSyntax.h"
@@ -706,18 +707,20 @@ std::optional<std::pair<ConnectPort, ConnectPort>> getConnectPorts(const Scope& 
     std::optional<ConnectPort> continuous, discrete;
     bool valid = portList.size() == 2;
     for (auto member : portList) {
+        // The discrete side is often a reg given a discipline separately [3.6].
         auto port = member->as_if<PortSymbol>();
-        auto net = port && port->internalSymbol ? port->internalSymbol->as_if<NetSymbol>()
-                                                : nullptr;
-        if (!net || !net->discipline) {
+        auto value = port && port->internalSymbol ? port->internalSymbol->as_if<ValueSymbol>()
+                                                  : nullptr;
+        auto discipline = value ? vams::getDiscipline(*value) : nullptr;
+        if (!discipline) {
             valid = false;
             break;
         }
 
-        auto& slot = vams::getNetDomain(*net) == DisciplineDomain::Continuous ? continuous
-                                                                              : discrete;
+        auto& slot = discipline->getDomain() == DisciplineDomain::Continuous ? continuous
+                                                                             : discrete;
         valid &= !slot;
-        slot = ConnectPort{port->direction, net->discipline};
+        slot = ConnectPort{port->direction, discipline};
     }
 
     if (!valid || !continuous || !discrete) {
@@ -903,6 +906,16 @@ const NatureSymbol* getBranchNature(const DisciplineSymbol& first, const Discipl
     if (nature && second && !second->getNature(which))
         return nullptr;
     return nature;
+}
+
+const DisciplineSymbol* getDiscipline(const ValueSymbol& symbol) {
+    if (auto net = symbol.as_if<NetSymbol>())
+        return net->discipline;
+
+    auto variable = symbol.as_if<VariableSymbol>();
+    auto scope = symbol.getParentScope();
+    return variable && scope ? scope->getCompilation().getVamsState().getDiscipline(*variable)
+                             : nullptr;
 }
 
 DisciplineDomain getNetDomain(const NetSymbol& net) {

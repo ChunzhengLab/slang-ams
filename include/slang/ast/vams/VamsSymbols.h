@@ -23,6 +23,7 @@ class ConstantValue;
 namespace slang::ast {
 
 class ASTSerializer;
+class ValueSymbol;
 class DefinitionSymbol;
 class DisciplineSymbol;
 class NetSymbol;
@@ -296,6 +297,10 @@ namespace vams {
 SLANG_EXPORT const NatureSymbol* getBranchNature(const DisciplineSymbol& first,
                                                  const DisciplineSymbol* second,
                                                  PotentialOrFlow which);
+
+/// The discipline of a net, or of a variable given one by a separate discipline
+/// declaration [3.6], or nullptr if it has none.
+SLANG_EXPORT const DisciplineSymbol* getDiscipline(const ValueSymbol& symbol);
 
 /// The domain in which behavioral code sees a net: that of its discipline, or
 /// discrete for a net without one or with a domainless discipline [3.6.2.4].

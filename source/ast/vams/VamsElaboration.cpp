@@ -26,6 +26,7 @@
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/ast/vams/VamsAccess.h"
+#include "slang/ast/vams/VamsCompilation.h"
 #include "slang/ast/vams/VamsSymbols.h"
 #include "slang/diagnostics/LookupDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
@@ -88,7 +89,7 @@ bool Scope::addVamsMembers(const SyntaxNode& syntax) {
                           NatureSymbol::fromSyntax(*this, syntax.as<NatureDeclarationSyntax>()))
                     : DisciplineSymbol::fromSyntax(*this, syntax.as<DisciplineDeclarationSyntax>());
             addMember(symbol);
-            if (auto previous = compilation.addVamsGlobal(symbol);
+            if (auto previous = compilation.getVamsState().addGlobal(symbol);
                 previous && previous->getParentScope() != this) {
                 auto& diag = addDiag(diag::Redefinition, symbol.location) << symbol.name;
                 diag.addNote(diag::NotePreviousDefinition, previous->location);
@@ -192,39 +193,6 @@ Statement* Statement::bindVams(const StatementSyntax& syntax, const ASTContext& 
     return nullptr;
 }
 
-const Symbol* Compilation::getVamsGlobal(std::string_view name) const {
-    auto it = vamsGlobals.find(name);
-    return it == vamsGlobals.end() ? nullptr : it->second;
-}
-
-const NatureSymbol* Compilation::getVamsAccessNature(std::string_view name) const {
-    auto it = vamsAccessNatures.find(name);
-    return it == vamsAccessNatures.end() ? nullptr : it->second;
-}
-
-const Symbol* Compilation::addVamsGlobal(const Symbol& symbol) {
-    if (symbol.name.empty())
-        return nullptr;
-    auto [it, inserted] = vamsGlobals.emplace(symbol.name, &symbol);
-    if (!inserted)
-        return it->second;
-
-    if (auto nature = symbol.as_if<NatureSymbol>();
-        nature && !symbol.getSyntax()->as<NatureDeclarationSyntax>().parent) {
-        auto name = nature->getAccessFunctionName();
-        if (!name.empty()) {
-            auto [access, unique] = vamsAccessNatures.emplace(name, nature);
-            if (!unique) {
-                auto& diag =
-                    symbol.getParentScope()->addDiag(diag::DuplicateNatureAccess, symbol.location)
-                    << name;
-                diag.addNote(diag::NotePreviousDefinition, access->second->location);
-            }
-        }
-    }
-    return nullptr;
-}
-
 namespace vams {
 
 bool isAnalogFunction(const SyntaxNode& function) {
@@ -321,7 +289,7 @@ Expression* bindMissingCall(const NameSyntax& name, const InvocationExpressionSy
         return nullptr;
 
     auto identifier = name.as<IdentifierNameSyntax>().identifier.valueText();
-    if (context.getCompilation().getVamsAccessNature(identifier))
+    if (context.getCompilation().getVamsState().findAccessNature(identifier))
         return &bindAccess(identifier, invocation->arguments, invocation->sourceRange(), context);
 
     // Under VAMS-2.3 these are identifiers, so ordinary user declarations take precedence.
@@ -450,7 +418,7 @@ DisciplineType findDiscipline(const Scope& scope, const DataTypeSyntax& syntax) 
         return {};
 
     // The parent scope need not be elaborated when explicit nets are created.
-    auto symbol = scope.getCompilation().getVamsGlobal(identifier);
+    auto symbol = scope.getCompilation().getVamsState().findGlobal(identifier);
     return {symbol ? symbol->as_if<DisciplineSymbol>() : nullptr, &syntax};
 }
 
@@ -488,6 +456,24 @@ bool mergeNetDeclaration(const Scope& scope, const Symbol& symbol) {
     auto it = names.find(net->name);
     if (it == names.end())
         return false;
+
+    // A discipline declaration on its own, like `ddiscrete r;`, gives a variable
+    // declared elsewhere its discipline [3.6]; `wire ddiscrete r;` declares a net.
+    if (auto variable = it->second->as_if<VariableSymbol>()) {
+        auto declaration = net->getSyntax() ? net->getSyntax()->parent : nullptr;
+        if (!net->discipline || !declaration || declaration->kind != SyntaxKind::DataDeclaration)
+            return false;
+
+        auto& state = scope.getCompilation().getVamsState();
+        if (state.getDiscipline(*variable)) {
+            auto& diag = scope.addDiag(diag::RedeclaredNetDiscipline, net->location) << net->name;
+            diag.addNote(diag::NotePreviousDefinition, variable->location);
+        }
+        else {
+            state.setDiscipline(*variable, *net->discipline);
+        }
+        return true;
+    }
 
     auto existing = it->second->as_if<NetSymbol>();
     if (!existing ||

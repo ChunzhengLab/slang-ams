@@ -14,6 +14,7 @@
 #include "slang/ast/expressions/MiscExpressions.h"
 #include "slang/ast/symbols/AttributeSymbol.h"
 #include "slang/ast/vams/ParamsetSymbol.h"
+#include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/DeclarationsDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
 #include "slang/syntax/AllSyntax.h"
@@ -59,19 +60,8 @@ void ParamsetSymbol::serializeTo(ASTSerializer& serializer) const {
     }
 }
 
-std::span<const ParamsetSymbol* const> Compilation::getParamsets(std::string_view name) const {
-    auto it = paramsets.find(name);
-    if (it == paramsets.end())
-        return {};
-    return it->second;
-}
-
-void Compilation::addParamset(const ParamsetSymbol& paramset) {
-    paramsets[paramset.name].push_back(&paramset);
-}
-
 void Compilation::noteParamsetModules() {
-    if (paramsets.empty())
+    if (!vamsState || !vamsState->hasParamsets())
         return;
 
     SmallVector<std::string_view> work;
@@ -80,7 +70,7 @@ void Compilation::noteParamsetModules() {
 
     // A module reached by a paramset instance is not an implicit top [6.4].
     for (size_t i = 0; i < work.size(); i++) {
-        for (auto paramset : getParamsets(work[i])) {
+        for (auto paramset : vamsState->getParamsets(work[i])) {
             auto target = paramset->getSyntax()->as<ParamSetDeclarationSyntax>().moduleName;
             if (globalInstantiations.emplace(target.valueText()).second)
                 work.push_back(target.valueText());
@@ -258,7 +248,7 @@ public:
     Candidate choose(std::string_view name, const Assignments& named,
                      std::span<const ExpressionSyntax* const> ordered,
                      const ASTContext& overrideContext) {
-        auto declarations = comp.getParamsets(name);
+        auto declarations = comp.getVamsState().getParamsets(name);
         Candidate best;
         Candidate failure;
         bool ambiguous = false;
@@ -361,7 +351,7 @@ private:
             target->as<DefinitionSymbol>().definitionKind == DefinitionKind::Module) {
             module = &target->as<DefinitionSymbol>();
         }
-        else if (!comp.getParamsets(targetName).empty()) {
+        else if (!comp.getVamsState().getParamsets(targetName).empty()) {
             active.push_back(&declaration);
             auto guard = ScopeGuard([&] { active.pop_back(); });
             Assignments innerOverrides;
@@ -422,7 +412,7 @@ void declareParamset(Scope& scope, const ParamSetDeclarationSyntax& syntax) {
     symbol->setSyntax(syntax);
     symbol->setAttributes(scope, syntax.attributes);
     scope.addMember(*symbol);
-    comp.addParamset(*symbol);
+    comp.getVamsState().addParamset(*symbol);
 }
 
 void diagnose(const ParamsetSymbol& symbol) {
@@ -446,7 +436,7 @@ void diagnose(const ParamsetSymbol& symbol) {
     if (name.valueText().empty())
         return;
     auto& comp = symbol.getCompilation();
-    if (!comp.getParamsets(name.valueText()).empty())
+    if (!comp.getVamsState().getParamsets(name.valueText()).empty())
         return;
     auto target = comp.tryGetDefinition(name.valueText(), *symbol.getParentScope()).definition;
     if (!target || target->kind != SymbolKind::Definition ||
@@ -514,7 +504,8 @@ bool instantiateParamsets(
     function_ref<void(const HierarchicalInstanceSyntax&, const ParamsetBinding&)> create) {
     auto& comp = context.getCompilation();
     auto name = syntax.type.valueText();
-    if (comp.getParamsets(name).empty() || comp.tryGetDefinition(name, *context.scope).definition)
+    if (comp.getVamsState().getParamsets(name).empty() ||
+        comp.tryGetDefinition(name, *context.scope).definition)
         return false;
 
     for (auto instance : syntax.instances)

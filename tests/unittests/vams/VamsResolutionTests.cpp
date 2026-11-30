@@ -6,6 +6,8 @@
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
+#include "slang/ast/symbols/VariableSymbols.h"
+#include "slang/ast/vams/VamsCompilation.h"
 #include "slang/ast/vams/VamsResolution.h"
 
 using namespace slang::ast;
@@ -58,7 +60,7 @@ endmodule
 )")));
     NO_COMPILATION_ERRORS;
 
-    auto& resolution = compilation.getVamsResolution();
+    auto& resolution = compilation.getVamsState().getResolution(compilation);
     auto segment = [&](std::string_view path) -> const NetSegment& {
         auto found = resolution.findSegment(path);
         INFO(path);
@@ -102,8 +104,8 @@ module leaf(output o); assign o = 1; endmodule
 module top; wire w; leaf l(w); endmodule
 )"));
     NO_COMPILATION_ERRORS;
-    CHECK(compilation.getVamsResolution().getSegments().empty());
-    CHECK(compilation.getVamsResolution().getInsertions().empty());
+    CHECK(compilation.getVamsState().getResolution(compilation).getSegments().empty());
+    CHECK(compilation.getVamsState().getResolution(compilation).getInsertions().empty());
 }
 
 TEST_CASE("VAMS discipline resolution rules") {
@@ -146,7 +148,7 @@ endmodule
 
     // Data leaves digital_out through an output port and enters digital_in
     // through an input port [7.8.1].
-    auto insertions = compilation.getVamsResolution().getInsertions();
+    auto insertions = compilation.getVamsState().getResolution(compilation).getInsertions();
     REQUIRE(insertions.size() == 2);
     flat_hash_map<std::string, std::string_view> modules;
     for (auto& insertion : insertions) {
@@ -179,7 +181,7 @@ endmodule
 )")));
     NO_COMPILATION_ERRORS;
 
-    auto& resolution = compilation.getVamsResolution();
+    auto& resolution = compilation.getVamsState().getResolution(compilation);
     CHECK(resolution.findSegment("top.exact")->discipline->name == "electrical2");
     CHECK(resolution.findSegment("top.covered")->discipline->name == "electrical3");
 }
@@ -231,4 +233,25 @@ module digital_out2(out); output out; reg out; endmodule
 module top; wire w; digital_out2 d(w); analog_in a(w); endmodule
 )"),
                              diag::NoConnectModule) == 1);
+}
+
+TEST_CASE("VAMS disciplines of regs") {
+    // A separate discipline declaration gives a reg its discipline [3.6], which
+    // is how the discrete side of connect modules is usually written.
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, R"(
+connectmodule e2d(a, d); input a; output d; electrical a; reg d; ddiscrete d; endmodule
+connectrules rules; connect e2d; endconnectrules
+module digital_in2(in); input in; ddiscrete in; reg r; always @(in) r = in; endmodule
+module top; reg q; ddiscrete q; wire w; analog_out o(w); digital_in2 i(w); endmodule
+)")));
+    NO_COMPILATION_ERRORS;
+
+    auto& top = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    CHECK(vams::getDiscipline(top.find<VariableSymbol>("q"))->name == "ddiscrete");
+
+    auto insertions = compilation.getVamsState().getResolution(compilation).getInsertions();
+    REQUIRE(insertions.size() == 1);
+    REQUIRE(insertions[0].rule);
+    CHECK(insertions[0].rule->module->name == "e2d");
 }

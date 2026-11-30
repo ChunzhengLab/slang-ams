@@ -23,6 +23,7 @@
 #include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
+#include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/ExpressionsDiags.h"
 #include "slang/diagnostics/GeneralDiags.h"
 #include "slang/diagnostics/LookupDiags.h"
@@ -2421,7 +2422,7 @@ void Lookup::unqualifiedImpl(const Scope& scope, std::string_view name, LookupLo
     location = LookupLocation::after(scope.asSymbol());
     if (!location.getScope() || location.getScope()->asSymbol().kind == SymbolKind::Root) {
         // Verilog-AMS natures and disciplines are global, like definitions [VAMS 3.13.1].
-        result.found = scope.getCompilation().getVamsGlobal(name);
+        result.found = scope.getCompilation().getVamsState().findGlobal(name);
         return;
     }
 

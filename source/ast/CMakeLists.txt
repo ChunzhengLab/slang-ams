@@ -52,6 +52,7 @@ target_sources(
           types/Type.cpp
           vams/VamsAccess.cpp
           vams/VamsBuiltins.cpp
+          vams/VamsCompilation.cpp
           vams/VamsElaboration.cpp
           vams/VamsParameters.cpp
           vams/VamsParamsets.cpp

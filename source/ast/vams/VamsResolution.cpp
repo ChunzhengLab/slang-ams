@@ -11,6 +11,7 @@
 
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
+#include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/VamsDiags.h"
 #include "slang/syntax/AllSyntax.h"
 #include "slang/syntax/SyntaxTree.h"
@@ -211,9 +212,9 @@ private:
 
     size_t addNode(const ValueSymbol& symbol, const InstanceSymbol& instance, size_t prefix) {
         Node node{&symbol, &instance.body, prefix, {}};
-        if (auto net = symbol.as_if<NetSymbol>(); net && net->discipline) {
-            node.discipline = net->discipline;
-            node.domain = getNetDomain(*net);
+        if (auto discipline = getDiscipline(symbol)) {
+            node.discipline = discipline;
+            node.domain = discipline->getDomain().value_or(DisciplineDomain::Discrete);
             node.source = DisciplineSource::Declared;
         }
         nodes.push_back(std::move(node));
@@ -470,7 +471,7 @@ private:
         if (name == inForce.end() || name->second.empty())
             return;
 
-        auto found = compilation.getVamsGlobal(name->second);
+        auto found = compilation.getVamsState().findGlobal(name->second);
         auto discipline = found ? found->as_if<DisciplineSymbol>() : nullptr;
         if (discipline &&
             discipline->getDomain().value_or(DisciplineDomain::Discrete) == node.domain) {
@@ -532,11 +533,5 @@ const NetSegment* DisciplineResolution::findSegment(std::string_view path) const
 }
 
 } // namespace vams
-
-const vams::DisciplineResolution& Compilation::getVamsResolution() {
-    if (!vamsResolution)
-        vamsResolution = std::make_unique<vams::DisciplineResolution>(*this);
-    return *vamsResolution;
-}
 
 } // namespace slang::ast

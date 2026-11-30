@@ -7,6 +7,7 @@
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
 #include "slang/ast/vams/ParamsetSymbol.h"
+#include "slang/ast/vams/VamsCompilation.h"
 
 using namespace slang::ast;
 
@@ -47,7 +48,7 @@ endmodule
     REQUIRE(inst.body.paramset);
     auto& card = *inst.body.paramset;
     CHECK(card.find<ParameterSymbol>("width").getValue().real() == 4.0);
-    CHECK(card.declaration == compilation.getParamsets("outer").front());
+    CHECK(card.declaration == compilation.getVamsState().getParamsets("outer").front());
     REQUIRE(card.associatedParamset);
     CHECK(card.associatedParamset->find<ParameterSymbol>("size").getValue().real() == 5.0);
     REQUIRE(card.outputs.size() == 3);

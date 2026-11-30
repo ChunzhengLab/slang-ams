@@ -1,0 +1,79 @@
+//------------------------------------------------------------------------------
+//! @file VamsCompilation.h
+//! @brief Verilog-AMS state that belongs to a whole compilation
+//
+// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-License-Identifier: MIT
+//------------------------------------------------------------------------------
+#pragma once
+
+#include <memory>
+#include <span>
+#include <string_view>
+
+#include "slang/util/FlatMap.h"
+#include "slang/util/SmallVector.h"
+
+namespace slang::ast {
+
+class Compilation;
+class DisciplineSymbol;
+class NatureSymbol;
+class ParamsetSymbol;
+class Symbol;
+class VariableSymbol;
+
+} // namespace slang::ast
+
+namespace slang::ast::vams {
+
+class DisciplineResolution;
+
+/// The Verilog-AMS declarations and analyses that span a whole compilation
+/// rather than one scope. The compilation owns one; see Compilation::getVamsState.
+class SLANG_EXPORT CompilationState {
+public:
+    CompilationState();
+    ~CompilationState();
+
+    /// The nature or discipline with the given name. Like definitions, they have
+    /// global scope [3.13.1]. Returns nullptr if there is none.
+    const Symbol* findGlobal(std::string_view name) const;
+
+    /// Registers a nature or discipline declared in a compilation unit. Returns the
+    /// one registered earlier with the same name, if any, in which case the new one
+    /// is not registered. Reports base natures that reuse an access function [3.13.2].
+    const Symbol* addGlobal(const Symbol& symbol);
+
+    /// True once any nature or discipline has been registered.
+    bool hasGlobals() const { return !globals.empty(); }
+
+    /// The base nature that declares the given access function [3.13.2].
+    const NatureSymbol* findAccessNature(std::string_view name) const;
+
+    /// The paramsets declared with the given name, in declaration order [6.4].
+    std::span<const ParamsetSymbol* const> getParamsets(std::string_view name) const;
+
+    void addParamset(const ParamsetSymbol& paramset);
+
+    /// True once any paramset has been declared.
+    bool hasParamsets() const { return !paramsets.empty(); }
+
+    /// The discipline that a separate discipline declaration gives a variable,
+    /// such as `reg r; ddiscrete r;` [3.6], or nullptr if none did.
+    const DisciplineSymbol* getDiscipline(const VariableSymbol& variable) const;
+
+    void setDiscipline(const VariableSymbol& variable, const DisciplineSymbol& discipline);
+
+    /// The discipline resolution of the elaborated design [7.4], computed on first use.
+    const DisciplineResolution& getResolution(Compilation& compilation);
+
+private:
+    flat_hash_map<std::string_view, const Symbol*> globals;
+    flat_hash_map<std::string_view, const NatureSymbol*> accessNatures;
+    flat_hash_map<std::string_view, SmallVector<const ParamsetSymbol*>> paramsets;
+    flat_hash_map<const VariableSymbol*, const DisciplineSymbol*> variableDisciplines;
+    std::unique_ptr<DisciplineResolution> resolution;
+};
+
+} // namespace slang::ast::vams

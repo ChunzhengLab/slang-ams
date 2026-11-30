@@ -77,6 +77,10 @@ TEST_CASE("VAMS net and branch rules") {
         {"a net has one discipline [3.10]",
          "module m; electrical a; voltage a; endmodule",
          {diag::RedeclaredNetDiscipline}},
+        {"so does a reg [3.6]",
+         "discipline ddiscrete; domain discrete; enddiscipline\n"
+         "module m; reg r; ddiscrete r; ddiscrete r; endmodule",
+         {diag::RedeclaredNetDiscipline}},
         {"ground has a continuous discipline [3.6.4]",
          "module m; ground g; endmodule",
          {diag::GroundWithoutContinuousDiscipline}},

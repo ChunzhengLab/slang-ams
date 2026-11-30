@@ -29,7 +29,7 @@ class SyntaxTree;
 namespace slang::ast {
 
 namespace vams {
-class DisciplineResolution;
+class CompilationState;
 }
 
 class AttributeSymbol;
@@ -534,25 +534,10 @@ public:
     /// Gets the package with the give name, or nullptr if there is no such package.
     const PackageSymbol* getPackage(std::string_view name) const;
 
-    /// Gets the Verilog-AMS nature or discipline with the given name. Like definitions,
-    /// they have global scope [VAMS 3.13.1]. Returns nullptr if there is none.
-    const Symbol* getVamsGlobal(std::string_view name) const;
-
-    /// Gets the base nature that declares the given Verilog-AMS access function.
-    const NatureSymbol* getVamsAccessNature(std::string_view name) const;
-
-    /// Returns the Verilog-AMS paramset declarations sharing the given name [6.4].
-    std::span<const ParamsetSymbol* const> getParamsets(std::string_view name) const;
-    void addParamset(const ParamsetSymbol& paramset);
-
-    /// Registers a Verilog-AMS nature or discipline declared in a compilation unit.
-    /// Returns the one registered earlier with the same name, if any, in which case
-    /// the new one is not registered.
-    const Symbol* addVamsGlobal(const Symbol& symbol);
-
-    /// Gets the Verilog-AMS discipline resolution of the elaborated design [VAMS 7.4],
-    /// computing it on first use.
-    const vams::DisciplineResolution& getVamsResolution();
+    /// Gets the Verilog-AMS state that spans the whole compilation: global natures
+    /// and disciplines, access functions, paramsets, and discipline resolution
+    /// [VAMS]. See slang/ast/vams/VamsCompilation.h.
+    vams::CompilationState& getVamsState() const;
 
     /// Gets the built-in 'std' package.
     const PackageSymbol& getStdPackage() const { return *stdPkg; }
@@ -1034,11 +1019,10 @@ private:
     flat_hash_map<std::tuple<std::string_view, const Scope*>, std::pair<std::vector<Symbol*>, bool>>
         definitionMap;
 
-    // Verilog-AMS natures and disciplines by name [VAMS 3.13.1].
-    flat_hash_map<std::string_view, const Symbol*> vamsGlobals;
-    flat_hash_map<std::string_view, const NatureSymbol*> vamsAccessNatures;
-    std::unique_ptr<vams::DisciplineResolution> vamsResolution;
-    flat_hash_map<std::string_view, SmallVector<const ParamsetSymbol*>> paramsets;
+    // Verilog-AMS state, created on first use [VAMS].
+    mutable std::unique_ptr<vams::CompilationState> vamsState;
+
+    // Keeps modules reached through Verilog-AMS paramsets from being top level [VAMS 6.4].
     void noteParamsetModules();
 
     // A cache of vector types, keyed on various properties such as bit width.
