@@ -13,6 +13,7 @@
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Lookup.h"
 #include "slang/ast/expressions/MiscExpressions.h"
+#include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
@@ -688,6 +689,12 @@ const NatureSymbol* getBranchNature(const DisciplineSymbol& first, const Discipl
 DisciplineDomain getNetDomain(const NetSymbol& net) {
     auto domain = net.discipline ? net.discipline->getDomain() : std::nullopt;
     return domain.value_or(DisciplineDomain::Discrete);
+}
+
+bool isConnectModule(const DefinitionSymbol& definition) {
+    auto syntax = definition.getSyntax();
+    return syntax && syntax->as<ModuleDeclarationSyntax>().header->moduleKeyword.kind ==
+                         TokenKind::ConnectModuleKeyword;
 }
 
 bool isGround(const NetSymbol& net) {

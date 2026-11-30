@@ -5,6 +5,7 @@
 
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
+#include "slang/ast/vams/VamsSymbols.h"
 #include "slang/syntax/SyntaxPrinter.h"
 
 TEST_CASE("VAMS connectrules declarations") {
@@ -156,4 +157,21 @@ module m; reg r; always @( driver_update r ) ; endmodule
     auto tree = SyntaxTree::fromFileInMemory(text, SyntaxTree::getDefaultSourceManager());
     CHECK(report(tree->diagnostics()) == "");
     CHECK(SyntaxPrinter::printFile(*tree) == text);
+}
+
+TEST_CASE("VAMS connect modules are modules marked by their keyword") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+connectmodule a2d(d, a); input d; output a; endmodule
+module m; endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+
+    auto definition = [&](std::string_view name) -> const DefinitionSymbol& {
+        auto def = compilation.tryGetDefinition(name, compilation.getRoot()).definition;
+        REQUIRE(def);
+        return def->as<DefinitionSymbol>();
+    };
+    CHECK(vams::isConnectModule(definition("a2d")));
+    CHECK(!vams::isConnectModule(definition("m")));
 }

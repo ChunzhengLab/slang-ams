@@ -22,6 +22,7 @@ class ConstantValue;
 namespace slang::ast {
 
 class ASTSerializer;
+class DefinitionSymbol;
 class DisciplineSymbol;
 class NetSymbol;
 class PortSymbol;
@@ -238,6 +239,9 @@ SLANG_EXPORT const NatureSymbol* getBranchNature(const DisciplineSymbol& first,
 /// The domain in which behavioral code sees a net: that of its discipline, or
 /// discrete for a net without one or with a domainless discipline [3.6.2.4].
 SLANG_EXPORT DisciplineDomain getNetDomain(const NetSymbol& net);
+
+/// True for a module declared with `connectmodule` [7.6].
+SLANG_EXPORT bool isConnectModule(const DefinitionSymbol& definition);
 
 /// True for a net declared with `ground` [3.6.4]: the global reference node.
 SLANG_EXPORT bool isGround(const NetSymbol& net);
