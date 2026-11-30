@@ -1,0 +1,447 @@
+//------------------------------------------------------------------------------
+// VamsResolution.cpp
+// Verilog-AMS discipline resolution across the elaborated hierarchy
+//
+// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-License-Identifier: MIT
+//------------------------------------------------------------------------------
+#include "slang/ast/vams/VamsResolution.h"
+
+#include <fmt/format.h>
+
+#include "slang/ast/ASTVisitor.h"
+#include "slang/ast/Compilation.h"
+#include "slang/diagnostics/VamsDiags.h"
+#include "slang/syntax/AllSyntax.h"
+#include "slang/syntax/SyntaxTree.h"
+#include "slang/syntax/SyntaxVisitor.h"
+
+namespace slang::ast {
+
+using namespace syntax;
+
+namespace vams {
+
+namespace {
+
+// The `default_discipline directives in force, by qualifier; the empty qualifier
+// applies to every discrete signal [10.2]. An empty discipline name means none.
+using DefaultDisciplines = flat_hash_map<std::string_view, std::string_view>;
+
+// Records which `default_discipline directives are in force where each module
+// begins. The directives follow the text stream, across source files, so the
+// trees are scanned in the order they were added.
+class DefaultDisciplineScanner : public SyntaxVisitor<DefaultDisciplineScanner> {
+public:
+    flat_hash_map<const SyntaxNode*, DefaultDisciplines> atModule;
+
+    void handle(const ModuleDeclarationSyntax& syntax) {
+        // A directive just before the module is trivia of the module's first token.
+        auto first = syntax.getFirstToken();
+        apply(first);
+        atModule[&syntax] = current;
+        appliedLocation = first.location();
+        visitDefault(syntax);
+    }
+
+    void visitToken(parsing::Token token) {
+        if (token.location() != appliedLocation)
+            apply(token);
+    }
+
+private:
+    DefaultDisciplines current;
+    SourceLocation appliedLocation;
+
+    void apply(parsing::Token token) {
+        for (auto& trivia : token.trivia()) {
+            auto directive = trivia.syntax();
+            if (!directive)
+                continue;
+
+            if (directive->kind == SyntaxKind::ResetAllDirective) {
+                current.clear();
+            }
+            else if (directive->kind == SyntaxKind::DefaultDisciplineDirective) {
+                auto& dd = directive->as<DefaultDisciplineDirectiveSyntax>();
+                current[dd.qualifier.valueText()] = dd.discipline.valueText();
+            }
+        }
+    }
+};
+
+// The qualifier of `default_discipline that selects a signal [10.2].
+std::string_view qualifierOf(const ValueSymbol& symbol) {
+    if (auto net = symbol.as_if<NetSymbol>())
+        return net->netType.name;
+
+    auto& type = symbol.getType();
+    if (type.isFloating())
+        return "real"sv;
+    if (type.isPredefinedInteger())
+        return "integer"sv;
+    return "reg"sv;
+}
+
+// Nets that digital behavioral code in a module refers to, which makes them
+// discrete [F.2.1 4a]. Child instances, branches, and analog blocks don't count.
+class DigitalUses
+    : public ASTVisitor<DigitalUses, VisitFlags::Statements | VisitFlags::Expressions> {
+public:
+    flat_hash_set<const NetSymbol*> nets;
+
+    void handle(const InstanceSymbol&) {}
+    void handle(const InstanceArraySymbol&) {}
+    void handle(const BranchSymbol&) {}
+
+    void handle(const ProceduralBlockSymbol& block) {
+        if (!block.isAnalog())
+            visitDefault(block);
+    }
+
+    void handle(const NamedValueExpression& expr) {
+        if (auto net = expr.symbol.as_if<NetSymbol>())
+            nets.insert(net);
+    }
+};
+
+// The name of an instance within its parent, with indices for array elements.
+std::string instanceName(const InstanceSymbol& instance) {
+    if (instance.arrayPath.empty())
+        return std::string(instance.name);
+
+    SmallVector<ConstantRange, 8> dimensions;
+    instance.getArrayDimensions(dimensions);
+
+    std::string name(instance.getArrayName());
+    for (size_t i = 0; i < dimensions.size(); i++)
+        name += fmt::format("[{}]", int32_t(instance.arrayPath[i]) + dimensions[i].lower());
+    return name;
+}
+
+// Expands the elaborated hierarchy into segments and resolves the signals that
+// reach the continuous domain. Segments are lightweight until then: only those
+// signals get paths and results, so large digital designs cost little.
+class Resolver {
+public:
+    explicit Resolver(Compilation& compilation) : compilation(compilation) {}
+
+    void run(std::vector<NetSegment>& segments, std::vector<ConnectInsertion>& insertions) {
+        for (auto& tree : compilation.getSyntaxTrees())
+            defaults.visit(tree->root());
+
+        for (auto top : compilation.getRoot().topInstances) {
+            prefixes.emplace_back(top->name);
+            expand(*top, prefixes.size() - 1);
+        }
+
+        for (size_t i = 0; i < nodes.size(); i++) {
+            if (!nodes[i].hasParent && reachesContinuous(i))
+                resolve(i);
+        }
+
+        // Only resolved segments are reported, renumbered in order.
+        std::vector<size_t> renumbered(nodes.size(), SIZE_MAX);
+        for (size_t i = 0; i < nodes.size(); i++) {
+            auto& node = nodes[i];
+            if (!node.resolved)
+                continue;
+
+            renumbered[i] = segments.size();
+            segments.push_back({fmt::format("{}.{}", prefixes[node.prefix], node.symbol->name),
+                                node.symbol, node.discipline, node.domain, node.source});
+        }
+
+        for (auto& port : ports) {
+            if (check(port, segments, renumbered)) {
+                insertions.push_back({prefixes[port.instancePrefix], port.port,
+                                      renumbered[port.upper], renumbered[port.lower]});
+            }
+        }
+    }
+
+private:
+    // A segment while it is being resolved.
+    struct Node {
+        not_null<const ValueSymbol*> symbol;
+        not_null<const InstanceBodySymbol*> body;
+        size_t prefix;                // the path of the scope that declares it
+        std::vector<size_t> children; // indices into ports
+        const DisciplineSymbol* discipline = nullptr;
+        DisciplineDomain domain = DisciplineDomain::Discrete;
+        DisciplineSource source = DisciplineSource::Unknown;
+        bool hasParent = false;
+        bool resolved = false;
+    };
+
+    // A port of an instance, connecting a segment outside it to one inside it.
+    struct Port {
+        size_t upper;
+        size_t lower;
+        not_null<const PortSymbol*> port;
+        not_null<const Expression*> connection;
+        not_null<const Scope*> scope;
+        size_t instancePrefix;
+    };
+
+    using Segments = flat_hash_map<const Symbol*, size_t>;
+    using Children = std::vector<std::pair<const InstanceSymbol*, size_t>>;
+
+    Compilation& compilation;
+    std::vector<Node> nodes;
+    std::vector<Port> ports;
+    std::vector<std::string> prefixes;
+    DefaultDisciplineScanner defaults;
+    flat_hash_map<const InstanceBodySymbol*, DigitalUses> digitalUses;
+
+    size_t addNode(const ValueSymbol& symbol, const InstanceSymbol& instance, size_t prefix) {
+        Node node{&symbol, &instance.body, prefix, {}};
+        if (auto net = symbol.as_if<NetSymbol>(); net && net->discipline) {
+            node.discipline = net->discipline;
+            node.domain = getNetDomain(*net);
+            node.source = DisciplineSource::Declared;
+        }
+        nodes.push_back(std::move(node));
+        return nodes.size() - 1;
+    }
+
+    size_t addPrefix(size_t parent, std::string_view name) {
+        prefixes.push_back(fmt::format("{}.{}", prefixes[parent], name));
+        return prefixes.size() - 1;
+    }
+
+    // Creates the segments of an instance and its descendants, and records the
+    // ports that connect them. Returns the instance's segments by symbol.
+    Segments expand(const InstanceSymbol& instance, size_t prefix) {
+        Segments local;
+        Children children;
+        collect(instance.body, instance, prefix, local, children);
+
+        for (auto& [child, childPrefix] : children) {
+            auto childSegments = expand(*child, childPrefix);
+            for (auto connection : child->getPortConnections()) {
+                auto port = connection->port.as_if<PortSymbol>();
+                auto expr = connection->getExpression();
+                if (!port || !port->internalSymbol || !expr)
+                    continue;
+
+                // Only whole nets are followed through ports; selects and
+                // concatenations are not resolved.
+                auto lowerSymbol = port->internalSymbol->as_if<ValueSymbol>();
+                auto upperSymbol = expr->getSymbolReference();
+                auto upper = upperSymbol ? local.find(upperSymbol) : local.end();
+                if (!lowerSymbol || upper == local.end())
+                    continue;
+
+                // A variable on the inside of a port is a segment as well.
+                auto [lower, inserted] = childSegments.try_emplace(lowerSymbol, 0);
+                if (inserted)
+                    lower->second = addNode(*lowerSymbol, *child, childPrefix);
+
+                nodes[upper->second].children.push_back(ports.size());
+                nodes[lower->second].hasParent = true;
+                ports.push_back({upper->second, lower->second, port, expr, child->getParentScope(),
+                                 childPrefix});
+            }
+        }
+        return local;
+    }
+
+    // Finds the nets and child instances of a scope, looking into generate blocks.
+    void collect(const Scope& scope, const InstanceSymbol& instance, size_t prefix, Segments& local,
+                 Children& children) {
+        for (auto& member : scope.members()) {
+            switch (member.kind) {
+                case SymbolKind::Net:
+                    local[&member] = addNode(member.as<NetSymbol>(), instance, prefix);
+                    break;
+                case SymbolKind::Instance: {
+                    auto& child = member.as<InstanceSymbol>();
+                    children.emplace_back(&child, addPrefix(prefix, instanceName(child)));
+                    break;
+                }
+                case SymbolKind::InstanceArray:
+                    collect(member.as<InstanceArraySymbol>(), instance, prefix, local, children);
+                    break;
+                case SymbolKind::GenerateBlock:
+                    collectBlock(member.as<GenerateBlockSymbol>(), instance, prefix, local,
+                                 children);
+                    break;
+                case SymbolKind::GenerateBlockArray:
+                    for (auto entry : member.as<GenerateBlockArraySymbol>().entries)
+                        collectBlock(*entry, instance, prefix, local, children);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    void collectBlock(const GenerateBlockSymbol& block, const InstanceSymbol& instance,
+                      size_t prefix, Segments& local, Children& children) {
+        if (!block.isUninstantiated) {
+            collect(block, instance, addPrefix(prefix, block.getExternalName()), local, children);
+        }
+    }
+
+    // Whether the signal below a segment has a declared continuous segment;
+    // purely discrete signals are not resolved.
+    bool reachesContinuous(size_t index) const {
+        auto& node = nodes[index];
+        if (node.source == DisciplineSource::Declared &&
+            node.domain == DisciplineDomain::Continuous) {
+            return true;
+        }
+        return std::ranges::any_of(node.children, [&](size_t port) {
+            return reachesContinuous(ports[port].lower);
+        });
+    }
+
+    bool isUsedDigitally(const Node& node) {
+        auto net = node.symbol->as_if<NetSymbol>();
+        if (!net)
+            return false;
+
+        auto [uses, inserted] = digitalUses.try_emplace(node.body);
+        if (inserted)
+            node.body->visit(uses->second);
+        return uses->second.nets.contains(net);
+    }
+
+    // Post-order traversal of a signal [F.2.1 step 4].
+    void resolve(size_t index) {
+        if (nodes[index].resolved)
+            return;
+        nodes[index].resolved = true;
+
+        bool anyContinuousChild = false;
+        for (auto port : nodes[index].children) {
+            resolve(ports[port].lower);
+            anyContinuousChild |= nodes[ports[port].lower].domain == DisciplineDomain::Continuous;
+        }
+
+        auto& node = nodes[index];
+        if (node.source == DisciplineSource::Declared)
+            return;
+
+        // A net used by digital behavioral code is discrete, and so is one whose
+        // children are all discrete; any other is continuous [F.2.1 4a].
+        node.domain = anyContinuousChild && !isUsedDigitally(node) ? DisciplineDomain::Continuous
+                                                                   : DisciplineDomain::Discrete;
+
+        SmallVector<const DisciplineSymbol*> candidates;
+        for (auto port : node.children) {
+            auto& child = nodes[ports[port].lower];
+            if (child.discipline && child.domain == node.domain &&
+                std::ranges::find(candidates, child.discipline) == candidates.end()) {
+                candidates.push_back(child.discipline);
+            }
+        }
+
+        // Several candidates need a resolveto connect statement [7.4.1], which
+        // connectrules support does not provide yet. Continuous ones must at
+        // least be compatible with each other [7.4.3].
+        if (candidates.size() > 1 && node.domain == DisciplineDomain::Continuous) {
+            for (auto other : std::span(candidates).subspan(1)) {
+                if (!candidates[0]->isCompatibleWith(*other)) {
+                    auto& symbol = *node.symbol;
+                    symbol.getParentScope()->addDiag(diag::IncompatibleSignalDisciplines,
+                                                     symbol.location)
+                        << pathOf(node) << candidates[0]->name << other->name;
+                    break;
+                }
+            }
+        }
+
+        if (candidates.size() == 1) {
+            node.discipline = candidates[0];
+            node.source = DisciplineSource::Resolved;
+        }
+        else if (candidates.empty()) {
+            applyDefault(node);
+        }
+    }
+
+    // Applies `default_discipline to a segment whose children give it none [10.2].
+    void applyDefault(Node& node) {
+        auto it = defaults.atModule.find(node.body->getDefinition().getSyntax());
+        if (it == defaults.atModule.end())
+            return;
+
+        auto& inForce = it->second;
+        auto name = inForce.find(qualifierOf(*node.symbol));
+        if (name == inForce.end())
+            name = inForce.find(""sv);
+        if (name == inForce.end() || name->second.empty())
+            return;
+
+        auto found = compilation.getVamsGlobal(name->second);
+        auto discipline = found ? found->as_if<DisciplineSymbol>() : nullptr;
+        if (discipline &&
+            discipline->getDomain().value_or(DisciplineDomain::Discrete) == node.domain) {
+            node.discipline = discipline;
+            node.source = DisciplineSource::Default;
+        }
+    }
+
+    std::string pathOf(const Node& node) const {
+        return fmt::format("{}.{}", prefixes[node.prefix], node.symbol->name);
+    }
+
+    // Checks a port of a resolved signal; returns whether it crosses domains.
+    bool check(const Port& port, std::span<const NetSegment> segments,
+               std::span<const size_t> renumbered) const {
+        if (renumbered[port.upper] == SIZE_MAX)
+            return false;
+
+        auto& upper = segments[renumbered[port.upper]];
+        auto& lower = segments[renumbered[port.lower]];
+        auto range = port.connection->sourceRange;
+        if (upper.domain != lower.domain) {
+            // An unknown discipline is legal only away from mixed ports [F.2.1 4b].
+            for (auto segment : {&upper, &lower}) {
+                if (!segment->discipline) {
+                    port.scope->addDiag(diag::UnresolvedMixedSignal, range)
+                        << (segment->domain == DisciplineDomain::Continuous ? "continuous"sv
+                                                                            : "discrete"sv)
+                        << segment->path;
+                }
+            }
+            return true;
+        }
+
+        // Continuous ports connect compatible disciplines [7.4.3]; discrete ones
+        // follow the 1364 rules, on which disciplines have no bearing.
+        if (upper.domain == DisciplineDomain::Continuous && upper.discipline && lower.discipline &&
+            !upper.discipline->isCompatibleWith(*lower.discipline)) {
+            port.scope->addDiag(diag::IncompatiblePortDisciplines, range)
+                << port.port->name << upper.discipline->name << lower.discipline->name;
+        }
+        return false;
+    }
+};
+
+} // namespace
+
+DisciplineResolution::DisciplineResolution(Compilation& compilation) {
+    Resolver(compilation).run(segments, insertions);
+
+    // Built last: the views point into the segments' own path strings.
+    for (size_t i = 0; i < segments.size(); i++)
+        pathIndex.emplace(segments[i].path, i);
+}
+
+const NetSegment* DisciplineResolution::findSegment(std::string_view path) const {
+    auto it = pathIndex.find(path);
+    return it == pathIndex.end() ? nullptr : &segments[it->second];
+}
+
+} // namespace vams
+
+const vams::DisciplineResolution& Compilation::getVamsResolution() {
+    if (!vamsResolution)
+        vamsResolution = std::make_unique<vams::DisciplineResolution>(*this);
+    return *vamsResolution;
+}
+
+} // namespace slang::ast

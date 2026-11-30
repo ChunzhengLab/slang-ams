@@ -54,7 +54,9 @@ endmodule
     auto& m = compilation.getRoot().find<InstanceSymbol>("m").body;
     for (auto name : {"p", "n", "w", "bus", "gnd", "gnd2"})
         CHECK(m.find<NetSymbol>(name).discipline == &electrical);
-    CHECK(m.find<NetSymbol>("w").getType().isFloating());
+    // The data type of an analog net only gives its shape [3.13.3].
+    CHECK(m.find<NetSymbol>("w").getType().isMatching(compilation.getLogicType()));
+    CHECK(m.find<NetSymbol>("bus").getType().isPackedArray());
     CHECK(m.find<NetSymbol>("bus").getType().getFixedRange() == ConstantRange(5, 3));
     CHECK(vams::isGround(m.find<NetSymbol>("gnd")));
     CHECK(vams::isGround(m.find<NetSymbol>("gnd2")));

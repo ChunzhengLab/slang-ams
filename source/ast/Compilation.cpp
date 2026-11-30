@@ -16,6 +16,7 @@
 #include "slang/ast/SystemSubroutine.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/ast/types/TypePrinter.h"
+#include "slang/ast/vams/VamsResolution.h"
 #include "slang/diagnostics/DiagnosticEngine.h"
 #include "slang/diagnostics/Diagnostics.h"
 #include "slang/diagnostics/LookupDiags.h"
@@ -1760,6 +1761,10 @@ void Compilation::elaborate() {
             }
         }
     }
+
+    // Resolve the disciplines of Verilog-AMS signals across the hierarchy [VAMS 7.4].
+    if (!vamsGlobals.empty())
+        getVamsResolution();
 
     // Remove definitions from the "unused" set if they were referenced
     // in an interface port somewhere.

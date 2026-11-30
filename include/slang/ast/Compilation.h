@@ -28,6 +28,10 @@ class SyntaxTree;
 
 namespace slang::ast {
 
+namespace vams {
+class DisciplineResolution;
+}
+
 class AttributeSymbol;
 class ASTContext;
 class CompilationUnitSymbol;
@@ -541,6 +545,10 @@ public:
     /// the new one is not registered.
     const Symbol* addVamsGlobal(const Symbol& symbol);
 
+    /// Gets the Verilog-AMS discipline resolution of the elaborated design [VAMS 7.4],
+    /// computing it on first use.
+    const vams::DisciplineResolution& getVamsResolution();
+
     /// Gets the built-in 'std' package.
     const PackageSymbol& getStdPackage() const { return *stdPkg; }
 
@@ -1024,6 +1032,7 @@ private:
     // Verilog-AMS natures and disciplines by name [VAMS 3.13.1].
     flat_hash_map<std::string_view, const Symbol*> vamsGlobals;
     flat_hash_map<std::string_view, const NatureSymbol*> vamsAccessNatures;
+    std::unique_ptr<vams::DisciplineResolution> vamsResolution;
 
     // A cache of vector types, keyed on various properties such as bit width.
     flat_hash_map<uint32_t, const Type*> vectorTypeCache;

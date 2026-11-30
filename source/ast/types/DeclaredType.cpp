@@ -467,10 +467,7 @@ void DeclaredType::mergePortTypes(
     // Unpacked dim checks have to come first because it unwraps the destType
     // for the packed one to look at.
     checkDims(unpackedDimensions, SymbolKind::FixedSizeUnpackedArrayType, false);
-    checkDims(implicit.dimensions,
-              vams::isAnalogBus(sourceSymbol) ? SymbolKind::FixedSizeUnpackedArrayType
-                                              : SymbolKind::PackedArrayType,
-              true);
+    checkDims(implicit.dimensions, SymbolKind::PackedArrayType, true);
 }
 
 void DeclaredType::resolveAt(const ASTContext& context) const {

@@ -104,7 +104,6 @@ bool addDisciplineNets(const Scope& scope, const syntax::DataDeclarationSyntax& 
 bool mergeNetDeclaration(const Scope& scope, const Symbol& symbol);
 const Type* resolveNetType(const Symbol& symbol, const ASTContext& context,
                            const syntax::SyntaxList<syntax::VariableDimensionSyntax>* dimensions);
-bool isAnalogBus(const Symbol& symbol);
 void serializeNet(const NetSymbol& net, ASTSerializer& serializer);
 
 /// Checks a net type keyword that only exists in Verilog-AMS.

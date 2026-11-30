@@ -55,6 +55,7 @@ add_executable(
   vams/VamsMixedSignalTests.cpp
   vams/VamsParameterTests.cpp
   vams/VamsParsingTests.cpp
+  vams/VamsResolutionTests.cpp
   util/CommandLineTests.cpp
   util/IntervalMapTests.cpp
   util/NumericTests.cpp

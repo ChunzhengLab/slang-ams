@@ -145,9 +145,9 @@ struct AccessTarget {
             *context.scope, *port, comp.getVoidType(), nullptr, syntax.sourceRange()));
 
         auto& type = port->getType();
-        if (type.isUnpackedArray() || !selectors.empty()) {
-            auto range = type.isUnpackedArray() ? std::optional(type.getFixedRange())
-                                                : std::nullopt;
+        const bool isBus = type.isPackedArray() || type.isUnpackedArray();
+        if (isBus || !selectors.empty()) {
+            auto range = isBus ? std::optional(type.getFixedRange()) : std::nullopt;
             if (auto index = selectVector(selectors, range, syntax.sourceRange(), context))
                 operands.push_back(index);
             else

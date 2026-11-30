@@ -54,6 +54,7 @@ target_sources(
           vams/VamsBuiltins.cpp
           vams/VamsElaboration.cpp
           vams/VamsParameters.cpp
+          vams/VamsResolution.cpp
           vams/VamsSymbols.cpp
           ASTContext.cpp
           ASTDiagMap.cpp

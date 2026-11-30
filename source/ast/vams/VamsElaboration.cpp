@@ -524,9 +524,11 @@ const Type* resolveNetType(const Symbol& symbol, const ASTContext& context,
     if (!net || !net->discipline)
         return nullptr;
 
+    // Code reaches a continuous net only through access functions [3.13.3], and
+    // digital code sees any net as discrete, so the data type only gives the net
+    // its shape: a logic scalar or vector, whatever the domain.
     auto& comp = context.getCompilation();
-    bool continuous = net->discipline->getDomain() == DisciplineDomain::Continuous;
-    const Type* type = &comp.getType(continuous ? SyntaxKind::RealType : SyntaxKind::LogicType);
+    const Type* type = &comp.getLogicType();
     auto& name = *net->getDeclaredType()->getTypeSyntax()->as<NamedTypeSyntax>().name;
     if (auto select = name.as_if<IdentifierSelectNameSyntax>()) {
         for (size_t i = select->selectors.size(); i > 0; i--) {
@@ -534,22 +536,13 @@ const Type* resolveNetType(const Symbol& symbol, const ASTContext& context,
             auto dim = context.evalPackedDimension(syntax);
             if (!dim.isRange())
                 return &comp.getErrorType();
-            if (continuous)
-                type = &FixedSizeUnpackedArrayType::fromDim(comp, context, *type, dim.range,
-                                                            syntax);
-            else
-                type = &PackedArrayType::fromSyntax(context, *type, dim, syntax);
+            type = &PackedArrayType::fromSyntax(context, *type, dim, syntax);
         }
     }
 
     if (dimensions)
         type = &comp.getType(*type, *dimensions, context);
     return type;
-}
-
-bool isAnalogBus(const Symbol& symbol) {
-    auto net = symbol.as_if<NetSymbol>();
-    return net && net->discipline && net->discipline->getDomain() == DisciplineDomain::Continuous;
 }
 
 void serializeNet(const NetSymbol& net, ASTSerializer& serializer) {

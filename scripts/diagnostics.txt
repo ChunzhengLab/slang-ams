@@ -1391,6 +1391,9 @@ error InvalidBranchTerminal "branch terminal must be a net"
 error BranchTerminalWithoutDiscipline "branch terminal '{}' has no discipline"
 error IncompatibleBranchTerminals "branch terminals have incompatible disciplines '{}' and '{}'"
 error PortBranchNotAPort "'{}' is not a port of the enclosing module"
+error IncompatiblePortDisciplines "port '{}' connects incompatible disciplines '{}' and '{}'"
+error IncompatibleSignalDisciplines "'{}' connects incompatible disciplines '{}' and '{}' through ports"
+error UnresolvedMixedSignal "the discipline of {} segment '{}' cannot be resolved, but the port connects it to the other domain"
 
 group default = { real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
                   unconnected-output-port unconnected-inout-port null-port
