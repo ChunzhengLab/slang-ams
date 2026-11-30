@@ -55,6 +55,7 @@ target_sources(
           vams/VamsBuiltins.cpp
           vams/VamsCompilation.cpp
           vams/VamsElaboration.cpp
+          vams/VamsLoops.cpp
           vams/VamsParameters.cpp
           vams/VamsParamsets.cpp
           vams/VamsResolution.cpp

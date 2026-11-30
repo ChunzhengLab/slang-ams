@@ -259,21 +259,21 @@ void reportRestricted(const ASTContext& context, SourceRange range, std::string_
     context.addDiag(diag::AnalogConstructInRestrictedContext, range) << what << where;
 }
 
-bool checkAnalogStatement(const StatementSyntax& syntax, const ASTContext& context) {
+const Statement* bindAnalogStatement(const StatementSyntax& syntax, const ASTContext& context,
+                                     Statement::StatementContext& stmtCtx) {
     if (!context.flags.has(ASTFlags::Analog))
-        return true;
+        return nullptr;
 
     if (syntax.kind == SyntaxKind::ForLoopStatement &&
         isGenvarLoop(syntax.as<ForLoopStatementSyntax>(), context)) {
-        reportNotYetSupported(context, syntax.sourceRange(), "genvar loops in analog code");
-        return false;
+        return &bindGenvarLoop(syntax.as<ForLoopStatementSyntax>(), context, stmtCtx);
     }
 
     auto block = syntax.as_if<BlockStatementSyntax>();
     // The contents of a named block are still checked.
     if (context.flags.has(ASTFlags::Function) && (syntax.label || (block && block->blockName)))
         reportRestricted(context, syntax.sourceRange(), "named blocks"sv);
-    return true;
+    return nullptr;
 }
 
 bool checkAnalogTiming(const TimingControlSyntax& syntax, const ASTContext& context) {

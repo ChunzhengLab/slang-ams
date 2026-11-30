@@ -170,8 +170,15 @@ TEST_CASE("VAMS analog operator and function rules") {
          "module m; real z; analog function real f; input real y; f = y + z; endfunction "
          "endmodule",
          {diag::AnalogFunctionNonlocalVariable}},
-        {"genvar loops in analog code are not supported yet [5.9.3]",
-         "module m; genvar i; real x[0:3]; analog for (i = 0; i < 4; i = i + 1) x[i] = 0; "
+        {"genvar loops have constant bounds [5.9.3]",
+         "module m; genvar i; real x[0:3], n; analog for (i = 0; i < n; i = i + 1) x[i] = 0; "
+         "endmodule",
+         {diag::ConstEvalNonConstVariable}},
+        {"genvar loops end [5.9.3]",
+         "module m; genvar i; real x; analog for (i = 0; i >= 0; i = i + 0) x = i; endmodule",
+         {diag::MaxGenerateStepsExceeded}},
+        {"genvar loops have one initialization and one step [5.9.3]",
+         "module m; genvar i; real x; analog for (i = 0; i < 2; i = i + 1, i = i + 1) x = i; "
          "endmodule",
          {diag::VamsNotYetSupported}},
     };

@@ -9,6 +9,7 @@
 
 #include <utility>
 
+#include "slang/ast/Statement.h"
 #include "slang/parsing/Token.h"
 #include "slang/syntax/SyntaxFwd.h"
 #include "slang/syntax/SyntaxKind.h"
@@ -122,9 +123,16 @@ PortSymbol* createUndirectedPort(const Scope& scope, std::string_view externalNa
 /// operator in an analog function or a contribution statement in digital code.
 void reportRestricted(const ASTContext& context, SourceRange range, std::string_view what);
 
-/// Checks a statement in analog code. Returns false if it cannot be bound at all,
-/// in which case it has been diagnosed.
-bool checkAnalogStatement(const syntax::StatementSyntax& syntax, const ASTContext& context);
+/// Binds a statement that analog code treats specially: a for loop over a genvar,
+/// which is unrolled [5.9.3]. Also checks the restrictions on statements in
+/// analog functions. Returns nullptr for statements that bind as usual.
+const Statement* bindAnalogStatement(const syntax::StatementSyntax& syntax,
+                                     const ASTContext& context,
+                                     Statement::StatementContext& stmtCtx);
+
+/// Unrolls an analog for loop over a genvar [5.9.3]; see VamsLoops.cpp.
+const Statement& bindGenvarLoop(const syntax::ForLoopStatementSyntax& loop,
+                                const ASTContext& context, Statement::StatementContext& stmtCtx);
 bool checkAnalogTiming(const syntax::TimingControlSyntax& syntax, const ASTContext& context);
 bool checkAnalogVariable(const Symbol& symbol, const ASTContext& context, SourceRange range);
 Expression* bindMissingCall(const syntax::NameSyntax& name,
