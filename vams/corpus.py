@@ -7,11 +7,17 @@ only hold macros or code fragments are skipped, since they are parsed through
 the models that include them.
 
 Usage: python3 vams/corpus.py <slang> <corpus-dir> [-I <dir>]... [-D <macro>]...
-                              [--elaborate] [--quiet]
+                              [--elaborate] [--quiet] [--suffix <.ext>]...
+                              [--exclude <dir-name>]... [--slang-arg <arg>]...
 
 Pass -I vams/include for the standard disciplines.vams / constants.vams.
 Some models include simulator-specific names (discipline.h, constants.h) or
 depend on simulator macros (e.g. __OPENVAF__); supply those with -I / -D.
+
+For multi-file designs (the mixed-signal corpus), each file is still compiled
+on its own, with its directory on the include path; pass
+--slang-arg=--ignore-unknown-modules so that instances of modules from other
+files don't count as errors.
 """
 
 import argparse
@@ -21,13 +27,19 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-MODULE_RE = re.compile(rb"^\s*module\s", re.MULTILINE)
+# Design elements that make a file worth compiling on its own.
+MODULE_RE = re.compile(
+    rb"^\s*(module|macromodule|connectmodule|connectrules|paramset)\s", re.MULTILINE
+)
 
 
-def find_models(corpus):
+def find_models(corpus, suffixes, excluded):
     for path in sorted(corpus.rglob("*")):
-        is_source = path.suffix in (".va", ".vams") and ".git" not in path.parts
-        if is_source and MODULE_RE.search(path.read_bytes()):
+        parts = set(path.parts)
+        is_source = (
+            path.suffix in suffixes and ".git" not in parts and not parts & excluded
+        )
+        if is_source and path.is_file() and MODULE_RE.search(path.read_bytes()):
             yield path
 
 
@@ -55,19 +67,56 @@ def main():
     parser.add_argument(
         "-q", "--quiet", action="store_true", help="only print the summary"
     )
+    parser.add_argument(
+        "--suffix",
+        dest="suffixes",
+        action="append",
+        help="file suffixes to compile (default: .va and .vams)",
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        help="directory names to skip",
+    )
+    parser.add_argument(
+        "--prelude",
+        dest="preludes",
+        action="append",
+        default=[],
+        help="file compiled ahead of each model, as its own compilation unit "
+        "(e.g. disciplines.vams for code that expects the tool to provide it)",
+    )
+    parser.add_argument(
+        "--slang-arg",
+        dest="slang_args",
+        action="append",
+        default=[],
+        help="extra argument passed to slang",
+    )
     args = parser.parse_args()
+    suffixes = set(args.suffixes or [".va", ".vams"])
 
     mode = (
         ["--error-limit=0"] if args.elaborate else ["--parse-only", "--error-limit=3"]
     )
     extra = [f"-I{d}" for d in args.includes] + [f"-D{d}" for d in args.defines]
+    extra += args.slang_args
 
-    models = list(find_models(args.corpus))
+    models = list(find_models(args.corpus, suffixes, set(args.exclude)))
     failures = 0
     categories = Counter()
     for model in models:
         proc = subprocess.run(
-            [args.slang, "--color-diagnostics=false", *mode, *extra, str(model)],
+            [
+                args.slang,
+                "--color-diagnostics=false",
+                *mode,
+                *extra,
+                f"-I{model.parent}",
+                *args.preludes,
+                str(model),
+            ],
             capture_output=True,
             text=True,
             errors="replace",

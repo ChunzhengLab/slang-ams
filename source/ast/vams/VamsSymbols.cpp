@@ -787,8 +787,13 @@ ConnectInsertionRule resolveInsertion(const Scope& scope, const ConnectInsertion
     if (name.isMissing())
         return rule;
 
-    auto found = scope.getCompilation().tryGetDefinition(name.valueText(), scope).definition;
+    // An unknown name is ignored like an unknown module when the user asks for
+    // that, since connect modules often come from a separate library.
+    auto& comp = scope.getCompilation();
+    auto found = comp.tryGetDefinition(name.valueText(), scope).definition;
     auto module = found ? found->as_if<DefinitionSymbol>() : nullptr;
+    if (!module && comp.hasFlag(CompilationFlags::IgnoreUnknownModules))
+        return rule;
     if (!module || !vams::isConnectModule(*module)) {
         scope.addDiag(diag::NotAConnectModule, name.range()) << name.valueText();
         return rule;

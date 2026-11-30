@@ -20,6 +20,7 @@ template<typename T>
 class SyntaxList;
 struct DeclaratorSyntax;
 struct ExpressionSyntax;
+struct PortReferenceSyntax;
 } // namespace slang::syntax
 
 namespace slang::ast {
@@ -87,6 +88,14 @@ const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& con
 bool isAnalogFunction(const syntax::SyntaxNode& function);
 bool checkAnalogCall(const SubroutineSymbol& function, const ASTContext& context,
                      SourceRange range);
+/// Creates a non-ANSI port for a net that has a discipline but no direction
+/// declaration. The LRM requires one [6.5.2.2], yet its own examples and real
+/// models omit it, and tools take such a port as inout; so does this, with a
+/// pedantic warning. Returns nullptr for any other port without a direction.
+PortSymbol* createUndirectedPort(const Scope& scope, std::string_view externalName,
+                                 SourceLocation externalLoc,
+                                 const syntax::PortReferenceSyntax& syntax);
+
 /// Reports a construct that is not allowed where it appears, such as an analog
 /// operator in an analog function or a contribution statement in digital code.
 void reportRestricted(const ASTContext& context, SourceRange range, std::string_view what);

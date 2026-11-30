@@ -714,6 +714,9 @@ private:
 
         auto it = portInfos.find(name);
         if (it == portInfos.end()) {
+            if (auto port = vams::createUndirectedPort(scope, externalName, externalLoc, syntax))
+                return *port;
+
             if (!name.empty())
                 scope.addDiag(diag::MissingPortIODeclaration, externalLoc) << name;
 

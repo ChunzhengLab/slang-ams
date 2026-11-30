@@ -255,3 +255,33 @@ module top; reg q; ddiscrete q; wire w; analog_out o(w); digital_in2 i(w); endmo
     REQUIRE(insertions[0].rule);
     CHECK(insertions[0].rule->module->name == "e2d");
 }
+
+TEST_CASE("VAMS connect rules may name connect modules from elsewhere") {
+    // Like unknown modules, unknown connect modules can be ignored on request.
+    Bag options;
+    CompilationOptions co;
+    co.flags |= CompilationFlags::IgnoreUnknownModules;
+    options.set(co);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(parseVams("connectrules r; connect lib_e2l; endconnectrules"));
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("VAMS ports with a discipline but no direction") {
+    // The LRM requires a direction [6.5.2.2], but its own examples omit it for
+    // nets with a discipline, as real models do; such a port is inout.
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, R"(
+module probe(p, q); electrical p; wire q; endmodule
+)")));
+
+    auto codes = std::vector<DiagCode>();
+    for (auto& diag : compilation.getAllDiagnostics())
+        codes.push_back(diag.code);
+    CHECK(codes ==
+          std::vector<DiagCode>{diag::VamsPortWithoutDirection, diag::MissingPortIODeclaration});
+
+    auto& body = compilation.getRoot().lookupName<InstanceSymbol>("probe").body;
+    CHECK(body.findPort("p")->as<PortSymbol>().direction == ArgumentDirection::InOut);
+}

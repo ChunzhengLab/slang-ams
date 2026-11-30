@@ -22,6 +22,7 @@
 #include "slang/ast/expressions/MiscExpressions.h"
 #include "slang/ast/symbols/BlockSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
+#include "slang/ast/symbols/PortSymbols.h"
 #include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
@@ -207,6 +208,25 @@ bool checkAnalogCall(const SubroutineSymbol& function, const ASTContext& context
         return false;
     }
     return true;
+}
+
+PortSymbol* createUndirectedPort(const Scope& scope, std::string_view externalName,
+                                 SourceLocation externalLoc, const PortReferenceSyntax& syntax) {
+    auto name = syntax.name.valueText();
+    auto symbol = name.empty() ? nullptr : scope.find(name);
+    auto net = symbol ? symbol->as_if<NetSymbol>() : nullptr;
+    if (!net || !net->discipline)
+        return nullptr;
+
+    scope.addDiag(diag::VamsPortWithoutDirection, externalLoc) << name;
+
+    auto port = scope.getCompilation().emplace<PortSymbol>(externalName, net->location,
+                                                           /* isAnsiPort */ false);
+    port->setSyntax(syntax);
+    port->externalLoc = externalLoc;
+    port->direction = ArgumentDirection::InOut;
+    port->internalSymbol = net;
+    return port;
 }
 
 void reportRestricted(const ASTContext& context, SourceRange range, std::string_view what) {
