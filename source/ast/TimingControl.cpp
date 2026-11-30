@@ -313,12 +313,11 @@ TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
                                               const ASTContext& context) {
     vams::checkEventEdge(context, syntax.edge);
     auto edge = SemanticFacts::getEdgeKind(syntax.edge.kind);
-    auto& expr = Expression::bind(*syntax.expr, context,
-                                  ASTFlags::EventExpression | ASTFlags::AllowClockingBlock);
+    auto& expr = vams::bindSignalEventOperand(*syntax.expr, context, ASTFlags::AllowClockingBlock);
 
     const Expression* iffCond = nullptr;
     if (syntax.iffClause)
-        iffCond = &Expression::bind(*syntax.iffClause->expr, context, ASTFlags::EventExpression);
+        iffCond = &vams::bindSignalEventOperand(*syntax.iffClause->expr, context);
 
     return fromExpr(compilation, edge, expr, iffCond, context, syntax.sourceRange());
 }
@@ -326,8 +325,8 @@ TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
 TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
                                               const EventControlSyntax& syntax,
                                               const ASTContext& context) {
-    auto& expr = Expression::bind(*syntax.eventName, context,
-                                  ASTFlags::EventExpression | ASTFlags::AllowClockingBlock);
+    auto& expr = vams::bindSignalEventOperand(*syntax.eventName, context,
+                                              ASTFlags::AllowClockingBlock);
     return fromExpr(compilation, EdgeKind::None, expr, nullptr, context, syntax.sourceRange());
 }
 
@@ -343,10 +342,9 @@ TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
     if (!left || !right)
         return badCtrl(compilation, nullptr);
 
-    auto& expr = Expression::bind(*left, context,
-                                  ASTFlags::EventExpression | ASTFlags::AllowClockingBlock);
+    auto& expr = vams::bindSignalEventOperand(*left, context, ASTFlags::AllowClockingBlock);
 
-    auto& iffCond = Expression::bind(*right, context, ASTFlags::EventExpression);
+    auto& iffCond = vams::bindSignalEventOperand(*right, context);
 
     return fromExpr(compilation, EdgeKind::None, expr, &iffCond, context, syntax.sourceRange());
 }
@@ -359,8 +357,7 @@ TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
         return badCtrl(compilation, nullptr);
     }
 
-    auto& expr = Expression::bind(*syntax.expr, context,
-                                  ASTFlags::EventExpression | ASTFlags::AllowClockingBlock);
+    auto& expr = vams::bindSignalEventOperand(*syntax.expr, context, ASTFlags::AllowClockingBlock);
 
     return fromExpr(compilation, EdgeKind::None, expr, nullptr, context, syntax.sourceRange());
 }

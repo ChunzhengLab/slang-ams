@@ -45,7 +45,7 @@ enum class ArgumentKind {
 };
 using enum ArgumentKind;
 
-enum class Usage { Math, Operator, Runtime, Event, Task, BindingQuery };
+enum class Usage { Math, Operator, Runtime, KernelQuery, Event, Task, BindingQuery };
 using enum Usage;
 
 constexpr size_t Variadic = std::numeric_limits<size_t>::max();
@@ -125,6 +125,13 @@ public:
             return Expression::bindRValue(*array, syntax, {}, context);
         }
 
+        if (signature.usage == Event && context.flags.has(ASTFlags::EventExpression)) {
+            // Monitored event arguments are evaluated in the continuous context [7.3.5].
+            auto argContext = context;
+            argContext.flags |= ASTFlags::Analog;
+            argContext.flags &= ~ASTFlags::EventExpression;
+            return Expression::bind(syntax, argContext);
+        }
         return Expression::bind(syntax, context);
     }
 
@@ -132,7 +139,10 @@ public:
                                const Expression*) const final {
         auto& comp = context.getCompilation();
         auto usage = signature.usage;
-        if (usage != Math && name != "$simparam" && !context.flags.has(ASTFlags::Analog)) {
+        const bool analog = context.flags.has(ASTFlags::Analog);
+        const bool analogStepEvent = name == "initial_step" || name == "final_step";
+        if (!analog && usage != Math && usage != KernelQuery &&
+            (usage != Event || analogStepEvent)) {
             reportRestricted(context, range, "analog builtins"sv);
             return comp.getErrorType();
         }
@@ -157,8 +167,13 @@ public:
                 return badArg(context, arg);
         }
 
-        if (usage == Event)
+        if (usage == Event) {
+            if (!analog) {
+                for (auto arg : args)
+                    checkContinuousExpression(*arg, *context.scope);
+            }
             return comp.getType(SyntaxKind::EventType);
+        }
         if (usage == Task)
             return comp.getVoidType();
         if (usage == BindingQuery || name == "analysis")
@@ -327,20 +342,20 @@ const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& con
                      true}),
         VamsBuiltin({"initial_step", Event, 0, Variadic, {}, String}),
         VamsBuiltin({"final_step", Event, 0, Variadic, {}, String}),
-        VamsBuiltin({"$temperature", Runtime, 0, 0}),
-        VamsBuiltin({"$vt", Runtime, 0, 1}),
-        VamsBuiltin({"$abstime", Runtime, 0, 0}),
-        VamsBuiltin({"$simparam", Runtime, 1, 2, {String, Numeric}}),
-        VamsBuiltin({"$simparam$str", Runtime, 1, 1, {String}}),
+        VamsBuiltin({"$temperature", KernelQuery, 0, 0}),
+        VamsBuiltin({"$vt", KernelQuery, 0, 1}),
+        VamsBuiltin({"$abstime", KernelQuery, 0, 0}),
+        VamsBuiltin({"$simparam", KernelQuery, 1, 2, {String, Numeric}}),
+        VamsBuiltin({"$simparam$str", KernelQuery, 1, 1, {String}}),
         VamsBuiltin({"$simprobe", Runtime, 2, 3, {String, String, Numeric}}),
         VamsBuiltin({"$param_given", BindingQuery, 1, 1, {Parameter}}),
         VamsBuiltin({"$port_connected", BindingQuery, 1, 1, {Port}}),
-        VamsBuiltin({"$mfactor", Runtime, 0, 0}),
-        VamsBuiltin({"$xposition", Runtime, 0, 0}),
-        VamsBuiltin({"$yposition", Runtime, 0, 0}),
-        VamsBuiltin({"$angle", Runtime, 0, 0}),
-        VamsBuiltin({"$hflip", Runtime, 0, 0}),
-        VamsBuiltin({"$vflip", Runtime, 0, 0}),
+        VamsBuiltin({"$mfactor", KernelQuery, 0, 0}),
+        VamsBuiltin({"$xposition", KernelQuery, 0, 0}),
+        VamsBuiltin({"$yposition", KernelQuery, 0, 0}),
+        VamsBuiltin({"$angle", KernelQuery, 0, 0}),
+        VamsBuiltin({"$hflip", KernelQuery, 0, 0}),
+        VamsBuiltin({"$vflip", KernelQuery, 0, 0}),
         VamsBuiltin({"$limit", Operator, 1, Variadic, {BranchAccess, LimitingFunction}}),
         VamsBuiltin({"$discontinuity", Task, 0, 1, {Integer}}),
         VamsBuiltin({"$bound_step", Task, 1, 1}),

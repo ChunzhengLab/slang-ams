@@ -1421,6 +1421,12 @@ error WrealDeclarationType "wreal uses a real data type with an optional range"
 error WrealConnectionType "wreal connection requires a real value or a compatible net across a port; found {}"
 error WrealConnectionShape "wreal connection shapes do not match: {} and {}"
 
+error DigitalCallInAnalogContext "digital function '{}' cannot be called in an analog context"
+error AnalogUnknownBits "X or Z bits in an analog expression require a case comparison of a discrete net"
+error AnalogDiscreteVectorWidth "discrete bit grouping '{}' has {} bits; analog code can access at most 31"
+error AnalogNonFiniteContribution "an analog contribution cannot drive a non-finite real value"
+error DigitalContinuousNetReference "continuous net '{}' requires an access function in digital code"
+
 group default = { real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
                   unconnected-output-port unconnected-inout-port null-port
                   unconnected-unnamed-port redef-macro unknown-pragma unknown-warning-option

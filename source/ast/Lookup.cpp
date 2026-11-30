@@ -1224,7 +1224,7 @@ void Lookup::name(const NameSyntax& syntax, const ASTContext& context, bitmask<L
                     nameToken.valueText());
             }
 
-            if (!result.systemSubroutine && context.flags.has(ASTFlags::Analog))
+            if (!result.systemSubroutine)
                 result.systemSubroutine = vams::findBuiltin(nameToken.valueText(), context);
 
             if (!result.systemSubroutine &&
