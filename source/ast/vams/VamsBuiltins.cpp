@@ -13,13 +13,17 @@
 #include "slang/ast/Compilation.h"
 #include "slang/ast/EvalContext.h"
 #include "slang/ast/SystemSubroutine.h"
+#include "slang/ast/expressions/AssignmentExpressions.h"
+#include "slang/ast/expressions/LiteralExpressions.h"
 #include "slang/ast/expressions/MiscExpressions.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
+#include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/ast/vams/VamsAccess.h"
 #include "slang/ast/vams/VamsCompilation.h"
+#include "slang/diagnostics/NumericDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
 #include "slang/syntax/AllSyntax.h"
 
@@ -140,6 +144,127 @@ bool isTableString(const Expression& expr, const ASTContext& context) {
     if (auto symbol = expr.getSymbolReference(); symbol && symbol->kind == SymbolKind::Parameter)
         return true;
     return bool(context.tryEval(expr));
+}
+
+// Verilog-AMS probabilistic distribution functions [9.13].
+class DistributionFunction final : public SystemSubroutine {
+public:
+    enum class Bounds { None, Increasing, Positive };
+
+    DistributionFunction(std::string_view name, size_t required, Bounds bounds = Bounds::None) :
+        SystemSubroutine(std::string(name), SubroutineKind::Function), required(required),
+        bounds(bounds) {}
+
+    const Expression& bindArgument(size_t index, const ASTContext& context,
+                                   const ExpressionSyntax& syntax, const Args&) const final {
+        auto& arg = Expression::bind(syntax, context);
+        if (index == 0 && !arg.bad() && arg.type->isIntegral()) {
+            auto symbol = arg.getSymbolReference();
+            if (symbol && VariableSymbol::isKind(symbol->kind))
+                return Expression::bindLValue(syntax, context);
+        }
+        return arg;
+    }
+
+    bool hasOutputArgs(const Args& args) const final {
+        auto assignment = args.empty() ? nullptr : args.front()->as_if<AssignmentExpression>();
+        return assignment && assignment->isLValueArg();
+    }
+
+    const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
+                               const Expression*) const final {
+        auto& comp = context.getCompilation();
+        const bool arandom = required == 0;
+        const size_t maximum = arandom ? 1 : required;
+        if (reportUnsupportedParamsetStatistics(context, range,
+                                                args.size() == maximum + 1 &&
+                                                    hasMonteCarloQualifier(*args.back()))) {
+            return comp.getErrorType();
+        }
+        if (!checkArgCount(context, false, args, range, required, maximum))
+            return comp.getErrorType();
+
+        if (!args.empty()) {
+            auto& seed = *args.front();
+            if (!seed.type->isIntegral() || seed.isImplicitString() ||
+                (!hasOutputArgs(args) && !isConstantSeed(seed, context))) {
+                context.addDiag(diag::VamsDistributionSeed, seed.sourceRange);
+                return comp.getErrorType();
+            }
+        }
+
+        for (auto arg : args.subspan(args.empty() ? 0 : 1)) {
+            if (!arg->type->isNumeric() || arg->isImplicitString())
+                return badArg(context, *arg);
+            if (bounds == Bounds::Positive) {
+                auto value = tryEvalNumber(context, *arg);
+                if (value && !(*value > 0.0)) {
+                    context.addDiag(diag::ValueMustBePositive, arg->sourceRange);
+                    return comp.getErrorType();
+                }
+            }
+        }
+
+        if (bounds == Bounds::Increasing) {
+            auto start = tryEvalNumber(context, *args[1]);
+            auto end = tryEvalNumber(context, *args[2]);
+            if (start && end && !(*start < *end)) {
+                context.addDiag(diag::VamsDistributionBounds, args[2]->sourceRange);
+                return comp.getErrorType();
+            }
+        }
+        return arandom ? comp.getIntType() : comp.getRealType();
+    }
+
+    ConstantValue eval(EvalContext& context, const Args&, SourceRange range,
+                       const CallExpression::SystemCallInfo&) const final {
+        notConst(context, range);
+        return nullptr;
+    }
+
+private:
+    size_t required;
+    Bounds bounds;
+
+    static bool hasMonteCarloQualifier(const Expression& arg) {
+        auto literal = arg.as_if<StringLiteral>();
+        return literal && (literal->getValue() == "global" || literal->getValue() == "instance");
+    }
+
+    static bool isConstantSeed(const Expression& seed, const ASTContext& context) {
+        if (auto symbol = seed.getSymbolReference();
+            symbol && symbol->kind == SymbolKind::Parameter)
+            return true;
+        return context.tryEval(seed).isInteger();
+    }
+
+    static std::optional<double> tryEvalNumber(const ASTContext& context, const Expression& arg) {
+        auto value = context.tryEval(arg);
+        if (value.isInteger() && value.integer().hasUnknown())
+            return std::nullopt;
+        if (auto real = value.convertToReal())
+            return real.real();
+        return std::nullopt;
+    }
+};
+
+const SystemSubroutine* findDistributionFunction(std::string_view name) {
+    using enum DistributionFunction::Bounds;
+    static const DistributionFunction functions[] = {
+        {"$arandom", 0},
+        {"$rdist_uniform", 3, Increasing},
+        {"$rdist_normal", 3},
+        {"$rdist_exponential", 2, Positive},
+        {"$rdist_poisson", 2, Positive},
+        {"$rdist_chi_square", 2, Positive},
+        {"$rdist_t", 2, Positive},
+        {"$rdist_erlang", 3, Positive},
+    };
+    for (auto& function : functions) {
+        if (function.name == name)
+            return &function;
+    }
+    return nullptr;
 }
 
 class VamsBuiltin final : public SystemSubroutine {
@@ -381,6 +506,10 @@ private:
 const SystemSubroutine* findSystemName(std::string_view name, const ASTContext& context) {
     auto state = context.getCompilation().getVamsStateIfPresent();
     if (!context.flags.has(ASTFlags::Analog) && !(state && state->hasGlobals())) {
+        if (state && state->hasParamsets()) {
+            if (auto function = findDistributionFunction(name))
+                return function;
+        }
         auto instance = context.scope->getContainingInstance();
         if (!instance || !isConnectModule(instance->getDefinition()))
             return nullptr;
@@ -389,6 +518,9 @@ const SystemSubroutine* findSystemName(std::string_view name, const ASTContext& 
 }
 
 const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& context) {
+    if (auto function = findDistributionFunction(name))
+        return function;
+
     // Share the existing math implementations, including their constant evaluation.
     using Name = KnownSystemName;
     static constexpr std::pair<std::string_view, Name> mathAliases[] = {

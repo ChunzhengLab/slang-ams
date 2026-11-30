@@ -272,9 +272,9 @@ bool isParamsetLocalConstant(const Symbol& symbol, const ASTContext& context);
 bool checkParamsetDefparam(const ASTContext& context, const Symbol* target,
                            const syntax::NameSyntax& name);
 
-/// Reports unsupported Verilog-AMS statistical functions [6.4.1, 9.13.2].
-bool reportUnsupportedStatisticalCall(std::string_view name, SourceRange range,
-                                      const ASTContext& context);
+/// Reports unsupported Monte Carlo sampling in paramsets and their parameter expressions [6.4.1].
+bool reportUnsupportedParamsetStatistics(const ASTContext& context, SourceRange range,
+                                         bool hasMonteCarloQualifier);
 
 /// Serializes the selected paramset scope alongside the associated module instance.
 void serializeParamset(const InstanceBodySymbol& module, ASTSerializer& serializer);

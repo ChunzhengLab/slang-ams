@@ -143,3 +143,119 @@ TEST_CASE("VAMS table model argument checks and runtime evaluation") {
     };
     checkCounterexamples("", cases);
 }
+
+TEST_CASE("VAMS statistical functions bind in analog and digital processes") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module analog_user;
+    integer seed, random_word;
+    parameter integer initial_seed = 7;
+    real sample, bound;
+    analog begin
+        random_word = $arandom(seed);
+        sample = $rdist_normal(seed, 0, 1.0);
+        sample = $rdist_uniform(seed, -bound, bound);
+        sample = $rdist_exponential(initial_seed, 2.5);
+        sample = $rdist_poisson(-4, 3.0);
+    end
+endmodule
+module digital_user;
+    integer seed, sample;
+    real result, degrees;
+    initial begin
+        sample = $arandom;
+        sample = $arandom(seed);
+        sample = $arandom(19);
+        result = $rdist_chi_square(seed, degrees);
+        result = $rdist_t(seed, 3.0);
+        result = $rdist_erlang(seed, 2, 4.0);
+    end
+endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+
+    size_t arandomCalls = 0;
+    size_t distributionCalls = 0;
+    size_t inoutSeeds = 0;
+    auto visitor = makeVisitor([&](auto& self, const CallExpression& call) {
+        REQUIRE(call.isSystemCall());
+        if (call.getSubroutineName() == "$arandom") {
+            CHECK(call.type->isMatching(compilation.getIntType()));
+            CHECK(call.type->isSigned());
+            CHECK(call.type->getBitWidth() == 32);
+            arandomCalls++;
+        }
+        else {
+            CHECK(call.type->isMatching(compilation.getRealType()));
+            distributionCalls++;
+        }
+
+        if (call.hasOutputArgs()) {
+            REQUIRE(call.arguments().size() >= 1);
+            auto seed = call.arguments().front()->getSymbolReference();
+            REQUIRE(seed);
+            CHECK(seed->name == "seed");
+            inoutSeeds++;
+        }
+        self.visitDefault(call);
+    });
+    compilation.getRoot().find<InstanceSymbol>("analog_user").body.visit(visitor);
+    compilation.getRoot().find<InstanceSymbol>("digital_user").body.visit(visitor);
+    CHECK(arandomCalls == 4);
+    CHECK(distributionCalls == 7);
+    CHECK(inoutSeeds == 7);
+
+    // Pure SystemVerilog should still report these Verilog-AMS names as unknown.
+    auto codes = compileCodes(SyntaxTree::fromText(
+        "module sv; initial $display($arandom(), $rdist_normal(1, 0, 1)); endmodule"));
+    CHECK(std::ranges::count(codes, diag::UnknownSystemName) == 2);
+}
+
+TEST_CASE("VAMS statistical function argument checks and runtime evaluation") {
+    const Counterexample cases[] = {
+        {"9.13.1 $arandom accepts at most one runtime argument",
+         "module m; integer n; initial n = $arandom(1, 2); endmodule",
+         {diag::TooManyArguments}},
+        {"9.13.2 a distribution requires all of its inputs",
+         "module m; real n; analog n = $rdist_normal(1, 0.0); endmodule",
+         {diag::TooFewArguments}},
+        {"9.13.2 the seed must have an integral type",
+         "module m; real n; initial n = $rdist_t(1.5, 2.0); endmodule",
+         {diag::VamsDistributionSeed}},
+        {"9.13.1 a computed nonconstant value cannot be a seed",
+         "module m; integer n, seed; initial n = $arandom(seed + 1); endmodule",
+         {diag::VamsDistributionSeed}},
+        {"9.13.2 a net is not a seed variable",
+         "module m; real n; wire seed; initial n = $rdist_t(seed, 2); endmodule",
+         {diag::VamsDistributionSeed}},
+        {"9.13.2 a seed variable must be writable",
+         "`begin_keywords \"1800-2017\"\n"
+         "package seeds; const integer seed = 1; endpackage\n"
+         "`end_keywords\n"
+         "module m; real n; initial n = $rdist_t(seeds::seed, 2); endmodule",
+         {diag::AssignmentToConstVar}},
+        {"9.13.1 a Monte Carlo qualifier cannot be used as a seed",
+         "module m; integer n; initial n = $arandom(\"global\"); endmodule",
+         {diag::VamsDistributionSeed}},
+        {"9.13.2 distribution inputs other than the seed are numeric",
+         "module m; real n; analog n = $rdist_poisson(1, \"mean\"); endmodule",
+         {diag::BadSystemSubroutineArg}},
+        {"9.13.2 the lower uniform bound must be strictly smaller than the upper bound",
+         "module m; real n; analog n = $rdist_uniform(1, 4.0, 4); endmodule",
+         {diag::VamsDistributionBounds}},
+        {"9.13.2 the mean for the exponential distribution must be positive",
+         "module m; real n; initial n = $rdist_exponential(1, -0.25); endmodule",
+         {diag::ValueMustBePositive}},
+        {"9.13.2 both Erlang shape arguments must be positive",
+         "module m; real n; initial n = $rdist_erlang(1, 2, 0); endmodule",
+         {diag::ValueMustBePositive}},
+        {"9.13.2 a Monte Carlo qualifier is outside the runtime signature",
+         "module m; real n; initial n = $rdist_normal(1, 0, 1, \"instance\"); endmodule "
+         "paramset p m; endparamset",
+         {diag::TooManyArguments}},
+        {"9.13 runtime samples require a simulator",
+         "module m; localparam real n = $rdist_normal(1, 0, 1); endmodule",
+         {diag::SysFuncNotConst}},
+    };
+    checkCounterexamples("", cases);
+}
