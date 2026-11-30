@@ -84,6 +84,8 @@ namespace {
 using Assignments = flat_hash_map<std::string_view, const ExpressionSyntax*>;
 using CandidateScore = std::tuple<size_t, std::make_signed_t<size_t>, size_t>;
 
+constexpr auto paramsetStatistics = "statistical functions in parameter expressions"sv;
+
 struct Candidate {
     ParamsetSymbol* scope = nullptr;
     const DefinitionSymbol* module = nullptr;
@@ -365,13 +367,13 @@ private:
 
         auto diags = capture.finish();
         for (auto& diag : diags) {
-            if (diag.code == diag::VamsNotYetSupported && !diag.args.empty() &&
-                std::get_if<std::string>(&diag.args.front()) &&
-                std::get<std::string>(diag.args.front()) == "statistical functions") {
-                Candidate failure;
-                failure.failure.emplace(diag.code,
-                                        "statistical functions in parameter expressions"sv);
-                return failure;
+            if (diag.code == diag::VamsNotYetSupported && !diag.args.empty()) {
+                if (auto message = std::get_if<std::string>(&diag.args.front());
+                    message && *message == paramsetStatistics) {
+                    Candidate failure;
+                    failure.failure.emplace(diag.code, paramsetStatistics);
+                    return failure;
+                }
             }
         }
         if (!valid || std::ranges::any_of(diags, &Diagnostic::isError))
@@ -709,15 +711,16 @@ bool checkParamsetDefparam(const ASTContext& context, const Symbol* target,
     return true;
 }
 
-bool reportUnsupportedStatisticalCall(std::string_view name, SourceRange range,
-                                      const ASTContext& context) {
-    if (name != "$arandom"sv && !name.starts_with("$rdist_"sv))
-        return false;
-
+bool reportUnsupportedParamsetStatistics(const ASTContext& context, SourceRange range,
+                                         bool hasMonteCarloQualifier) {
     auto state = context.getCompilation().getVamsStateIfPresent();
-    if (context.flags.has(ASTFlags::Analog) || parentParamset(*context.scope) ||
-        (state && (state->hasGlobals() || state->hasParamsets()))) {
-        context.addDiag(diag::VamsNotYetSupported, range) << "statistical functions"sv;
+    // The example in 6.4.1 uses qualified local parameters in a companion module.
+    bool companionInitializer = hasMonteCarloQualifier && state && state->hasParamsets() &&
+                                context.flags.has(ASTFlags::StaticInitializer) &&
+                                !context.flags.has(ASTFlags::NonProceduralInitializer) &&
+                                !context.scope->isProceduralContext();
+    if (companionInitializer || parentParamset(*context.scope)) {
+        context.addDiag(diag::VamsNotYetSupported, range) << paramsetStatistics;
         return true;
     }
     return false;

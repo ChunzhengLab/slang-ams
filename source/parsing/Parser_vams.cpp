@@ -291,8 +291,12 @@ ExpressionSyntax* Parser::tryParseVamsSystemCall() {
         return nullptr;
 
     auto name = peek().valueText();
-    if (name == "$simparam"sv || name == "$table_model"sv)
+    if (name == "$simparam"sv || name == "$table_model"sv || name == "$arandom"sv ||
+        name == "$rdist_uniform"sv || name == "$rdist_normal"sv || name == "$rdist_exponential"sv ||
+        name == "$rdist_poisson"sv || name == "$rdist_chi_square"sv || name == "$rdist_t"sv ||
+        name == "$rdist_erlang"sv) {
         return &parseAnalogBuiltinCall();
+    }
 
     return nullptr;
 }

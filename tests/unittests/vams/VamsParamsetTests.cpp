@@ -275,6 +275,11 @@ TEST_CASE("VAMS statistical parameter expressions retain their unsupported diagn
          "paramset sample core; parameter real x = $rdist_normal(1, 0, 1); .p = x; endparamset "
          "module m; sample p(); endmodule",
          {diag::VamsNotYetSupported}},
+        {"6.4.1 sampling with $arandom in a paramset assignment remains unsupported",
+         "module core; parameter integer n = 0; endmodule "
+         "paramset p core; .n = $arandom(13, \"instance\"); endparamset "
+         "module top; p inst(); endmodule",
+         {diag::VamsNotYetSupported}},
     };
     checkCounterexamples("", cases);
 }
