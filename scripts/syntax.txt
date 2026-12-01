@@ -2528,7 +2528,7 @@ ParamsetOutputReference base=Expression
 token dot
 token name
 
-ParamSetAssignment
+ParamSetAssignment base=Statement
 token dot
 token name
 token equals

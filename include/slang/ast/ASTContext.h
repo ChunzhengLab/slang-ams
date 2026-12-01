@@ -231,8 +231,11 @@ enum class SLANG_EXPORT ASTFlags : uint64_t {
 
     /// Binding an analog initial block.
     AnalogInitial = 1ull << 52,
+
+    /// Binding an expression required to have a value during elaboration.
+    ElaborationConstant = 1ull << 53,
 };
-SLANG_BITMASK(ASTFlags, AnalogInitial)
+SLANG_BITMASK(ASTFlags, ElaborationConstant)
 
 /// Various flags that can be applied to a constant expression evaluation.
 enum class SLANG_EXPORT EvalFlags : uint8_t {

@@ -8,6 +8,7 @@
 #pragma once
 
 #include <optional>
+#include <span>
 
 #include "slang/util/FlatMap.h"
 #include "slang/util/LanguageVersion.h"
@@ -59,6 +60,12 @@ public:
     /// Returns true if the given keyword version is one of the Verilog-AMS
     /// keyword sets, which also enables Verilog-AMS lexical extensions.
     static bool isVamsKeywordVersion(KeywordVersion version);
+
+    /// Returns whether the name denotes an implicit Verilog-AMS module parameter [6.3.6].
+    static bool isVamsSystemParameter(std::string_view name);
+
+    /// Returns the names of the implicit Verilog-AMS module parameters [6.3.6].
+    static std::span<const std::string_view> getVamsSystemParameterNames();
 
 private:
     LexerFacts() = default;

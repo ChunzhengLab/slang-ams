@@ -25,6 +25,9 @@ StatementSyntax& Parser::parseStatement(bool allowEmpty, bool allowSuperNew) {
     }
 
     auto attributes = parseAttributes();
+    if (inParamset && peek(TokenKind::Dot))
+        return parseParamSetAssignment(label, attributes);
+
     switch (peek().kind) {
         case TokenKind::UniqueKeyword:
         case TokenKind::Unique0Keyword:
@@ -693,7 +696,7 @@ SyntaxList<SyntaxNode> Parser::parseBlockItems(TokenKind endKind, Token& end, bo
         else if (isVariableDeclaration()) {
             newNode = &parseVariableDeclaration(parseAttributes());
         }
-        else if (isPossibleStatement(kind)) {
+        else if (isPossibleStatement(kind) || (inParamset && kind == TokenKind::Dot)) {
             newNode = &parseStatement(/* allowEmpty */ true,
                                       /* allowSuperNew */ inConstructor && !sawStatement);
             if (newNode->kind == SyntaxKind::EmptyStatement &&

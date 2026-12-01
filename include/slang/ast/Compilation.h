@@ -303,6 +303,9 @@ struct SLANG_EXPORT HierarchyOverrideNode {
     /// The key is the syntax node representing the parameter.
     flat_hash_map<const syntax::SyntaxNode*, ParamOverride> paramOverrides;
 
+    /// Overrides for implicit parameters, which have no declaration syntax.
+    flat_hash_map<std::string_view, ParamOverride> namedParamOverrides;
+
     /// A map of child scopes that also contain overrides.
     flat_hash_map<OpaqueInstancePath::Entry, HierarchyOverrideNode> childNodes;
 

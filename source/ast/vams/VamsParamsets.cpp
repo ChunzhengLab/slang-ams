@@ -11,13 +11,18 @@
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
+#include "slang/ast/EvalContext.h"
 #include "slang/ast/expressions/MiscExpressions.h"
+#include "slang/ast/statements/ConditionalStatements.h"
+#include "slang/ast/statements/MiscStatements.h"
 #include "slang/ast/symbols/AttributeSymbol.h"
 #include "slang/ast/vams/ParamsetSymbol.h"
 #include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/DeclarationsDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
+#include "slang/parsing/LexerFacts.h"
 #include "slang/syntax/AllSyntax.h"
+#include "slang/syntax/SyntaxVisitor.h"
 #include "slang/util/ScopeGuard.h"
 
 namespace slang::ast {
@@ -94,6 +99,7 @@ struct Candidate {
     const ASTContext* assignmentContext = nullptr;
     std::optional<std::pair<DiagCode, std::string_view>> failure;
     bool invalidTarget = false;
+    Diagnostics assignmentDiags;
 };
 
 const ParamSetDeclarationSyntax& getDeclaration(const ParamsetSymbol& symbol) {
@@ -185,24 +191,28 @@ std::optional<size_t> countUnconnected(const DefinitionSymbol& module,
     return ports.size() - connected.size();
 }
 
+std::string_view canonicalParamsetParameterName(const ParamSetDeclarationSyntax& syntax,
+                                                std::string_view name) {
+    for (auto item : syntax.items) {
+        if (auto alias = item->as_if<AliasParamDeclarationSyntax>();
+            alias && alias->name.valueText() == name && !alias->target.isMissing()) {
+            return alias->target.valueText();
+        }
+    }
+    return name;
+}
+
 /// Resolve names and positional overrides before evaluating a candidate [6.4.2].
 std::optional<Assignments> matchOverrides(std::span<const ParameterBuilder::Decl> declarations,
                                           const Assignments& named,
                                           std::span<const ExpressionSyntax* const> ordered,
                                           const ParamSetDeclarationSyntax& syntax) {
-    auto canonical = [&](std::string_view name) {
-        for (auto item : syntax.items) {
-            if (auto alias = item->as_if<AliasParamDeclarationSyntax>();
-                alias && alias->name.valueText() == name) {
-                return alias->target.valueText();
-            }
-        }
-        return name;
-    };
-
     Assignments result;
     for (auto [name, expr] : named) {
-        auto target = canonical(name);
+        auto target = canonicalParamsetParameterName(syntax, name);
+        // Every candidate has the same implicit system parameters.
+        if (LexerFacts::isVamsSystemParameter(target))
+            continue;
         auto it = std::ranges::find(declarations, target, &ParameterBuilder::Decl::name);
         if (it == declarations.end() || it->isLocalParam || !result.emplace(target, expr).second)
             return std::nullopt;
@@ -236,17 +246,190 @@ bool isValueParameter(const ParameterDeclarationStatementSyntax& statement) {
     }
 }
 
-bool isSystemParameter(std::string_view name) {
-    return name == "$mfactor"sv || name == "$xposition"sv || name == "$yposition"sv ||
-           name == "$angle"sv || name == "$hflip"sv || name == "$vflip"sv;
+bool containsParamsetAssignment(const SyntaxNode& node) {
+    struct Finder : SyntaxVisitor<Finder> {
+        bool found = false;
+        void handle(const ParamSetAssignmentSyntax&) { found = true; }
+    } finder;
+    node.visit(finder);
+    return finder.found;
 }
 
-Assignments collectAssignments(const ParamsetSymbol& scope) {
-    Assignments result;
-    for (auto item : getDeclaration(scope).items) {
-        if (auto assignment = item->as_if<ParamSetAssignmentSyntax>())
-            result.emplace(assignment->name.valueText(), assignment->expr);
+const SyntaxNode* selectParamsetCaseBranch(const CaseStatementSyntax& syntax,
+                                           const ASTContext& context) {
+    if (syntax.matchesOrInside.kind == TokenKind::MatchesKeyword) {
+        context.addDiag(diag::VamsNotYetSupported, syntax.sourceRange())
+            << "paramset assignments in pattern case statements"sv;
+        return nullptr;
     }
+
+    SmallVector<const ExpressionSyntax*> expressions;
+    const SyntaxNode* fallback = nullptr;
+    for (auto item : syntax.items) {
+        if (auto arm = item->as_if<StandardCaseItemSyntax>()) {
+            for (auto expr : arm->expressions)
+                expressions.push_back(expr);
+        }
+        else if (auto defaultArm = item->as_if<DefaultCaseItemSyntax>(); defaultArm && !fallback) {
+            fallback = defaultArm->clause;
+        }
+    }
+
+    auto keyword = syntax.caseKeyword.kind;
+    bool inside = syntax.matchesOrInside.kind == TokenKind::InsideKeyword;
+    bool wildcard = keyword != TokenKind::CaseKeyword && !inside;
+    SmallVector<const Expression*> bound;
+    if (!Expression::bindMembershipExpressions(context, keyword, wildcard, inside,
+                                               !inside && !wildcard, !wildcard, *syntax.expr,
+                                               expressions, bound)) {
+        return nullptr;
+    }
+
+    auto condition = inside                               ? CaseStatementCondition::Inside
+                     : keyword == TokenKind::CaseXKeyword ? CaseStatementCondition::WildcardXOrZ
+                     : keyword == TokenKind::CaseZKeyword ? CaseStatementCondition::WildcardJustZ
+                                                          : CaseStatementCondition::Normal;
+    SmallVector<CaseStatement::ItemGroup> groups;
+    SmallVector<const SyntaxNode*> branches;
+    auto& comp = context.getCompilation();
+    auto remaining = std::span<const Expression* const>(bound).subspan(1);
+    for (auto item : syntax.items) {
+        if (auto arm = item->as_if<StandardCaseItemSyntax>()) {
+            size_t count = arm->expressions.size();
+            auto marker = comp.emplace<EmptyStatement>(arm->clause->sourceRange());
+            groups.push_back({remaining.first(count), marker});
+            branches.push_back(arm->clause);
+            remaining = remaining.subspan(count);
+        }
+    }
+    EmptyStatement defaultMarker(syntax.sourceRange());
+    CaseStatement selector(condition, UniquePriorityCheck::None, *bound.front(), groups,
+                           fallback ? &defaultMarker : nullptr, syntax.sourceRange());
+    EvalContext eval(context, EvalFlags::RequireConstant);
+    auto [selected, success] = selector.getKnownBranch(eval);
+    eval.reportAllDiags();
+    if (!success || !selected)
+        return nullptr;
+    if (selected == &defaultMarker)
+        return fallback;
+    auto index = std::ranges::find_if(groups,
+                                      [&](const auto& group) { return group.stmt == selected; });
+    return branches[size_t(index - groups.begin())];
+}
+
+// With a context, select assignments for elaboration. Without one, diagnose
+// possible repeat assignments in the declaration, keeping alternatives separate.
+class ParamsetAssignmentWalker {
+public:
+    ParamsetAssignmentWalker(const ParamsetSymbol& scope, const ASTContext* context) :
+        scope(scope), context(context) {}
+
+    void walkItems(const SyntaxList<SyntaxNode>& items) {
+        History history;
+        for (auto item : items)
+            walk(*item, history);
+    }
+
+    SmallVector<const ParamSetAssignmentSyntax*> selected;
+
+private:
+    using History = flat_hash_map<std::string_view, Token>;
+    const ParamsetSymbol& scope;
+    const ASTContext* context;
+
+    void walkAlternatives(std::span<const SyntaxNode* const> alternatives, History& history) {
+        History merged = history;
+        for (auto branch : alternatives) {
+            if (!branch)
+                continue;
+            auto path = history;
+            walk(*branch, path);
+            merged.insert(path.begin(), path.end());
+        }
+        history = std::move(merged);
+    }
+
+    void walk(const SyntaxNode& node, History& history) {
+        if (auto assignment = node.as_if<ParamSetAssignmentSyntax>()) {
+            auto name = assignment->name.valueText();
+            if (name.empty())
+                return;
+            if (context) {
+                selected.push_back(assignment);
+            }
+            else {
+                auto [earlier, first] = history.emplace(name, assignment->name);
+                if (!first) {
+                    auto& diag =
+                        scope.addDiag(diag::VamsParamsetReassignment, assignment->name.range())
+                        << name;
+                    diag.addNote(diag::NotePreviousUsage, earlier->second.range());
+                }
+            }
+        }
+        else if (auto block = node.as_if<BlockStatementSyntax>();
+                 block && node.kind == SyntaxKind::SequentialBlockStatement) {
+            for (auto item : block->items)
+                walk(*item, history);
+        }
+        else if (auto conditional = node.as_if<ConditionalStatementSyntax>()) {
+            const SyntaxNode* fallback = conditional->elseClause ? conditional->elseClause->clause
+                                                                 : nullptr;
+            if (!context) {
+                const SyntaxNode* branches[] = {conditional->statement, fallback};
+                walkAlternatives(branches, history);
+            }
+            else if (containsParamsetAssignment(node)) {
+                bool meets = true;
+                for (auto pred : conditional->predicate->conditions) {
+                    if (pred->matchesClause) {
+                        context->addDiag(diag::VamsNotYetSupported, pred->sourceRange())
+                            << "pattern matching in paramset assignment conditions"sv;
+                        return;
+                    }
+                    auto& expr = Expression::bind(*pred->expr, *context);
+                    if (expr.bad() || !context->requireBooleanConvertible(expr))
+                        return;
+                    auto value = context->eval(expr);
+                    if (!value)
+                        return;
+                    if (!value.isTrue()) {
+                        meets = false;
+                        break;
+                    }
+                }
+                if (auto branch = meets ? conditional->statement : fallback)
+                    walk(*branch, history);
+            }
+        }
+        else if (auto caseStmt = node.as_if<CaseStatementSyntax>()) {
+            if (!context) {
+                SmallVector<const SyntaxNode*> branches;
+                for (auto arm : caseStmt->items) {
+                    if (auto item = arm->as_if<StandardCaseItemSyntax>())
+                        branches.push_back(item->clause);
+                    else if (auto fallback = arm->as_if<DefaultCaseItemSyntax>())
+                        branches.push_back(fallback->clause);
+                }
+                walkAlternatives(branches, history);
+            }
+            else if (containsParamsetAssignment(node)) {
+                if (auto branch = selectParamsetCaseBranch(*caseStmt, *context))
+                    walk(*branch, history);
+            }
+        }
+        else if (context && StatementSyntax::isKind(node.kind) &&
+                 containsParamsetAssignment(node)) {
+            context->addDiag(diag::VamsNotYetSupported, node.sourceRange())
+                << "paramset assignments in this statement"sv;
+        }
+    }
+};
+
+Assignments collectAssignments(std::span<const ParamSetAssignmentSyntax* const> selected) {
+    Assignments result;
+    for (auto assignment : selected)
+        result.insert_or_assign(assignment->name.valueText(), assignment->expr);
     return result;
 }
 
@@ -287,6 +470,8 @@ public:
             if (!candidate.scope) {
                 if (!failure.failure)
                     failure.failure = candidate.failure;
+                if (failure.assignmentDiags.empty())
+                    failure.assignmentDiags = std::move(candidate.assignmentDiags);
                 failure.invalidTarget |= candidate.invalidTarget;
                 continue;
             }
@@ -381,9 +566,14 @@ private:
 
         auto targetName = syntax.moduleName.valueText();
         auto target = comp.tryGetDefinition(targetName, lexicalScope).definition;
-        auto context = comp.emplace<ASTContext>(*scope, LookupLocation::max,
-                                                ASTFlags::NonProcedural);
-        auto assignments = collectAssignments(*scope);
+        auto context = comp.emplace<ASTContext>(
+            *scope, LookupLocation::max, ASTFlags::NonProcedural | ASTFlags::ElaborationConstant);
+        Compilation::DiagnosticCapture assignmentCapture(comp);
+        ParamsetAssignmentWalker walker(*scope, context);
+        walker.walkItems(syntax.items);
+        scope->selectedAssignments = walker.selected.copy(comp);
+        auto assignmentDiags = assignmentCapture.finish();
+        auto assignments = collectAssignments(scope->selectedAssignments);
         const DefinitionSymbol* module;
         const ASTContext* assignmentContext = context;
         if (target && target->kind == SymbolKind::Definition &&
@@ -395,13 +585,16 @@ private:
             auto guard = ScopeGuard([&] { active.pop_back(); });
             Assignments innerOverrides;
             for (auto [paramName, expr] : assignments) {
-                if (!isSystemParameter(paramName))
+                if (!LexerFacts::isVamsSystemParameter(paramName))
                     innerOverrides.emplace(paramName, expr);
             }
 
             auto next = choose(targetName, innerOverrides, {}, *context);
-            if (!next.scope)
+            assignmentDiags.append_range(next.assignmentDiags);
+            if (!next.scope) {
+                next.assignmentDiags = std::move(assignmentDiags);
                 return next;
+            }
             module = next.module;
             scope->associatedParamset = next.scope;
             assignments = std::move(next.assignments);
@@ -423,7 +616,8 @@ private:
                 std::move(assignments),
                 assignmentContext,
                 {},
-                false};
+                false,
+                std::move(assignmentDiags)};
     }
 };
 
@@ -445,6 +639,9 @@ const Expression& bindAssignment(const ExpressionSyntax& expr, const ASTContext&
 } // namespace
 
 void declareParamset(Scope& scope, const ParamSetDeclarationSyntax& syntax) {
+    if (syntax.name.valueText().empty())
+        return;
+
     auto& comp = scope.getCompilation();
     auto symbol = comp.emplace<ParamsetSymbol>(comp, syntax.name.valueText(),
                                                syntax.name.location(), nullptr);
@@ -458,18 +655,13 @@ void diagnose(const ParamsetSymbol& symbol) {
     if (symbol.declaration)
         return;
 
-    SmallSet<std::string_view, 8> assigned;
     for (auto item : getDeclaration(symbol).items) {
         if (auto param = item->as_if<ParameterDeclarationStatementSyntax>();
             param && !isValueParameter(*param)) {
             symbol.addDiag(diag::InvalidParamsetDeclaration, param->sourceRange());
         }
-        if (auto assignment = item->as_if<ParamSetAssignmentSyntax>();
-            assignment && !assigned.insert(assignment->name.valueText()).second) {
-            symbol.addDiag(diag::DuplicateParamAssignment, assignment->name.range())
-                << assignment->name.valueText();
-        }
     }
+    ParamsetAssignmentWalker(symbol, nullptr).walkItems(getDeclaration(symbol).items);
 
     auto name = getDeclaration(symbol).moduleName;
     if (name.valueText().empty())
@@ -499,6 +691,8 @@ static ParamsetBinding selectParamset(const HierarchyInstantiationSyntax& syntax
             }
             else {
                 auto& arg = param->as<NamedParamAssignmentSyntax>();
+                if (arg.name.valueText().empty())
+                    return {};
                 if (!named.emplace(arg.name.valueText(), arg.expr).second) {
                     context.addDiag(diag::DuplicateParamAssignment, arg.name.range())
                         << arg.name.valueText();
@@ -515,6 +709,7 @@ static ParamsetBinding selectParamset(const HierarchyInstantiationSyntax& syntax
 
     Selection selector(context, instance);
     auto result = selector.choose(name, named, ordered, context);
+    context.getCompilation().addDiagnostics(result.assignmentDiags);
     if (!result.scope) {
         if (result.failure) {
             auto [code, targetName] = *result.failure;
@@ -530,6 +725,27 @@ static ParamsetBinding selectParamset(const HierarchyInstantiationSyntax& syntax
     binding.module = result.module;
     binding.scope = result.scope;
     binding.context = result.assignmentContext;
+    if (syntax.parameters) {
+        SmallMap<std::string_view, Token, 8> systemParameters;
+        for (auto param : syntax.parameters->parameters) {
+            auto arg = param->as_if<NamedParamAssignmentSyntax>();
+            if (!arg)
+                continue;
+            auto canonical = canonicalParamsetParameterName(getDeclaration(*result.scope),
+                                                            arg->name.valueText());
+            if (!LexerFacts::isVamsSystemParameter(canonical))
+                continue;
+            auto [it, added] = systemParameters.emplace(canonical, arg->name);
+            if (added) {
+                binding.systemParameterAssignments.emplace_back(canonical, arg);
+            }
+            else {
+                auto& diag = context.addDiag(diag::DuplicateParamAssignment, arg->name.range())
+                             << canonical;
+                diag.addNote(diag::NotePreviousUsage, it->second.range());
+            }
+        }
+    }
     for (auto [target, expr] : result.assignments) {
         auto canonical = canonicalParameterName(result.module, target);
         const auto& params = result.module->parameters;
@@ -560,6 +776,8 @@ bool applyParamsetBinding(ParameterBuilder& builder, const ParamsetBinding* bind
 
     for (auto [name, expr] : binding->assignments)
         builder.addAssignment(name, *expr);
+    for (auto [name, syntax] : binding->systemParameterAssignments)
+        builder.addSystemParameterAssignment(name, *syntax);
     builder.setInstanceContext(*binding->context);
     builder.setParamset(*binding->scope);
     return true;
@@ -590,6 +808,7 @@ ParamsetSymbol* cloneParamset(const ParamsetSymbol* selected) {
         copy->addMember(*param);
     }
     addLocalMembers(*copy);
+    copy->selectedAssignments = selected->selectedAssignments;
     copy->associatedParamset = cloneParamset(selected->associatedParamset);
     return copy;
 }
@@ -621,35 +840,55 @@ void finalizeParamset(const InstanceBodySymbol& module) {
 
         auto& syntax = getDeclaration(*scope);
         SmallVector<SyntaxNode*> statements;
-        ASTContext constantContext(*scope, LookupLocation::max, ASTFlags::NonProcedural);
+        ASTContext constantContext(*scope, LookupLocation::max,
+                                   ASTFlags::NonProcedural | ASTFlags::ElaborationConstant);
         SmallVector<std::pair<std::string_view, const Expression*>> systemParameters;
+        SmallMap<std::string_view, Token, 8> assignedSystemParameters;
+        for (auto assignment : scope->selectedAssignments) {
+            auto name = assignment->name.valueText();
+            auto canonical = scope->associatedParamset
+                                 ? canonicalParamsetParameterName(
+                                       getDeclaration(*scope->associatedParamset), name)
+                                 : canonicalParameterName(&module.getDefinition(), name);
+            if (LexerFacts::isVamsSystemParameter(canonical)) {
+                auto [it, added] = assignedSystemParameters.emplace(canonical, assignment->name);
+                if (!added && it->second.valueText() != name) {
+                    auto& diag =
+                        scope->addDiag(diag::DuplicateParamAssignment, assignment->name.range())
+                        << canonical;
+                    diag.addNote(diag::NotePreviousUsage, it->second.range());
+                    continue;
+                }
+                auto& expr = bindSystemParameterOverride(canonical, *assignment->expr,
+                                                         constantContext);
+                if (expr.bad() || !expr.getConstant() || !*expr.getConstant())
+                    continue;
+                auto old = std::ranges::find_if(systemParameters, [canonical](const auto& entry) {
+                    return entry.first == canonical;
+                });
+                if (old == systemParameters.end())
+                    systemParameters.emplace_back(canonical, &expr);
+                else
+                    old->second = &expr;
+            }
+            else if (!scope->associatedParamset) {
+                auto target = module.find(canonical);
+                if (auto parameter = target ? target->as_if<ParameterSymbol>() : nullptr;
+                    parameter && !parameter->isLocalParam()) {
+                    // Already assigned by ParameterBuilder.
+                }
+                else if (auto output = outputs.find(name); output != outputs.end()) {
+                    output->second.assignment = &bindAssignment(*assignment->expr, constantContext);
+                }
+                else {
+                    scope->addDiag(diag::UnknownParamsetAssignment, assignment->name.range())
+                        << name;
+                }
+            }
+        }
         for (auto item : syntax.items) {
-            if (auto assignment = item->as_if<ParamSetAssignmentSyntax>()) {
-                auto name = assignment->name.valueText();
-                if (isSystemParameter(name)) {
-                    systemParameters.emplace_back(name, &bindAssignment(*assignment->expr,
-                                                                        constantContext));
-                }
-                else if (!scope->associatedParamset) {
-                    auto canonical = canonicalParameterName(&module.getDefinition(), name);
-                    auto target = module.find(canonical);
-                    if (auto parameter = target ? target->as_if<ParameterSymbol>() : nullptr;
-                        parameter && !parameter->isLocalParam()) {
-                        // Already assigned by ParameterBuilder.
-                    }
-                    else if (auto output = outputs.find(name); output != outputs.end()) {
-                        output->second.assignment = &bindAssignment(*assignment->expr,
-                                                                    constantContext);
-                    }
-                    else {
-                        scope->addDiag(diag::UnknownParamsetAssignment, assignment->name.range())
-                            << name;
-                    }
-                }
-            }
-            else if (StatementSyntax::isKind(item->kind)) {
+            if (item->kind != SyntaxKind::ParamSetAssignment && StatementSyntax::isKind(item->kind))
                 statements.push_back(item);
-            }
         }
 
         SyntaxList<SyntaxNode> items(comp, statements);
@@ -704,7 +943,7 @@ bool checkParamsetDefparam(const ASTContext& context, const Symbol* target,
                 body = &instance->body;
         }
     }
-    if (body && body->paramset) {
+    if (body && body->paramset && (!target || implicitSystemParameterName(*target).empty())) {
         context.addDiag(diag::VamsNotYetSupported, range) << "defparam overrides of paramsets"sv;
         return false;
     }
@@ -740,7 +979,9 @@ Expression& bindParamsetOutput(const ParamsetOutputReferenceSyntax& syntax,
                 return *comp.emplace<NamedValueExpression>(*output.variable, syntax.sourceRange());
         }
     }
-    context.addDiag(diag::UnknownParamsetOutput, syntax.name.range()) << syntax.name.valueText();
+    if (!syntax.name.valueText().empty())
+        context.addDiag(diag::UnknownParamsetOutput, syntax.name.range())
+            << syntax.name.valueText();
     return *comp.emplace<InvalidExpression>(nullptr, comp.getErrorType());
 }
 

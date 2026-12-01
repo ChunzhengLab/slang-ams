@@ -141,7 +141,7 @@ const NetSymbol* getTerminalNet(const Scope& scope, const Expression& expr) {
 
 const DisciplineSymbol* getTerminalDiscipline(const Scope& scope, const NetSymbol& net,
                                               SourceRange range) {
-    if (!net.discipline)
+    if (!net.discipline && !net.name.empty())
         scope.addDiag(diag::BranchTerminalWithoutDiscipline, range) << net.name;
     return net.discipline;
 }
@@ -202,8 +202,10 @@ NatureSymbol& NatureSymbol::fromSyntax(const Scope& scope, const NatureDeclarati
     nature->setAttributes(scope, syntax.attributes);
 
     SmallVector<NatureAttribute> attributes;
-    for (auto item : syntax.items)
-        attributes.emplace_back(*nature, *item);
+    for (auto item : syntax.items) {
+        if (!item->name.valueText().empty())
+            attributes.emplace_back(*nature, *item);
+    }
     nature->attributes = attributes.copy(comp);
     return *nature;
 }
@@ -232,6 +234,8 @@ void NatureSymbol::resolveParent() const {
     // The parent must be declared before the derived nature [3.6.1.1].
     auto& scope = *getParentScope();
     auto parentName = clause->name;
+    if (parentName.valueText().empty())
+        return;
     auto found = Lookup::unqualifiedAt(scope, parentName.valueText(), LookupLocation::before(*this),
                                        parentName.range());
     if (!found)
@@ -403,8 +407,10 @@ DisciplineSymbol& DisciplineSymbol::fromSyntax(const Scope& scope,
                 break;
             case SyntaxKind::NatureAttributeOverride: {
                 auto& overrideSyntax = item->as<NatureAttributeOverrideSyntax>();
-                overrides[size_t(toPotentialOrFlow(overrideSyntax.potentialOrFlow))].emplace_back(
-                    *discipline, *overrideSyntax.attribute);
+                if (!overrideSyntax.attribute->name.valueText().empty()) {
+                    overrides[size_t(toPotentialOrFlow(overrideSyntax.potentialOrFlow))]
+                        .emplace_back(*discipline, *overrideSyntax.attribute);
+                }
                 break;
             }
             default:
@@ -424,6 +430,8 @@ const NatureSymbol* DisciplineSymbol::getNature(PotentialOrFlow which) const {
         if (binding.syntax) {
             auto& scope = *getParentScope();
             auto natureName = binding.syntax->nature;
+            if (natureName.valueText().empty())
+                return nullptr;
             if (auto found = Lookup::unqualifiedAt(scope, natureName.valueText(),
                                                    LookupLocation::max, natureName.range())) {
                 binding.nature = found->as_if<NatureSymbol>();
@@ -682,7 +690,7 @@ void BranchSymbol::serializeTo(ASTSerializer& serializer) const {
 namespace {
 
 const DisciplineSymbol* findDiscipline(const Scope& scope, Token name) {
-    if (name.isMissing())
+    if (name.valueText().empty())
         return nullptr;
 
     auto found = Lookup::unqualifiedAt(scope, name.valueText(), LookupLocation::max, name.range());
@@ -816,7 +824,7 @@ void checkConnectParameters(const Scope& scope, const DefinitionSymbol& module,
 ConnectInsertionRule resolveInsertion(const Scope& scope, const ConnectInsertionSyntax& syntax) {
     ConnectInsertionRule rule{&syntax};
     auto name = syntax.moduleName;
-    if (name.isMissing())
+    if (name.valueText().empty())
         return rule;
 
     // An unknown name is ignored like an unknown module when the user asks for

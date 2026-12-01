@@ -3267,6 +3267,11 @@ module parent;
 endmodule
 ```
 
+-Wvams-paramset-reassignment
+A Verilog-AMS paramset assigns the same target more than once on a possible
+execution path. The last assignment on the selected path supplies the value.
+Assignments in separate alternatives of one conditional do not trigger this warning.
+
 -Wunknown-warning-option
 <ignored>
 

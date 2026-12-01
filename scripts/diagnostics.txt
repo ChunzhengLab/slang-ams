@@ -1443,6 +1443,9 @@ error VamsTableData "$table_model requires numeric inputs followed by a table fi
 error VamsTableControl "invalid $table_model control string"
 error VamsDistributionSeed "random seed must be a writable integral variable or an integer constant"
 error VamsDistributionBounds "$rdist_uniform start value must be smaller than its end value"
+error InvalidVamsSystemParameterValue "value for hierarchical system parameter '{}' must be {}"
+warning vams-paramset-reassignment VamsParamsetReassignment "paramset assigns '{}' more than once on the same path"
+error DuplicateAnalogArgumentDirection "direction for analog function argument '{}' is already declared"
 
 group default = { real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
                   unconnected-output-port unconnected-inout-port null-port
@@ -1475,7 +1478,7 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   tautological-negation-compare nonstandard-instance-array-query
                   missing-global-clocking qualified-pure-virtual-call const-reassign
                   automatic-class-property nonprocedural-assign undef-vams-macro
-                  vams-port-direction vams-port-range }
+                  vams-port-direction vams-port-range vams-paramset-reassignment }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const

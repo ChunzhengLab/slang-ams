@@ -16,6 +16,7 @@
 #include "slang/ast/expressions/AssignmentExpressions.h"
 #include "slang/ast/expressions/LiteralExpressions.h"
 #include "slang/ast/expressions/MiscExpressions.h"
+#include "slang/ast/expressions/Operator.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
@@ -25,6 +26,7 @@
 #include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/NumericDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
+#include "slang/parsing/LexerFacts.h"
 #include "slang/syntax/AllSyntax.h"
 
 namespace slang::ast::vams {
@@ -85,11 +87,42 @@ const PortSymbol* boundPort(const Expression& expr, const Scope& scope) {
     if (!instance || !symbol)
         return nullptr;
 
+    if (auto port = symbol->as_if<PortSymbol>())
+        return port->getParentScope() == instance ? port : nullptr;
+
     for (auto member : instance->getPortList()) {
         if (auto port = member->as_if<PortSymbol>(); port && port->internalSymbol == symbol)
             return port;
     }
     return nullptr;
+}
+
+bool isLocalBindingParameter(const Expression& expr, const Scope& scope) {
+    auto symbol = expr.getSymbolReference();
+    if (!symbol || symbol->kind != SymbolKind::Parameter || expr.kind != ExpressionKind::NamedValue)
+        return false;
+
+    for (auto current = &scope; current; current = current->asSymbol().getParentScope()) {
+        auto kind = current->asSymbol().kind;
+        if (kind == SymbolKind::InstanceBody || kind == SymbolKind::Paramset)
+            return symbol->getParentScope() == current;
+    }
+    return false;
+}
+
+bool isParameterGiven(const ParameterSymbol& parameter) {
+    if (parameter.isOverridden())
+        return true;
+
+    // Typed parameters can have an evaluated defparam value in the override tree
+    // without a replacement initializer on the parameter symbol.
+    auto body = parameter.getParentScope()->asSymbol().as_if<InstanceBodySymbol>();
+    if (body && body->hierarchyOverrideNode) {
+        const auto& overrides = body->hierarchyOverrideNode->paramOverrides;
+        auto override = overrides.find(parameter.getSyntax());
+        return override != overrides.end() && override->second.defparam;
+    }
+    return false;
 }
 
 bool isNumericVector(const Type& type) {
@@ -282,6 +315,19 @@ public:
                                    const ExpressionSyntax& syntax, const Args&) const final {
         auto& comp = context.getCompilation();
         auto kind = argumentKind(index);
+        if (kind == Port && syntax.kind == SyntaxKind::IdentifierName) {
+            auto identifier = syntax.as<IdentifierNameSyntax>().identifier;
+            if (auto instance = context.scope->getContainingInstance()) {
+                auto port = instance->findPort(identifier.valueText());
+                if (port && port->kind == SymbolKind::Port) {
+                    // Only the presence of a connection is needed, even when this
+                    // query is used to determine the port's type or width.
+                    return *comp.emplace<ArbitrarySymbolExpression>(*context.scope, *port,
+                                                                    comp.getVoidType(), nullptr,
+                                                                    syntax.sourceRange());
+                }
+            }
+        }
         // These arguments name a nature, a function, or the net of a port rather
         // than compute a value.
         if (auto symbolKind = namedSymbolKind(kind);
@@ -320,7 +366,9 @@ public:
 
         const bool analog = context.flags.has(ASTFlags::Analog);
         const bool analogStepEvent = name == "initial_step" || name == "final_step";
-        if (!analog && usage != Math && usage != KernelQuery &&
+        const bool elaborationQuery = usage == BindingQuery &&
+                                      context.flags.has(ASTFlags::ElaborationConstant);
+        if (!analog && !elaborationQuery && usage != Math && usage != KernelQuery &&
             (usage != Event || analogStepEvent)) {
             reportRestricted(context, range, "analog builtins"sv);
             return comp.getErrorType();
@@ -355,8 +403,14 @@ public:
         }
         if (usage == Task)
             return comp.getVoidType();
-        if (usage == BindingQuery || name == "analysis")
+        if (usage == BindingQuery) {
+            context.scope->noteInstanceDependent();
             return comp.getIntType();
+        }
+        if (name == "analysis")
+            return comp.getIntType();
+        if (usage == Math)
+            return mathResultType(comp, args);
         if (name == "$simparam$str")
             return comp.getStringType();
         return comp.getRealType();
@@ -367,7 +421,7 @@ public:
         if (signature.usage == BindingQuery) {
             bool bound;
             if (name == "$param_given") {
-                bound = args[0]->getSymbolReference()->as<ParameterSymbol>().isOverridden();
+                bound = isParameterGiven(args[0]->getSymbolReference()->as<ParameterSymbol>());
             }
             else {
                 auto port = boundPort(*args[0], *call.scope);
@@ -375,7 +429,7 @@ public:
                 auto connection = port && body && body->parentInstance
                                       ? body->parentInstance->getPortConnection(*port)
                                       : nullptr;
-                bound = connection && connection->getExpression();
+                bound = connection && connection->hasExplicitConnection();
             }
             return SVInt(32, uint64_t(bound), true);
         }
@@ -389,25 +443,61 @@ public:
             return nullptr;
         }
 
-        auto arg = args[0]->eval(context).convertToReal();
+        auto arg = args[0]->eval(context);
         if (!arg)
             return nullptr;
-        auto value = arg.real();
-        if (name == "abs")
+        auto op = mathName();
+        auto& type = mathResultType(call.scope->getCompilation(), args);
+        if (type.isIntegral()) {
+            auto lhs = type.coerceValue(arg).integer();
+            if (op == "abs") {
+                if (!lhs.isSigned())
+                    return lhs;
+                auto zero = SVInt(lhs.getBitWidth(), 0, true);
+                return SVInt::conditional(SVInt(lhs > zero), lhs, -lhs);
+            }
+            auto rhs = args[1]->eval(context);
+            if (!rhs)
+                return nullptr;
+            auto converted = type.coerceValue(rhs).integer();
+            auto condition = op == "min" ? lhs < converted : lhs > converted;
+            return SVInt::conditional(SVInt(condition), lhs, converted);
+        }
+
+        auto value = arg.convertToReal().real();
+        if (op == "abs")
             return real_t(std::abs(value));
-        if (name == "ln1p")
+        if (op == "ln1p")
             return real_t(std::log1p(value));
-        if (name == "expm1")
+        if (op == "expm1")
             return real_t(std::expm1(value));
 
         auto rhs = args[1]->eval(context).convertToReal();
         if (!rhs)
             return nullptr;
-        return real_t(name == "min" ? std::min(value, rhs.real()) : std::max(value, rhs.real()));
+        return real_t(op == "min" ? (value < rhs.real() ? value : rhs.real())
+                                  : (value > rhs.real() ? value : rhs.real()));
     }
 
 private:
     Signature signature;
+
+    std::string_view mathName() const {
+        std::string_view spelling = name;
+        return spelling.starts_with('$') ? spelling.substr(1) : spelling;
+    }
+
+    const Type& mathResultType(Compilation& comp, Args args) const {
+        auto op = mathName();
+        auto left = args.front()->type;
+        if (left->isIntegral()) {
+            if (op == "abs")
+                return *left;
+            if ((op == "min" || op == "max") && args[1]->type->isIntegral())
+                return *OpInfo::binaryType(comp, left, args[1]->type, false);
+        }
+        return comp.getRealType();
+    }
 
     ArgumentKind argumentKind(size_t index) const {
         if (index < signature.kinds.size() && signature.kinds[index] != Unspecified)
@@ -490,8 +580,7 @@ private:
                 return arg.type->isString() || arg.isImplicitString() ||
                        (symbol && symbol->kind == SymbolKind::Subroutine);
             case Parameter:
-                return symbol && symbol->kind == SymbolKind::Parameter &&
-                       symbol->getParentScope() == scope.getContainingInstance();
+                return isLocalBindingParameter(arg, scope);
             case Port:
                 return boundPort(arg, scope) != nullptr;
             case Any:
@@ -540,6 +629,11 @@ const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& con
         VamsBuiltin({"max", Math, 2, 2}),
         VamsBuiltin({"expm1", Math, 1, 1}),
         VamsBuiltin({"ln1p", Math, 1, 1}),
+        VamsBuiltin({"$abs", Math, 1, 1}),
+        VamsBuiltin({"$min", Math, 2, 2}),
+        VamsBuiltin({"$max", Math, 2, 2}),
+        VamsBuiltin({"$expm1", Math, 1, 1}),
+        VamsBuiltin({"$ln1p", Math, 1, 1}),
         VamsBuiltin({"ddt", Operator, 1, 2, {Numeric, Tolerance}}),
         VamsBuiltin({"ddx", Operator, 2, 2, {Numeric, PotentialAccess}}),
         VamsBuiltin({"idt", Operator, 1, 4, {Numeric, Numeric, Integer, Tolerance}, Numeric, true}),
@@ -590,12 +684,6 @@ const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& con
         VamsBuiltin({"$simprobe", Runtime, 2, 3, {String, String, Numeric}}),
         VamsBuiltin({"$param_given", BindingQuery, 1, 1, {Parameter}}),
         VamsBuiltin({"$port_connected", BindingQuery, 1, 1, {Port}}),
-        VamsBuiltin({"$mfactor", KernelQuery, 0, 0}),
-        VamsBuiltin({"$xposition", KernelQuery, 0, 0}),
-        VamsBuiltin({"$yposition", KernelQuery, 0, 0}),
-        VamsBuiltin({"$angle", KernelQuery, 0, 0}),
-        VamsBuiltin({"$hflip", KernelQuery, 0, 0}),
-        VamsBuiltin({"$vflip", KernelQuery, 0, 0}),
         VamsBuiltin({"$limit", Operator, 1, Variadic, {BranchAccess, LimitingFunction}}),
         VamsBuiltin({"$discontinuity", Task, 0, 1, {Integer}}),
         VamsBuiltin({"$bound_step", Task, 1, 1}),
@@ -606,6 +694,20 @@ const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& con
     for (auto& builtin : builtins) {
         if (name == builtin.name)
             return &builtin;
+    }
+
+    static const auto systemParameters = [] {
+        auto names = LexerFacts::getVamsSystemParameterNames();
+        std::vector<std::unique_ptr<const VamsBuiltin>> functions;
+        functions.reserve(names.size());
+        for (auto parameter : names)
+            functions.push_back(
+                std::make_unique<const VamsBuiltin>(Signature{parameter, KernelQuery, 0, 0}));
+        return functions;
+    }();
+    for (auto& parameter : systemParameters) {
+        if (name == parameter->name)
+            return parameter.get();
     }
     return findConnectBuiltin(name);
 }

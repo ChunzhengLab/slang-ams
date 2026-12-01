@@ -20,6 +20,7 @@ namespace slang::ast {
 
 class Compilation;
 class DisciplineSymbol;
+class InstanceBodySymbol;
 class InstanceSymbol;
 class NatureSymbol;
 class ParamsetSymbol;
@@ -32,6 +33,7 @@ class VariableSymbol;
 namespace slang::ast::vams {
 
 class WrealConnections;
+struct SystemParameterAssignments;
 
 /// The Verilog-AMS declarations and analyses that span a whole compilation
 /// rather than one scope. The compilation owns one; see Compilation::getVamsState.
@@ -62,6 +64,11 @@ public:
 
     /// True once any paramset has been declared.
     bool hasParamsets() const { return !paramsets.empty(); }
+
+    SystemParameterAssignments* findSystemParameterAssignments(
+        const InstanceBodySymbol& body) const;
+    void addSystemParameterAssignments(const InstanceBodySymbol& body,
+                                       SystemParameterAssignments& assignments);
 
     /// The discipline that a separate discipline declaration gives a variable,
     /// such as `reg r; ddiscrete r;` [3.6], or nullptr if none did.
@@ -99,6 +106,8 @@ private:
     flat_hash_map<std::string_view, const Symbol*> globals;
     flat_hash_map<std::string_view, const NatureSymbol*> accessNatures;
     flat_hash_map<std::string_view, SmallVector<const ParamsetSymbol*>> paramsets;
+    flat_hash_map<const InstanceBodySymbol*, SystemParameterAssignments*>
+        systemParameterAssignments;
     flat_hash_map<const VariableSymbol*, const DisciplineSymbol*> variableDisciplines;
     std::unique_ptr<DisciplineResolution> resolution;
     ResolutionMode resolutionMode = ResolutionMode::Basic;

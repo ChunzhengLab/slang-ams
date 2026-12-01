@@ -36,6 +36,7 @@ void ParameterBuilder::setAssignments(const ParameterValueAssignmentSyntax& synt
     // syntax list is empty, we set all params back to their defaults.
     if (isFromConfig && syntax.parameters.empty()) {
         assignments.clear();
+        systemParameterAssignments.clear();
         return;
     }
 
@@ -123,6 +124,10 @@ void ParameterBuilder::setAssignments(const ParameterValueAssignmentSyntax& synt
             // We marked all the args that we used, so anything left over is a param assignment
             // for a non-existent parameter.
             auto [argSyntax, used] = pair.second;
+            if (!used && vams::acceptsSystemParameter(definition, pair.first)) {
+                addSystemParameterAssignment(pair.first, *argSyntax, isFromConfig);
+                used = true;
+            }
             if (!used) {
                 auto& diag = scope.addDiag(diag::ParameterDoesNotExist, argSyntax->name.location());
                 diag << argSyntax->name.valueText();

@@ -339,9 +339,14 @@ endparamset
     CHECK(diagCodes(*tree) == std::vector<DiagCode>{diag::ExpectedParamSetItem});
     CHECK(onlyMember<ParamSetDeclarationSyntax>(*tree).items.size() == 2);
 
-    // .param = value is a paramset statement, not an analog statement [A.1.9].
-    tree = parseVams("paramset p m; real v; if (v > 0) .x = v; endparamset");
-    CHECK(!tree->diagnostics().empty());
+    // A paramset conditional keeps each assignment as a separate syntax node.
+    tree = parseVams("paramset p m; parameter v = 0; if (v) .x = 1; else .x = 2; endparamset");
+    CHECK(tree->diagnostics().empty());
+    auto& conditional =
+        onlyMember<ParamSetDeclarationSyntax>(*tree).items[1]->as<ConditionalStatementSyntax>();
+    CHECK(conditional.statement->kind == SyntaxKind::ParamSetAssignment);
+    REQUIRE(conditional.elseClause);
+    CHECK(conditional.elseClause->clause->kind == SyntaxKind::ParamSetAssignment);
 
     // A missing endparamset stops at the next description.
     tree = parseVams("paramset p m; .x = 1;\nmodule m; endmodule");

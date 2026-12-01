@@ -5,6 +5,8 @@
 // SPDX-FileCopyrightText: Michael Popoloski
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
+#include "vams/VamsElaboration.h"
+
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
 #include "slang/diagnostics/CompilationDiags.h"
@@ -554,6 +556,7 @@ void Compilation::resolveDefParamsAndBinds() {
     struct OverrideEntry {
         OpaqueInstancePath path;
         const SyntaxNode* targetSyntax = nullptr;
+        std::string_view implicitName;
         const SyntaxNode* defparamSyntax = nullptr;
         ConstantValue value;
         std::string pathStr;
@@ -567,6 +570,11 @@ void Compilation::resolveDefParamsAndBinds() {
         BindDirectiveInfo info;
     };
     SmallVector<BindEntry> binds;
+
+    auto getTargetSyntax = [](const Symbol& target, std::string_view implicitName) {
+        return implicitName.empty() ? target.getSyntax()
+                                    : target.getParentScope()->asSymbol().getSyntax();
+    };
 
     auto getActiveTargetedBinds = [&] {
         ActiveTargetedBinds result;
@@ -597,28 +605,42 @@ void Compilation::resolveDefParamsAndBinds() {
             HierarchyOverrideNode::ParamOverride newOverride{entry.value, nullptr,
                                                              entry.defparamSyntax,
                                                              entry.isImplicitString};
-            auto [it, inserted] = node->paramOverrides.emplace(entry.targetSyntax, newOverride);
+            auto [existing,
+                  inserted] = [&]() -> std::pair<HierarchyOverrideNode::ParamOverride*, bool> {
+                if (!entry.implicitName.empty()) {
+                    auto [it, added] = node->namedParamOverrides.emplace(entry.implicitName,
+                                                                         newOverride);
+                    return {&it->second, added};
+                }
+                auto [it, added] = node->paramOverrides.emplace(entry.targetSyntax, newOverride);
+                return {&it->second, added};
+            }();
             if (inserted)
                 continue;
 
             // If there are multiple defparams for the same parameter, the last one
             // in source text wins. If they are in different compilation units the
             // result is undefined, so we just keep the first one we found.
-            SLANG_ASSERT(it->second.defparam);
-            auto prevSyntax = it->second.defparam;
+            SLANG_ASSERT(existing->defparam);
+            auto prevSyntax = existing->defparam;
+            bool aliasConflict = isFinal && !entry.implicitName.empty() &&
+                                 vams::checkSystemParameterDefparamAliases(*c.root,
+                                                                           entry.implicitName,
+                                                                           *prevSyntax,
+                                                                           *entry.defparamSyntax);
             auto ignored = entry.defparamSyntax;
             if (auto sm = c.getSourceManager()) {
                 auto isBefore = sm->isBeforeInCompilationUnit(
                     prevSyntax->sourceRange().start(), entry.defparamSyntax->sourceRange().start());
                 if (isBefore.value_or(false)) {
-                    it->second = newOverride;
+                    *existing = newOverride;
                     ignored = prevSyntax;
                 }
             }
 
-            if (isFinal) {
+            if (isFinal && !aliasConflict) {
                 auto& diag = c.root->addDiag(diag::DuplicateDefparam, ignored->sourceRange());
-                diag.addNote(diag::NoteDefparamUsed, it->second.defparam->sourceRange());
+                diag.addNote(diag::NoteDefparamUsed, existing->defparam->sourceRange());
             }
         }
 
@@ -663,8 +685,9 @@ void Compilation::resolveDefParamsAndBinds() {
                 overrides.emplace_back();
             }
             else {
-                overrides.push_back({OpaqueInstancePath(*target), target->getSyntax(),
-                                     defparam->getSyntax(), defparam->getValue(),
+                auto name = vams::implicitSystemParameterName(*target);
+                overrides.push_back({OpaqueInstancePath(*target), getTargetSyntax(*target, name),
+                                     name, defparam->getSyntax(), defparam->getValue(),
                                      target->getHierarchicalPath(),
                                      defparam->getInitializer().isImplicitString()});
             }
@@ -823,9 +846,12 @@ void Compilation::resolveDefParamsAndBinds() {
                 // The spec declares it to be an error if a defparam target changes based
                 // on elaboration of other defparam values.
                 const SyntaxNode* targetNode = nullptr;
+                std::string_view implicitName;
                 auto target = v.found[j]->getTarget();
-                if (target)
-                    targetNode = target->getSyntax();
+                if (target) {
+                    implicitName = vams::implicitSystemParameterName(*target);
+                    targetNode = getTargetSyntax(*target, implicitName);
+                }
 
                 auto getRange = [&] {
                     auto syntax = v.found[j]->getSyntax();
@@ -834,7 +860,9 @@ void Compilation::resolveDefParamsAndBinds() {
                 };
 
                 auto& prevEntry = overrides[j];
-                if (prevEntry.targetSyntax && targetNode && prevEntry.targetSyntax != targetNode) {
+                if (prevEntry.targetSyntax && targetNode &&
+                    (prevEntry.targetSyntax != targetNode ||
+                     prevEntry.implicitName != implicitName)) {
                     auto& diag = root->addDiag(diag::DefParamTargetChange, getRange());
                     diag << prevEntry.pathStr;
                     diag << target->getHierarchicalPath();

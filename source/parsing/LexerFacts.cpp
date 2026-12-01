@@ -900,6 +900,18 @@ bool LexerFacts::isVamsKeywordVersion(KeywordVersion version) {
     return version == KeywordVersion::vams_2_3 || version == KeywordVersion::vams_2023;
 }
 
+bool LexerFacts::isVamsSystemParameter(std::string_view name) {
+    auto names = getVamsSystemParameterNames();
+    return std::ranges::find(names, name) != names.end();
+}
+
+std::span<const std::string_view> LexerFacts::getVamsSystemParameterNames() {
+    static constexpr std::string_view names[] = {
+        "$mfactor", "$xposition", "$yposition", "$angle", "$hflip", "$vflip",
+    };
+    return names;
+}
+
 const flat_hash_map<std::string_view, TokenKind>* LexerFacts::getKeywordTable(
     KeywordVersion version) {
     return &allKeywords[(uint8_t)version];

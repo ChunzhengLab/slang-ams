@@ -319,6 +319,8 @@ void FormalArgumentSymbol::fromSyntax(const Scope& scope, const PortDeclarationS
     }
 
     for (auto declarator : syntax.declarators) {
+        if (!vams::checkAnalogArgumentDirection(scope, declarator->name, results))
+            continue;
         auto arg = comp.emplace<FormalArgumentSymbol>(declarator->name.valueText(),
                                                       declarator->name.location(), direction,
                                                       lifetime);

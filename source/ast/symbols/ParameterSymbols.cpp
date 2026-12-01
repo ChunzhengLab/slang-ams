@@ -495,7 +495,8 @@ void DefParamSymbol::resolve() const {
 
     ASTContext context(*scope, LookupLocation::before(*this));
     LookupResult result;
-    Lookup::name(*assignment.name, context, LookupFlags::NoSelectors, result);
+    if (!vams::lookupSystemParameterDefparam(*assignment.name, context, result))
+        Lookup::name(*assignment.name, context, LookupFlags::NoSelectors, result);
     if (vams::checkParamsetDefparam(context, result.found, *assignment.name)) {
         result.reportDiags(context);
         target = result.found;
@@ -535,6 +536,12 @@ void DefParamSymbol::resolve() const {
     // We need to know the parameter's type (or lack thereof) in order to
     // correctly bind a value for it.
     auto& exprSyntax = *assignment.setter->expr;
+    if (auto name = vams::implicitSystemParameterName(param); !name.empty()) {
+        initializer = &vams::bindSystemParameterOverride(name, exprSyntax, context);
+        if (!initializer->getConstant())
+            makeInvalid();
+        return;
+    }
     auto equalsRange = assignment.setter->equals.range();
     auto declType = param.getDeclaredType();
     auto typeSyntax = declType->getTypeSyntax();

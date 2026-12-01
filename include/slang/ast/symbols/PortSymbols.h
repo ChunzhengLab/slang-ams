@@ -192,6 +192,11 @@ public:
     IfaceConn getIfaceConn() const;
     const Expression* getExpression() const;
 
+    /// Reports a specified connection without binding the expression or using the port default.
+    bool hasExplicitConnection() const {
+        return !useDefault && (connectedSymbol || expr || (!isImplicit && exprSyntax));
+    }
+
     void serializeTo(ASTSerializer& serializer) const;
 
     struct ConnMap {

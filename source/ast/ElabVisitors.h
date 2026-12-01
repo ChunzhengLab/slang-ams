@@ -332,6 +332,8 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
         if (!visitInstances)
             return;
 
+        vams::finalizeSystemParameterOverrides(symbol.body);
+
         // In order to avoid "effectively infinite" recursions, where parameter values
         // are changing but the numbers are so huge that we would run for almost forever,
         // check the depth and bail out after a certain configurable point.

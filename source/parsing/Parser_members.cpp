@@ -1617,7 +1617,7 @@ ContinuousAssignSyntax& Parser::parseContinuousAssign(AttrList attributes) {
 }
 
 DefParamAssignmentSyntax& Parser::parseDefParamAssignment() {
-    auto& name = parseName();
+    auto& name = parseName(NameOptions::AllowVamsSystemParameter);
     auto equals = expect(TokenKind::Equals);
     auto& init = factory.equalsValueClause(equals, parseMinTypMaxExpression());
     return factory.defParamAssignment(name, init);
