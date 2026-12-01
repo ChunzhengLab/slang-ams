@@ -219,10 +219,10 @@ TEST_CASE("VAMS wreal declaration and connection counterexamples") {
         {"6.5.2.2: split port declarations must have identical ranges",
          "module m(n); input [1:0] n; wreal [0:1] n; endmodule",
          {diag::PortDeclDimensionsMismatch}},
-        {"3.7: collapsing a selected net in an output connection remains unsupported",
+        {"3.7: an output connection can collapse a wreal array element",
          "module source(output wreal n); endmodule "
          "module m; wreal [1:0] n; source s(n[0]); endmodule",
-         {diag::VamsNotYetSupported}},
+         {}},
         {"3.7: incompatible wire and real net array shapes cannot collapse",
          "module sink(input wreal [1:0] n); endmodule "
          "module m; wire [2:0] n; sink s(n); endmodule",
@@ -243,15 +243,15 @@ TEST_CASE("VAMS wreal permits a single driver across collapsed port segments") {
         {"3.7: initializers count across multiple transitive wire and tri aliases",
          "module source(inout wreal n); assign n = 1.0; endmodule "
          "module bridge(inout wire n); source a(n); endmodule "
-         "module m; tri n = 1'b0; bridge a(n); endmodule",
+         "module m; tri n = 0.0; bridge a(n); endmodule",
          {diag::MultipleUDNTDrivers}},
         {"3.7: packed and unpacked alias driver positions match in declaration order",
          "module source(inout wreal [7:6] n); assign n[7] = 1.0; endmodule "
-         "module m; wire [0:1] n; assign n[0] = 1'b0; source s(n); endmodule",
+         "module m; wire [0:1] n; assign n[0] = 0.0; source s(n); endmodule",
          {diag::MultipleUDNTDrivers}},
         {"3.7: distinct array elements have distinct drivers",
          "module source(inout wreal [7:6] n); assign n[7] = 1.0; endmodule "
-         "module m; wire [0:1] n; assign n[1] = 1'b0; source s(n); endmodule",
+         "module m; wire [0:1] n; assign n[1] = 0.0; source s(n); endmodule",
          {}},
         {"3.7: port aliases without drivers do not introduce a driver",
          "module relay(inout wreal n); endmodule "
@@ -314,4 +314,113 @@ endmodule
     analysis::AnalysisManager analysis;
     analysis.analyze(compilation);
     REQUIRE(analysis.getDiagnostics().empty());
+}
+
+TEST_CASE("VAMS collapsed wreal selections keep drivers on separate elements") {
+    auto sources = R"(
+module source(output wreal a); assign a = 1.0; endmodule
+module tap(inout wreal a); endmodule
+)";
+    CHECK(analysisErrors(fmt::format("{}{}", sources, R"(
+module top;
+    wreal [0:1] bus;
+    source s0(bus[0]), s1(bus[1]);
+    tap t(bus[0]);
+endmodule
+)"))
+              .empty());
+    CHECK(analysisErrors(fmt::format("{}{}", sources, R"(
+module top;
+    wreal [0:1] bus;
+    source s0(bus[0]), s1(bus[0]);
+endmodule
+)")) == std::vector<DiagCode>{diag::MultipleUDNTDrivers});
+
+    const Counterexample cases[] = {
+        {"a collapsed connection needs a static select",
+         "module top; wreal [0:1] bus; integer index; tap t(bus[index]); endmodule",
+         {diag::WrealConnectionStaticSelection}},
+    };
+    checkCounterexamples(sources, cases);
+}
+
+TEST_CASE("VAMS ordinary wire segments take on the selected wreal driving rules") {
+    const Counterexample cases[] = {
+        {"a logic assignment cannot drive a collapsed wire",
+         "module top; wire w; assign w = 1'b1; tap t(w); endmodule",
+         {diag::WrealDigitalDriver}},
+        {"a gate cannot drive a collapsed wire",
+         "module top; wire w, x; buf b(w, x); tap t(w); endmodule",
+         {diag::WrealDigitalDriver}},
+        {"a logic initializer cannot drive a collapsed tri",
+         "module top; tri w = 1'b0; tap t(w); endmodule",
+         {diag::WrealDigitalDriver}},
+        {"a real assignment may drive a collapsed wire",
+         "module top; wire w; assign w = 2.0; tap t(w); endmodule",
+         {}},
+        {"logic drivers on uncollapsed bits do not drive the wreal element",
+         "module top; wire [1:0] w; assign w[1] = 1'b0; assign w[1] = 1'b1; "
+         "assign w[0] = 2.0; tap t(w[0]); endmodule",
+         {}},
+    };
+    checkCounterexamples("module tap(input wreal p); endmodule", cases, analysisErrors);
+}
+
+TEST_CASE("VAMS malformed wreal bounds do not generate a second driver error") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module child(inout wreal p);
+    assign p = 1.0;
+endmodule
+module top;
+    wreal [bad:0] w = 1.0;
+    child u(w);
+endmodule
+)"));
+    std::vector<DiagCode> errors;
+    for (auto& diagnostic : compilation.getAllDiagnostics()) {
+        if (diagnostic.isError())
+            errors.push_back(diagnostic.code);
+    }
+    CHECK(errors == std::vector<DiagCode>{diag::UndeclaredIdentifier});
+
+    compilation.freeze();
+    analysis::AnalysisManager analysis;
+    analysis.analyze(compilation);
+    CHECK(std::ranges::none_of(analysis.getDiagnostics(), &Diagnostic::isError));
+}
+
+TEST_CASE("VAMS incompatible port diagnostics respect the selected wreal lanes") {
+    const Counterexample cases[] = {
+        {"a digital port on a separate lane has no connection to wreal",
+         "module top; wire [1:0] w; source s(w[1]); tap t(w[0]); endmodule",
+         {}},
+        {"the same digital port cannot connect to a real lane",
+         "module top; wire [1:0] w; source s(w[0]); tap t(w[0]); endmodule",
+         {diag::WrealConnectionType}},
+    };
+    checkCounterexamples("module source(output wand p); assign p = 1'b0; endmodule "
+                         "module tap(input wreal p); endmodule",
+                         cases);
+}
+
+TEST_CASE("VAMS wreal signed is permitted on ports and keeps the real type") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module ansi_port(input wreal signed p); endmodule
+module separate_port(p); input wreal signed p; endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+    for (auto module : compilation.getRoot().topInstances) {
+        auto& p = module->body.find<NetSymbol>("p");
+        CHECK(p.getType().isFloating());
+        CHECK_FALSE(p.getType().isSigned());
+    }
+
+    const Counterexample cases[] = {
+        {"signed is not part of a standalone wreal declaration",
+         "module top; wreal signed p; endmodule",
+         {diag::WrealDeclarationType}},
+    };
+    checkCounterexamples("", cases);
 }

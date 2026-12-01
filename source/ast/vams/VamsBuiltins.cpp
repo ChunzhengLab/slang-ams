@@ -5,10 +5,12 @@
 // SPDX-FileCopyrightText: Michael Popoloski
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
+#include "../FmtHelpers.h"
 #include "VamsElaboration.h"
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <numeric>
 
 #include "slang/ast/Compilation.h"
 #include "slang/ast/EvalContext.h"
@@ -20,6 +22,7 @@
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
+#include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/ast/vams/VamsAccess.h"
@@ -183,15 +186,18 @@ bool isTableString(const Expression& expr, const ASTContext& context) {
 class DistributionFunction final : public SystemSubroutine {
 public:
     enum class Bounds { None, Increasing, Positive };
+    enum class Nominal { IntegerZero, RealZero, First, Second, Midpoint };
 
-    DistributionFunction(std::string_view name, size_t required, Bounds bounds = Bounds::None) :
+    DistributionFunction(std::string_view name, size_t required, Nominal nominal,
+                         Bounds bounds = Bounds::None) :
         SystemSubroutine(std::string(name), SubroutineKind::Function), required(required),
-        bounds(bounds) {}
+        nominal(nominal), bounds(bounds) {}
 
     const Expression& bindArgument(size_t index, const ASTContext& context,
                                    const ExpressionSyntax& syntax, const Args&) const final {
         auto& arg = Expression::bind(syntax, context);
-        if (index == 0 && !arg.bad() && arg.type->isIntegral()) {
+        if (index == 0 && !arg.bad() && arg.type->isIntegral() &&
+            !allowsParamsetStatistics(context, false)) {
             auto symbol = arg.getSymbolReference();
             if (symbol && VariableSymbol::isKind(symbol->kind))
                 return Expression::bindLValue(syntax, context);
@@ -209,13 +215,11 @@ public:
         auto& comp = context.getCompilation();
         const bool arandom = required == 0;
         const size_t maximum = arandom ? 1 : required;
-        if (reportUnsupportedParamsetStatistics(context, range,
-                                                args.size() == maximum + 1 &&
-                                                    hasMonteCarloQualifier(*args.back()))) {
+        const bool qualified = args.size() == maximum + 1 && hasMonteCarloQualifier(*args.back()) &&
+                               allowsParamsetStatistics(context, true);
+        if (!checkArgCount(context, false, args, range, required, maximum + size_t(qualified)))
             return comp.getErrorType();
-        }
-        if (!checkArgCount(context, false, args, range, required, maximum))
-            return comp.getErrorType();
+        auto inputs = args.first(args.size() - size_t(qualified));
 
         if (!args.empty()) {
             auto& seed = *args.front();
@@ -226,7 +230,7 @@ public:
             }
         }
 
-        for (auto arg : args.subspan(args.empty() ? 0 : 1)) {
+        for (auto arg : inputs.subspan(inputs.empty() ? 0 : 1)) {
             if (!arg->type->isNumeric() || arg->isImplicitString())
                 return badArg(context, *arg);
             if (bounds == Bounds::Positive) {
@@ -249,14 +253,48 @@ public:
         return arandom ? comp.getIntType() : comp.getRealType();
     }
 
-    ConstantValue eval(EvalContext& context, const Args&, SourceRange range,
-                       const CallExpression::SystemCallInfo&) const final {
-        notConst(context, range);
-        return nullptr;
+    ConstantValue eval(EvalContext& context, const Args& args, SourceRange range,
+                       const CallExpression::SystemCallInfo& call) const final {
+        const size_t maximum = required == 0 ? 1 : required;
+        // A qualifier can only survive binding in a paramset or a companion initializer.
+        const bool qualified = args.size() > maximum;
+        if (!qualified &&
+            !allowsParamsetStatistics(ASTContext(*call.scope, LookupLocation::max), false)) {
+            notConst(context, range);
+            return nullptr;
+        }
+
+        SmallVector<double, 3> values;
+        for (auto arg : args.first(args.size() - size_t(qualified))) {
+            auto value = arg->eval(context);
+            if (!value)
+                return nullptr;
+            if (value.isInteger() && value.integer().hasUnknown()) {
+                context.addDiag(diag::VamsDistributionSeed, arg->sourceRange);
+                return nullptr;
+            }
+            values.push_back(value.convertToReal().real());
+        }
+
+        // Elaboration uses deterministic nominal values. Sampling is a simulator operation.
+        switch (nominal) {
+            case Nominal::IntegerZero:
+                return SVInt(32, 0, true);
+            case Nominal::RealZero:
+                return real_t(0.0);
+            case Nominal::First:
+                return real_t(values[1]);
+            case Nominal::Second:
+                return real_t(values[2]);
+            case Nominal::Midpoint:
+                return real_t(std::midpoint(values[1], values[2]));
+        }
+        SLANG_UNREACHABLE;
     }
 
 private:
     size_t required;
+    Nominal nominal;
     Bounds bounds;
 
     static bool hasMonteCarloQualifier(const Expression& arg) {
@@ -283,15 +321,16 @@ private:
 
 const SystemSubroutine* findDistributionFunction(std::string_view name) {
     using enum DistributionFunction::Bounds;
+    using enum DistributionFunction::Nominal;
     static const DistributionFunction functions[] = {
-        {"$arandom", 0},
-        {"$rdist_uniform", 3, Increasing},
-        {"$rdist_normal", 3},
-        {"$rdist_exponential", 2, Positive},
-        {"$rdist_poisson", 2, Positive},
-        {"$rdist_chi_square", 2, Positive},
-        {"$rdist_t", 2, Positive},
-        {"$rdist_erlang", 3, Positive},
+        {"$arandom", 0, IntegerZero},
+        {"$rdist_uniform", 3, Midpoint, Increasing},
+        {"$rdist_normal", 3, First},
+        {"$rdist_exponential", 2, First, Positive},
+        {"$rdist_poisson", 2, First, Positive},
+        {"$rdist_chi_square", 2, First, Positive},
+        {"$rdist_t", 2, RealZero, Positive},
+        {"$rdist_erlang", 3, Second, Positive},
     };
     for (auto& function : functions) {
         if (function.name == name)
@@ -394,6 +433,25 @@ public:
                 return badArg(context, arg);
         }
 
+        if (name == "$limit" && args.size() > 1) {
+            auto symbol = args[1]->getSymbolReference();
+            if (auto subroutine = symbol ? symbol->as_if<SubroutineSymbol>() : nullptr;
+                subroutine && std::ranges::any_of(subroutine->getArguments(), [](auto formal) {
+                    return formal->direction != ArgumentDirection::In;
+                })) {
+                context.addDiag(diag::VamsLimitOutputArgument, args[1]->sourceRange);
+                return comp.getErrorType();
+            }
+        }
+
+        if (name == "$bound_step") {
+            auto value = context.tryEval(*args[0]).convertToReal();
+            if (value && value.real() < 0.0) {
+                context.addDiag(diag::VamsBoundStepNegative, args[0]->sourceRange);
+                return comp.getErrorType();
+            }
+        }
+
         if (usage == Event) {
             if (!analog) {
                 for (auto arg : args)
@@ -401,8 +459,11 @@ public:
             }
             return comp.getType(SyntaxKind::EventType);
         }
-        if (usage == Task)
+        if (usage == Task) {
+            if (name == "$fdebug" && !FmtHelpers::checkDisplayArgs(context, args.subspan(1)))
+                return comp.getErrorType();
             return comp.getVoidType();
+        }
         if (usage == BindingQuery) {
             context.scope->noteInstanceDependent();
             return comp.getIntType();
@@ -689,6 +750,7 @@ const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& con
         VamsBuiltin({"$bound_step", Task, 1, 1}),
         VamsBuiltin({"$realfreq", Runtime, 0, 0}),
         VamsBuiltin({"$debug", Task, 1, Variadic, {String}, Any}),
+        VamsBuiltin({"$fdebug", Task, 1, Variadic, {Integer}, Any, true}),
     };
 
     for (auto& builtin : builtins) {

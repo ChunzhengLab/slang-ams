@@ -280,6 +280,15 @@ const ParameterSymbolBase& ParameterBuilder::createParam(
                 // If there is an expression tree here use that as the initializer syntax.
                 // Otherwise we expect the value to override is already evaluated.
                 if (!it->second.expr) {
+                    if (it->second.defparam && newInitializer && newInitializer->parent &&
+                        newScope.asSymbol().kind != SymbolKind::Paramset) {
+                        if (auto named =
+                                newInitializer->parent->as_if<NamedParamAssignmentSyntax>()) {
+                            auto& assignment = it->second.defparam->as<DefParamAssignmentSyntax>();
+                            vams::checkParameterOverrideAliases(newScope, decl.name, named->name,
+                                                                assignment.name->getLastToken());
+                        }
+                    }
                     if (it->second.defparam)
                         param->setDefParamValue(comp, it->second.cv, it->second.isImplicitString);
                     else

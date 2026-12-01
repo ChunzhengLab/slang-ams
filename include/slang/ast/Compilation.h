@@ -306,6 +306,9 @@ struct SLANG_EXPORT HierarchyOverrideNode {
     /// Overrides for implicit parameters, which have no declaration syntax.
     flat_hash_map<std::string_view, ParamOverride> namedParamOverrides;
 
+    /// Overrides of parameters of an overloaded Verilog-AMS paramset [6.3].
+    flat_hash_map<std::string_view, ParamOverride> paramsetParamOverrides;
+
     /// A map of child scopes that also contain overrides.
     flat_hash_map<OpaqueInstancePath::Entry, HierarchyOverrideNode> childNodes;
 
@@ -392,6 +395,9 @@ public:
     /// including forcing the evaluation of any symbols or expressions that were still waiting
     /// for lazy evaluation.
     const Diagnostics& getSemanticDiagnostics();
+
+    /// Returns whether this is a temporary compilation used to resolve defparam targets.
+    bool isResolvingDefparams() const { return diagsDisabled; }
 
     /// Gets all of the diagnostics produced during compilation.
     const Diagnostics& getAllDiagnostics();

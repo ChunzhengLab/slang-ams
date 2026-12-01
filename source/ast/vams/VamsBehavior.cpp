@@ -58,6 +58,10 @@ const NetSymbol* getNet(const Expression& expr) {
 }
 
 bool isDiscreteLogicNet(const Expression& expr) {
+    if (auto concat = expr.as_if<ConcatenationExpression>())
+        return std::ranges::all_of(concat->operands(),
+                                   [](auto op) { return isDiscreteLogicNet(*op); });
+
     auto net = getNet(expr);
     return net && getNetDomain(*net) == DisciplineDomain::Discrete && expr.type->isIntegral() &&
            expr.type->isFourState();
@@ -164,6 +168,10 @@ public:
         // Monitored continuous events keep the continuous rules.
         if (isMonitoredEvent(event.expr))
             visitDefault(event);
+        else if (hasDisciplines(scope)) {
+            DigitalNetChecks checks(scope);
+            event.visit(checks);
+        }
     }
 
     void handle(const ContributionStatement& stmt) {
@@ -251,8 +259,7 @@ void diagnose(const ProceduralBlockSymbol& block) {
             checkAnalogAliasGuards(block.getBody(), scope);
     }
     else if (hasDisciplines(scope)) {
-        DigitalNetChecks checks(scope);
-        block.getBody().visit(checks);
+        checkDigitalBody(block.getBody(), scope);
     }
 }
 
@@ -261,6 +268,67 @@ void diagnose(const ContinuousAssignSymbol& assignment) {
     if (hasDisciplines(scope)) {
         DigitalNetChecks checks(scope);
         assignment.getAssignment().visit(checks);
+    }
+}
+
+void noteVariableAssignment(const ValueSymbol& symbol, const ASTContext& context,
+                            SourceRange range) {
+    auto& comp = context.getCompilation();
+    auto variable = symbol.as_if<VariableSymbol>();
+    if (!variable || !hasVamsSource(comp) || context.scope->isUninstantiated() ||
+        !variable->getParentScope()->getContainingInstance()) {
+        return;
+    }
+
+    auto& domains = comp.getVamsState().variableDomains[variable];
+    auto& use = context.flags.has(ASTFlags::Analog) ? domains.analogAssignment
+                                                    : domains.digitalAssignment;
+    if (!use)
+        use.emplace(context.scope, range);
+}
+
+void noteHierarchicalVariable(const HierarchicalValueExpression& expr, const ASTContext& context) {
+    auto variable = expr.symbol.as_if<VariableSymbol>();
+    auto& comp = context.getCompilation();
+    if (!variable || !hasVamsSource(comp) || context.scope->isUninstantiated() ||
+        !variable->getParentScope()->getContainingInstance()) {
+        return;
+    }
+
+    comp.getVamsState().variableDomains[variable].hierarchicalUses.push_back(
+        {context.scope, expr.sourceRange});
+    // A hierarchical access must be checked against assignments in the actual instance.
+    if (!expr.ref.isViaIfacePort())
+        comp.noteHierarchicalAssignment(expr.ref);
+}
+
+void checkVariableDomains(Compilation& compilation) {
+    auto state = compilation.getVamsStateIfPresent();
+    if (!state)
+        return;
+
+    for (auto& [variable, domains] : state->variableDomains) {
+        if (!domains.analogAssignment || variable->name.empty())
+            continue;
+
+        auto& analog = *domains.analogAssignment;
+        if (domains.digitalAssignment) {
+            auto& digital = *domains.digitalAssignment;
+            auto& diagnostic =
+                digital.scope->addDiag(diag::VamsMixedVariableAssignment, digital.range)
+                << variable->name;
+            diagnostic.addNote(diag::NoteAssignedHere, analog.range);
+        }
+
+        for (auto& use : domains.hierarchicalUses)
+            use.scope->addDiag(diag::VamsHierarchicalAnalogVariable, use.range) << variable->name;
+    }
+}
+
+void checkDigitalBody(const Statement& body, const Scope& scope) {
+    if (hasDisciplines(scope)) {
+        DigitalNetChecks checks(scope);
+        body.visit(checks);
     }
 }
 

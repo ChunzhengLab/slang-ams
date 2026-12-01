@@ -72,7 +72,7 @@ void DriverTracker::add(AnalysisContext& context, DriverAlloc& driverAlloc,
     if (dir == ArgumentDirection::Ref)
         return;
 
-    if (vams::isCollapsedWrealPort(symbol) || vams::isUndrivenWrealInput(symbol))
+    if (vams::isCollapsedWrealPort(symbol) || vams::isUndrivenWrealPort(symbol))
         return;
 
     if (dir == ArgumentDirection::In) {
@@ -457,12 +457,15 @@ void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc
     bool isUWire = false;
     bool isSingleDriverUDNT = false;
     const NetType* netType = nullptr;
+    const NetSymbol* collapsedWreal = nullptr;
 
     if (isNet) {
         auto& net = symbol.as<NetSymbol>();
         netType = vams::getCollapsedWrealType(net);
         if (!netType)
             netType = &net.netType;
+        else if (!vams::isWreal(net))
+            collapsedWreal = &net;
         isUWire = netType->netKind == NetType::UWire;
         isSingleDriverUDNT = netType->netKind == NetType::UserDefined &&
                              netType->getResolutionFunction() == nullptr;
@@ -507,6 +510,13 @@ void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc
             isProblem = true;
         }
         else if (checkOverlap) {
+            if (collapsedWreal) {
+                auto other = curr->getBounds();
+                auto intersection = std::pair{std::max(bounds.first, other.first),
+                                              std::min(bounds.second, other.second)};
+                if (!vams::isCollapsedWrealDriver(*collapsedWreal, intersection))
+                    continue;
+            }
             if (driver.kind == DriverKind::Continuous || curr->kind == DriverKind::Continuous) {
                 isProblem = true;
             }

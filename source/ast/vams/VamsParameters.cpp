@@ -9,6 +9,7 @@
 
 #include "../symbols/ParameterBuilder.h"
 #include "VamsElaboration.h"
+#include <cmath>
 #include <compare>
 
 #include "slang/ast/ASTContext.h"
@@ -28,6 +29,7 @@
 #include "slang/parsing/LexerFacts.h"
 #include "slang/syntax/AllSyntax.h"
 #include "slang/syntax/SyntaxPrinter.h"
+#include "slang/syntax/SyntaxTree.h"
 
 namespace slang::ast::vams {
 
@@ -114,54 +116,72 @@ ConstantValue evalBound(const ExpressionSyntax& syntax, bool isString, const AST
     return nullptr;
 }
 
-std::optional<bool> matches(const ParamValueRangeSyntax& range, const ConstantValue& value,
-                            const ASTContext& context) {
-    if (auto interval = range.as_if<ParamIntervalRangeSyntax>()) {
-        if (value.isString()) {
-            context.addDiag(diag::InvalidVamsParameterRange, range.sourceRange());
-            return std::nullopt;
+struct ValueRange {
+    const ParamValueRangeSyntax& syntax;
+    SmallVector<ConstantValue, 2> bounds;
+
+    bool matches(const ConstantValue& value) const {
+        if (auto interval = syntax.as_if<ParamIntervalRangeSyntax>()) {
+            auto lower = compare(value, bounds[0]);
+            auto upper = compare(value, bounds[1]);
+            return (lower > 0 ||
+                    (lower == 0 && interval->openToken.kind == TokenKind::OpenBracket)) &&
+                   (upper < 0 ||
+                    (upper == 0 && interval->closeToken.kind == TokenKind::CloseBracket));
         }
+        return std::ranges::any_of(bounds, [&](const auto& bound) {
+            return value.isString() ? bound == value : compare(value, bound) == 0;
+        });
+    }
+
+    bool isInclusion() const { return syntax.keyword.kind == TokenKind::FromKeyword; }
+};
+
+std::optional<ValueRange> bindRange(const ParamValueRangeSyntax& range, bool isString,
+                                    const ASTContext& context) {
+    auto invalid = [&] {
+        context.addDiag(diag::InvalidVamsParameterRange, range.sourceRange());
+        return std::nullopt;
+    };
+
+    ValueRange result{range, {}};
+    if (auto interval = range.as_if<ParamIntervalRangeSyntax>()) {
+        if (isString)
+            return invalid();
         auto left = evalBound(*interval->left, false, context);
         auto right = evalBound(*interval->right, false, context);
         if (!left || !right)
             return std::nullopt;
 
-        auto bounds = compare(left, right);
-        const bool includeLeft = interval->openToken.kind == TokenKind::OpenBracket;
-        const bool includeRight = interval->closeToken.kind == TokenKind::CloseBracket;
-        if (!(bounds < 0 || (bounds == 0 && includeLeft && includeRight))) {
-            context.addDiag(diag::InvalidVamsParameterRange, range.sourceRange());
-            return std::nullopt;
-        }
+        if (!(compare(left, right) < 0))
+            return invalid();
 
-        auto lower = compare(value, left);
-        auto upper = compare(value, right);
-        return (lower > 0 || (includeLeft && lower == 0)) &&
-               (upper < 0 || (includeRight && upper == 0));
+        result.bounds.push_back(std::move(left));
+        result.bounds.push_back(std::move(right));
     }
-
-    auto& expression = *range.as<ParamValueSetRangeSyntax>().value;
-    if (auto pattern = expression.as_if<AssignmentPatternExpressionSyntax>()) {
-        auto items = pattern->pattern->as_if<SimpleAssignmentPatternSyntax>();
-        if (!value.isString() || !items || items->items.empty()) {
-            context.addDiag(diag::InvalidVamsParameterRange, range.sourceRange());
-            return std::nullopt;
+    else {
+        auto& expression = *range.as<ParamValueSetRangeSyntax>().value;
+        if (auto pattern = expression.as_if<AssignmentPatternExpressionSyntax>()) {
+            auto items = pattern->pattern->as_if<SimpleAssignmentPatternSyntax>();
+            if (!isString || !items || items->items.empty())
+                return invalid();
+            for (auto item : items->items) {
+                if (auto bound = evalBound(*item, true, context))
+                    result.bounds.push_back(std::move(bound));
+            }
+            if (result.bounds.size() != items->items.size())
+                return std::nullopt;
         }
-
-        bool found = false;
-        bool valid = true;
-        for (auto item : items->items) {
-            auto bound = evalBound(*item, true, context);
-            valid &= bool(bound);
-            found |= bound == value;
+        else {
+            if (result.isInclusion())
+                return invalid();
+            auto bound = evalBound(expression, isString, context);
+            if (!bound)
+                return std::nullopt;
+            result.bounds.push_back(std::move(bound));
         }
-        return valid ? std::optional(found) : std::nullopt;
     }
-
-    auto bound = evalBound(expression, value.isString(), context);
-    if (!bound)
-        return std::nullopt;
-    return value.isString() ? bound == value : compare(value, bound) == 0;
+    return result;
 }
 
 const AliasParamDeclarationSyntax* findAlias(const SyntaxList<MemberSyntax>& members,
@@ -202,37 +222,145 @@ void diagnose(const ParameterSymbol& parameter) {
 
     auto& scope = *parameter.getParentScope();
     ASTContext context(scope, LookupLocation::before(parameter));
+    const auto* elementType = &parameter.getType();
+    while (elementType->isUnpackedArray())
+        elementType = elementType->getArrayElementType();
+
+    SmallVector<ValueRange> ranges;
     const ParamValueRangeSyntax* firstIncluded = nullptr;
-    const ParamValueRangeSyntax* matchingExclusion = nullptr;
-    bool included = false;
     bool rangesValid = true;
     for (auto range : rangeSyntax->ranges) {
-        auto match = matches(*range, value, context);
-        if (range->keyword.kind == TokenKind::FromKeyword) {
-            if (!firstIncluded)
-                firstIncluded = range;
-            included |= match.value_or(false);
-        }
-        else if (match.value_or(false) && !matchingExclusion) {
-            matchingExclusion = range;
-        }
-        rangesValid &= match.has_value();
+        if (range->keyword.kind == TokenKind::FromKeyword && !firstIncluded)
+            firstIncluded = range;
+        if (auto bound = bindRange(*range, value.isString() || elementType->isString(), context))
+            ranges.push_back(std::move(*bound));
+        else
+            rangesValid = false;
     }
 
-    const auto* violation = matchingExclusion;
-    if (!violation && rangesValid && firstIncluded && !included)
-        violation = firstIncluded;
+    auto findViolation = [&](auto&& self, const ConstantValue& item)
+        -> std::pair<const ConstantValue*, const ParamValueRangeSyntax*> {
+        if (item.isUnpacked()) {
+            for (auto& element : item.elements()) {
+                if (auto violation = self(self, element); violation.first)
+                    return violation;
+            }
+            return {};
+        }
+
+        bool included = false;
+        for (auto& range : ranges) {
+            if (range.matches(item)) {
+                if (!range.isInclusion())
+                    return {&item, &range.syntax};
+                included = true;
+            }
+        }
+        if (rangesValid && firstIncluded && !included)
+            return {&item, firstIncluded};
+        return {};
+    };
+    auto [invalidValue, violation] = findViolation(findViolation, value);
     if (!violation)
         return;
 
     auto location = parameter.getDeclaredType()->getInitializerLocation();
     auto& diag = scope.addDiag(diag::VamsParameterOutOfRange,
                                location ? location : parameter.location);
-    auto printed =
-        SyntaxPrinter().setIncludeComments(false).setSquashNewlines(true).print(*violation).str();
-    printed.erase(0, printed.find_first_not_of(" \t"));
-    diag << parameter.name << value.toString() << printed;
-    diag.addNote(diag::NoteDeclarationHere, violation->sourceRange());
+    std::string descriptions;
+    auto describe = [&](const ParamValueRangeSyntax& range) {
+        auto text =
+            SyntaxPrinter().setIncludeComments(false).setSquashNewlines(true).print(range).str();
+        text.erase(0, text.find_first_not_of(" \t"));
+        if (!descriptions.empty())
+            descriptions += " or ";
+        descriptions += text;
+        diag.addNote(diag::NoteDeclarationHere, range.sourceRange());
+    };
+
+    if (violation == firstIncluded) {
+        for (auto range : rangeSyntax->ranges) {
+            if (range->keyword.kind == TokenKind::FromKeyword)
+                describe(*range);
+        }
+    }
+    else {
+        describe(*violation);
+    }
+    diag << parameter.name << invalidValue->toString() << descriptions;
+}
+
+bool checkParameterStringConversion(const Symbol& symbol, const Expression& initializer,
+                                    const Type& type, const ASTContext& context, bool isOverride) {
+    if (symbol.kind != SymbolKind::Parameter || initializer.bad() || type.isError())
+        return true;
+
+    auto& scope = *symbol.getParentScope();
+    auto body = scope.getContainingInstance();
+    if (body) {
+        auto tree = body->getDefinition().syntaxTree;
+        if (!tree || !tree->getMetadata().hasVamsSource)
+            return true;
+    }
+    else if (scope.asSymbol().kind != SymbolKind::Paramset) {
+        return true;
+    }
+
+    auto& original = initializer.unwrapImplicitConversions();
+    // An unresolved parameter may report itself as an implicit string to suppress
+    // cascading errors. A floating-point expression has already ruled out a string.
+    const bool fromString = original.type->isString() ||
+                            (original.type->isIntegral() && original.isImplicitString() &&
+                             bool(context.tryEval(original)));
+    const Type* element = &type;
+    while (element->isUnpackedArray())
+        element = element->getArrayElementType();
+
+    bool floating = element->isFloating();
+    if (isOverride && fromString && !floating && symbol.getSyntax()) {
+        auto decl = symbol.getSyntax()->as_if<DeclaratorSyntax>();
+        auto syntax = symbol.getDeclaredType()->getTypeSyntax();
+        if (decl && decl->initializer && syntax && syntax->kind == SyntaxKind::ImplicitType) {
+            // A string override must also respect a real type inferred from the default.
+            ASTContext defaultContext(scope, LookupLocation::before(symbol),
+                                      ASTFlags::ElaborationConstant | ASTFlags::NonProcedural);
+            Compilation::DiagnosticCapture capture(context.getCompilation());
+            auto& expr = Expression::bind(*decl->initializer->expr, defaultContext);
+            floating = expr.type->isFloating();
+        }
+    }
+
+    if ((floating && fromString) ||
+        (element->isString() && !fromString && original.type->isNumeric())) {
+        context.addDiag(diag::VamsParameterStringConversion, original.sourceRange) << symbol.name;
+        return false;
+    }
+    return true;
+}
+
+bool checkParameterAliasReference(const Symbol& symbol, const SyntaxNode* reference,
+                                  const Scope& scope, LookupResult& result) {
+    if (!reference || !symbol.getSyntax() || !isParameterAlias(symbol.getSyntax()->kind))
+        return true;
+
+    auto name = reference;
+    while (name->parent && NameSyntax::isKind(name->parent->kind))
+        name = name->parent;
+    if (name->parent) {
+        auto assignment = name->parent->as_if<DefParamAssignmentSyntax>();
+        if (assignment && assignment->name == name)
+            return true;
+    }
+
+    auto& alias = symbol.getSyntax()->as<AliasParamDeclarationSyntax>();
+    result.addDiag(scope, diag::VamsParameterAliasReference, reference->sourceRange())
+        << alias.name.valueText() << alias.target.valueText();
+    return false;
+}
+
+bool checkParameterOverrideAliases(const Scope& scope, std::string_view name, Token first,
+                                   Token second) {
+    return diagnoseDifferentSpellings(scope, name, first, second);
 }
 
 bool isParameterAlias(SyntaxKind kind) {
@@ -362,6 +490,8 @@ const Expression& bindSystemParameterOverride(std::string_view name, const Expre
         return report("a real number"sv);
 
     auto number = value.convertToReal().real();
+    if (!std::isfinite(number))
+        return report("a finite real number"sv);
     if (name == "$mfactor"sv && !(number > 0))
         return report("greater than zero"sv);
     if (name == "$angle"sv && !(number >= 0 && number < 360))
@@ -371,8 +501,8 @@ const Expression& bindSystemParameterOverride(std::string_view name, const Expre
     return bound;
 }
 
-bool checkSystemParameterDefparamAliases(const Scope& scope, std::string_view name,
-                                         const SyntaxNode& earlier, const SyntaxNode& later) {
+bool checkParameterDefparamAliases(const Scope& scope, std::string_view name,
+                                   const SyntaxNode& earlier, const SyntaxNode& later) {
     return diagnoseDifferentSpellings(scope, name, defparamSpelling(earlier),
                                       defparamSpelling(later));
 }
@@ -411,12 +541,14 @@ void finalizeSystemParameterOverrides(const InstanceBodySymbol& body) {
                 if (named->configScope)
                     continue;
             }
-            if (!override.cv)
+            auto value = override.cv.convertToReal();
+            if (!value)
                 continue;
 
-            auto& expr = *comp.emplace<RealLiteral>(comp.getRealType(),
-                                                    override.cv.convertToReal().real(),
-                                                    override.defparam->sourceRange());
+            auto range = override.defparam ? override.defparam->sourceRange()
+                                           : SourceRange{body.parentInstance->location,
+                                                         body.parentInstance->location};
+            auto& expr = *comp.emplace<RealLiteral>(comp.getRealType(), value.real(), range);
             context.eval(expr);
             resolved.insert_or_assign(name, &expr);
         }

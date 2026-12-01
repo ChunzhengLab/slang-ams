@@ -228,3 +228,73 @@ TEST_CASE("VAMS analog node alias counterexamples") {
     };
     checkCounterexamples(disciplines, cases);
 }
+
+TEST_CASE("VAMS port aliases support a port flow access") {
+    const Counterexample cases[] = {
+        {"the access can precede the analog initial block",
+         R"(module sub(p); inout p; electrical p; endmodule
+            module top;
+                electrical n, a;
+                sub u(n);
+                integer ok; real current;
+                analog current = I(<a>);
+                analog initial ok = $analog_port_alias(a, "u.p");
+            endmodule)",
+         {}},
+        {"a nonexistent port does not turn a node into a port alias",
+         R"(module top;
+                electrical a;
+                integer ok; real current;
+                analog initial ok = $analog_port_alias(a, "missing.p");
+                analog current = I(<a>);
+            endmodule)",
+         {diag::PortBranchNotAPort}},
+    };
+    checkCounterexamples(R"(
+nature Current; units = "A"; access = I; abstol = 1p; endnature
+discipline electrical; flow Current; domain continuous; enddiscipline
+)",
+                         cases);
+}
+
+TEST_CASE("VAMS node aliases cannot target other aliases") {
+    const Counterexample cases[] = {
+        {"a local alias node cannot be the target of another alias",
+         R"(module child; electrical n; endmodule
+            module top;
+                electrical a, b;
+                child u();
+                integer ok;
+                analog initial begin
+                    ok = $analog_node_alias(b, "a");
+                    ok = $analog_node_alias(a, "u.n");
+                end
+            endmodule)",
+         {diag::VamsAnalogAliasChained}},
+        {"a hierarchical alias target cannot be an aliased node in another instance",
+         R"(module child(p); inout p; electrical p; endmodule
+            module top;
+                electrical a, b, n;
+                child u(n);
+                integer ok;
+                analog initial begin
+                    ok = $analog_port_alias(a, "u.p");
+                    ok = $analog_node_alias(b, "top.a");
+                end
+            endmodule)",
+         {diag::VamsAnalogAliasChained}},
+        {"two aliases may refer directly to the same ordinary target",
+         R"(module child; electrical n; endmodule
+            module top;
+                electrical a, b;
+                child u();
+                integer ok;
+                analog initial begin
+                    ok = $analog_node_alias(a, "u.n");
+                    ok = $analog_node_alias(b, "u.n");
+                end
+            endmodule)",
+         {}},
+    };
+    checkCounterexamples(disciplines, cases);
+}

@@ -17,7 +17,7 @@ TEST_CASE("VAMS parameter aliases apply instance overrides before range checks")
 module device;
     aliasparam resistance = r;
     parameter real r = -1.0 from (0:inf) exclude [3.0:4.0];
-    parameter real r2 = resistance;
+    parameter real r2 = r;
     parameter string mode = "a" from '{"a", "b"} exclude '{"a"};
     aliasparam modeName = mode;
 endmodule
@@ -191,4 +191,159 @@ TEST_CASE("VAMS missing system-parameter alias targets keep the parser diagnosti
     auto codes = compileCodes(parseVams("module leaf; aliasparam gain = ; endmodule"));
     CHECK(std::ranges::count(codes, diag::ExpectedIdentifier) == 1);
     CHECK(std::ranges::count(codes, diag::InvalidVamsParameterAlias) == 0);
+}
+
+TEST_CASE("VAMS parameter array ranges apply to each element") {
+    const Counterexample cases[] = {
+        {"disjoint ranges accept different elements",
+         "module m; parameter real a[0:1] = '{1.0, 6.0} from [0:2] from [4:10]; endmodule",
+         {}},
+        {"out-of-range element is checked on a parameter override",
+         "module sub; parameter real a[0:1] = '{1.0, 2.0} from [0:10]; endmodule "
+         "module m; sub #(.a('{1.0, 11.0})) u(); endmodule",
+         {diag::VamsParameterOutOfRange}},
+        {"an exclusion still takes priority for each element",
+         "module m; parameter real a[0:1] = '{1.0, 2.0} from [0:10] exclude 2.0; endmodule",
+         {diag::VamsParameterOutOfRange}},
+    };
+    checkCounterexamples("", cases);
+}
+
+TEST_CASE("VAMS parameter type and range restrictions") {
+    const Counterexample cases[] = {
+        {"explicit real rejects a string",
+         R"(module m; parameter real r = "abc"; endmodule)",
+         {diag::VamsParameterStringConversion}},
+        {"an inferred real also rejects a quoted override",
+         R"(module child; parameter base = 1.0, r = base; endmodule
+            module m; child #(.r("abc")) u(); endmodule)",
+         {diag::VamsParameterStringConversion}},
+        {"an inferred real also rejects a defparam string override",
+         R"(module child; parameter r = 1.0; endmodule
+            module m; child u(); defparam u.r = "abc"; endmodule)",
+         {diag::VamsParameterStringConversion}},
+        {"numeric and string overrides keep their original categories",
+         R"(module child; parameter r = 1.0; parameter string mode = "a"; endmodule
+            module m; child #(.r(2), .mode("b")) u(); endmodule)",
+         {}},
+        {"unbound numeric connect-module parameters are not string literals",
+         "connectmodule child; parameter real base = 2.0, derived = base / 2; "
+         "parameter integer count = 4; parameter real scaled = count + 1; endmodule",
+         {}},
+        {"intervals require a smaller lower bound",
+         "module m; parameter real r = 1.0 from [1:1]; endmodule",
+         {diag::InvalidVamsParameterRange}},
+        {"equal infinite endpoints are also invalid",
+         "module m; parameter real r = 1.0 from [inf:inf]; endmodule",
+         {diag::InvalidVamsParameterRange}},
+        {"a scalar without brackets can be excluded",
+         "module m; parameter real r = 1.0 from [1:2] exclude 2.0; endmodule",
+         {}},
+        {"a scalar without brackets cannot be included",
+         "module m; parameter real r = 1.0 from 1.0; endmodule",
+         {diag::InvalidVamsParameterRange}},
+    };
+    checkCounterexamples("", cases);
+}
+
+TEST_CASE("VAMS parameter aliases can override a parameter and cannot be read by an equation") {
+    const Counterexample cases[] = {
+        {"equations use the original parameter name",
+         "module m; parameter real r = 1.0; aliasparam res = r; real x; "
+         "analog x = res; endmodule",
+         {diag::VamsParameterAliasReference}},
+        {"hierarchical equations cannot use an alias either",
+         "module top; leaf u(); real x; analog x = u.res; endmodule",
+         {diag::VamsParameterAliasReference}},
+        {"the original parameter name is valid in both domains",
+         "module m; parameter real r = 1.0; aliasparam res = r; real a, d; "
+         "analog a = r; initial d = r; endmodule",
+         {}},
+        {"inline and hierarchical overrides cannot use two spellings",
+         "module top; leaf #(.r(2.0)) u(); defparam u.res = 3.0; endmodule",
+         {diag::DuplicateParamAssignment}},
+        {"two defparams cannot use two spellings of one parameter",
+         "module top; leaf u(); defparam u.r = 2.0; defparam u.res = 3.0; endmodule",
+         {diag::DuplicateParamAssignment}},
+        {"two kinds of override may both use the same alias",
+         "module top; leaf #(.res(2.0)) u(); defparam u.res = 3.0; endmodule",
+         {}},
+        {"paramset assignments cannot use two spellings of one parameter",
+         "paramset p leaf; .r = 2.0; .res = 3.0; endparamset module top; p u(); endmodule",
+         {diag::DuplicateParamAssignment}},
+        {"mutually exclusive paramset assignments can use separate spellings",
+         "paramset p leaf; parameter integer select = 1; "
+         "if (select) .r = 2.0; else .res = 3.0; endparamset module top; p u(); endmodule",
+         {}},
+        {"chained paramset assignments canonicalize their target before comparison",
+         "paramset p leaf; parameter real setting = 1.0; aliasparam s = setting; "
+         ".r = setting; endparamset "
+         "paramset q p; .setting = 2.0; .s = 3.0; endparamset module top; q u(); endmodule",
+         {diag::DuplicateParamAssignment}},
+        {"a conflicting alias is diagnosed for the overload that declares it",
+         "paramset p leaf; parameter real setting = 1.0; aliasparam s = setting; "
+         ".r = setting; endparamset "
+         "paramset p leaf; parameter real other = 1.0; aliasparam s = other; "
+         ".r = other; endparamset "
+         "paramset q p; .setting = 2.0; .s = 3.0; endparamset module top; q u(); endmodule",
+         {diag::DuplicateParamAssignment}},
+        {"inline and defparam overrides of a paramset cannot use separate spellings",
+         "paramset p leaf; parameter real setting = 1.0; aliasparam s = setting; "
+         ".r = setting; endparamset "
+         "module top; p #(.s(2.0)) u(); defparam u.setting = 3.0; endmodule",
+         {diag::DuplicateParamAssignment}},
+    };
+    checkCounterexamples("module leaf; parameter real r = 1.0; aliasparam res = r; endmodule",
+                         cases);
+}
+
+TEST_CASE("VAMS system parameter overrides must be finite") {
+    const Counterexample cases[] = {
+        {"positive infinity is not a multiplicity",
+         "module top; leaf #(.$mfactor(1.0 / 0.0)) u(); endmodule",
+         {diag::InvalidVamsSystemParameterValue}},
+        {"NaN is not a coordinate",
+         "module top; leaf #(.$xposition(0.0 / 0.0)) u(); endmodule",
+         {diag::InvalidVamsSystemParameterValue}},
+        {"finite signed coordinates and positive multiplicity are accepted",
+         "module top; leaf #(.$xposition(-2.0), .$mfactor(1.5)) u(); endmodule",
+         {}},
+    };
+    checkCounterexamples("module leaf; endmodule", cases);
+}
+
+TEST_CASE("VAMS range diagnostics describe every permitted interval") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module top;
+    parameter real p = 3.0 from [0.0:2.0] from (4.0:6.0] exclude 1.0;
+    parameter real q = 1.0 from [0.0:2.0] from (4.0:6.0] exclude 1.0;
+endmodule
+)"));
+    auto& diagnostics = compilation.getAllDiagnostics();
+    REQUIRE(diagnostics.size() == 2);
+    CHECK(diagnostics[0].code == diag::VamsParameterOutOfRange);
+    CHECK(diagnostics[0].notes.size() == 2);
+    CHECK(std::get<std::string>(diagnostics[0].args.back()) == "from [0.0:2.0] or from (4.0:6.0]");
+    CHECK(diagnostics[1].code == diag::VamsParameterOutOfRange);
+    CHECK(diagnostics[1].notes.size() == 1);
+    CHECK(std::get<std::string>(diagnostics[1].args.back()) == "exclude 1.0");
+}
+
+TEST_CASE("VAMS pre-evaluated system parameter overrides can lack defparam syntax") {
+    HierarchyOverrideNode node;
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams("module top; endmodule"));
+    auto& root = compilation.getRoot();
+    auto& definition = root.find<InstanceSymbol>("top").getDefinition();
+
+    node.namedParamOverrides["$angle"].cv = real_t(45.0);
+    auto& instance = InstanceSymbol::createDefault(compilation, definition, &node);
+    instance.setParent(root);
+
+    auto value = vams::getSystemParameterOverride(instance.body, "$angle");
+    REQUIRE(value);
+    REQUIRE(value->getConstant());
+    CHECK(value->getConstant()->real() == 45.0);
+    CHECK(value->sourceRange.start() == instance.location);
 }

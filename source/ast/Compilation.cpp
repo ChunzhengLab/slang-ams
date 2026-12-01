@@ -1650,8 +1650,10 @@ void Compilation::elaborate() {
     DiagnosticVisitor elabVisitor(*this, numErrors, errorLimit);
     rootSym.visit(elabVisitor);
 
-    if (!elabVisitor.finishedEarly())
+    if (!elabVisitor.finishedEarly()) {
         elabVisitor.finalize();
+        vams::checkVariableDomains(*this);
+    }
 
     if (elabVisitor.finishedEarly()) {
         sawFatalError = true;
@@ -1904,7 +1906,8 @@ Diagnostic& Compilation::addDiag(Diagnostic diag) {
         return tempDiag;
     };
 
-    if (diagsDisabled)
+    // Candidate selection can depend on captured diagnostics, even in a defparam clone.
+    if (diagsDisabled && !activeCapture)
         return suppressDiag();
 
     auto isInstantiated = [](const Symbol* symbol) {

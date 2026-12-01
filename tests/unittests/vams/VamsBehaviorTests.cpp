@@ -76,7 +76,8 @@ module m;
             if (bus_value[8:1] == 8'd0 && count == 0)
                 result = 1.0;
         end
-        case (mode)
+        if ({mode[1], mode[0]} === 2'b1x) result = 4.0;
+        case ({mode[1], {mode[0]}})
             2'bx1: result = 2.0;
             2'bz0: result = 3.0;
             default: result = 0.0;
@@ -101,6 +102,10 @@ TEST_CASE("VAMS behavioral interaction counterexamples") {
          {diag::AnalogUnknownBits}},
         {"7.3.2: case equality does not inspect X or Z on a reg",
          "module m; reg state; integer val; analog if (state === 1'bx) val = 1; endmodule",
+         {diag::AnalogUnknownBits}},
+        {"7.3.2: all concatenation operands must be discrete nets to allow X or Z",
+         "module m; wire state; reg other; integer val; "
+         "analog if ({state, other} === 2'b1x) val = 1; endmodule",
          {diag::AnalogUnknownBits}},
         {"7.3.2: equality cannot inspect X or Z even on a discrete net",
          "module m; wire state; integer val; analog if (state == 1'bz) val = 1; endmodule",
@@ -190,4 +195,45 @@ endmodule
     auto& diags = sv.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::UnknownFormatSpecifier);
+}
+
+TEST_CASE("VAMS variable domains follow assignments in the elaborated instance") {
+    const Counterexample cases[] = {
+        {"analog variables cannot be read hierarchically",
+         "module child; real x; analog x = 1.0; endmodule "
+         "module top; child first(), second(); real y; analog y = second.x; endmodule",
+         {diag::VamsHierarchicalAnalogVariable}},
+        {"analog variables cannot be written hierarchically",
+         "module child; real x; analog x = 1.0; endmodule "
+         "module top; child u(); analog u.x = 2.0; endmodule",
+         {diag::VamsHierarchicalAnalogVariable}},
+        {"a digital variable may be read from an analog process hierarchically",
+         "module child; real x; initial x = 1.0; endmodule "
+         "module top; child u(); real y; analog y = u.x; endmodule",
+         {}},
+        {"analog initial and digital writes cannot assign one variable",
+         "module top; real x; initial x = 1.0; analog initial x = 2.0; endmodule",
+         {diag::VamsMixedVariableAssignment}},
+        {"reads do not define the assignment domain of a variable",
+         "module top; real x, y; initial x = 1.0; analog y = x; endmodule",
+         {}},
+    };
+    checkCounterexamples("", cases);
+}
+
+TEST_CASE("VAMS continuous nets require probes in digital functions and event operands") {
+    const Counterexample cases[] = {
+        {"digital function cannot directly read a continuous net",
+         "module m; electrical n; function integer read(input integer a); read = n; endfunction "
+         "integer y; initial y = read(0); endmodule",
+         {diag::DigitalContinuousNetReference}},
+        {"ordinary edge control in analog code cannot directly read a continuous net",
+         "module m; electrical n; real x; analog @(posedge n) x = 1.0; endmodule",
+         {diag::DigitalContinuousNetReference}},
+        {"discrete edge controls and continuous monitored events are accepted",
+         "module m; electrical n; wire d; real x; "
+         "analog begin @(posedge d) x = 1.0; @(cross(Sense(n), 1)) x = 2.0; end endmodule",
+         {}},
+    };
+    checkCounterexamples(disciplines, cases);
 }

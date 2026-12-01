@@ -136,6 +136,12 @@ void DeclaredType::resolveType(const ASTContext& typeContext,
                 *syntax, *initializerSyntax, {initializerLocation, initializerLocation + 1},
                 initializerContext, typeContext, extraFlags);
             SLANG_ASSERT(initializer);
+            if (!vams::checkParameterStringConversion(
+                    parent, *initializer, *type, initializerContext,
+                    flags.has(DeclaredTypeFlags::InitializerOverridden))) {
+                initializer = comp.emplace<InvalidExpression>(initializer, comp.getErrorType());
+                type = &comp.getErrorType();
+            }
         }
     }
     else if (flags.has(DeclaredTypeFlags::InterconnectNet)) {
@@ -510,6 +516,12 @@ void DeclaredType::resolveAt(const ASTContext& context) const {
     initializer = &Expression::bindRValue(*targetType, *initializerSyntax,
                                           {initializerLocation, initializerLocation + 1}, context,
                                           extraFlags);
+    if (!vams::checkParameterStringConversion(parent, *initializer, *targetType, context,
+                                              flags.has(
+                                                  DeclaredTypeFlags::InitializerOverridden))) {
+        initializer = context.getCompilation().emplace<InvalidExpression>(
+            initializer, context.getCompilation().getErrorType());
+    }
     vams::checkWrealInitializer(parent, *initializer, context);
 }
 

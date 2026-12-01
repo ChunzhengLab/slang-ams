@@ -109,9 +109,10 @@ struct NameComponents {
     SourceRange range;
     std::span<const ElementSelectSyntax* const> selectors;
     const ParameterValueAssignmentSyntax* paramAssignments = nullptr;
+    const NameSyntax* syntax = nullptr;
 
     NameComponents() = default;
-    NameComponents(const NameSyntax& name) {
+    NameComponents(const NameSyntax& name) : syntax(&name) {
         switch (name.kind) {
             case SyntaxKind::IdentifierName:
                 set(name.as<IdentifierNameSyntax>().identifier);
@@ -471,7 +472,7 @@ bool lookupDownward(std::span<const NamePlusLoc> nameParts, NameComponents name,
 
         if (!name.selectors.empty()) {
             symbol = Lookup::selectChild(*symbol, name.selectors, context, result);
-            if (!symbol)
+            if (!symbol || symbol->kind == SymbolKind::UninstantiatedDef)
                 return false;
         }
 
@@ -502,6 +503,14 @@ bool lookupDownward(std::span<const NamePlusLoc> nameParts, NameComponents name,
 
         auto& scope = symbol->as<Scope>();
         symbol = scope.find(name.text);
+        if (symbol && symbol->kind == SymbolKind::Parameter && symbol->name != name.text) {
+            auto& map = scope.getNameMap();
+            auto alias = map.find(name.text);
+            if (alias != map.end() && !vams::checkParameterAliasReference(
+                                          *alias->second, name.syntax, *context.scope, result)) {
+                return false;
+            }
+        }
         if (!symbol) {
             // If we did the lookup in a modport, check to see if the symbol actually
             // exists in the parent interface.
@@ -2215,6 +2224,9 @@ void Lookup::unqualifiedImpl(const Scope& scope, std::string_view name, LookupLo
         if (locationGood || flags.has(LookupFlags::AllowDeclaredAfter)) {
             // Unwrap the symbol if it's hidden behind an import or hoisted enum member.
             if (symbol->kind == SymbolKind::TransparentMember) {
+                if (!vams::checkParameterAliasReference(*symbol, originalSyntax, originalScope,
+                                                        result))
+                    return;
                 do {
                     symbol = &symbol->as<TransparentMemberSymbol>().wrapped;
                 } while (symbol->kind == SymbolKind::TransparentMember);

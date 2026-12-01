@@ -120,6 +120,10 @@ public:
     explicit DefParamSymbol(SourceLocation loc) : Symbol(SymbolKind::DefParam, "", loc) {}
 
     const Symbol* getTarget() const;
+
+    /// The instance targeted by a defparam which names a paramset parameter.
+    const InstanceSymbol* getParamsetInstance() const;
+
     const Expression& getInitializer() const;
     const ConstantValue& getValue() const;
 
@@ -135,6 +139,7 @@ private:
 
     mutable const Expression* initializer = nullptr;
     mutable const Symbol* target = nullptr;
+    mutable const InstanceSymbol* paramsetInstance = nullptr;
 };
 
 /// Represents a specify parameter.

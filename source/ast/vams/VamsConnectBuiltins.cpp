@@ -10,6 +10,7 @@
 #include "slang/ast/ASTContext.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
+#include "slang/ast/Lookup.h"
 #include "slang/ast/SystemSubroutine.h"
 #include "slang/ast/TimingControl.h"
 #include "slang/ast/expressions/MiscExpressions.h"
@@ -20,6 +21,7 @@
 #include "slang/ast/types/AllTypes.h"
 #include "slang/ast/vams/VamsSymbols.h"
 #include "slang/diagnostics/VamsDiags.h"
+#include "slang/syntax/AllSyntax.h"
 #include "slang/util/ScopeGuard.h"
 
 namespace slang::ast::vams {
@@ -259,6 +261,104 @@ public:
     }
 };
 
+const syntax::NameSyntax* aliasPath(const CallExpression& call, const ASTContext& context) {
+    auto value = context.tryEval(*call.arguments()[1]).convertToStr();
+    if (!value || value.str().empty())
+        return nullptr;
+
+    Diagnostics diags;
+    auto& name = context.getCompilation().tryParseName(value.str(), diags);
+    auto range = name.sourceRange();
+    auto text = std::string_view(value.str());
+    auto last = text.find_last_not_of(" \t\n\r");
+    if (!diags.empty() || !range.start() || last == std::string_view::npos ||
+        range.end().offset() != last + 1) {
+        return nullptr;
+    }
+    return &name;
+}
+
+const NetSymbol* portAliasTarget(const CallExpression& call, const NetSymbol& source,
+                                 const ASTContext& context) {
+    using namespace syntax;
+    auto name = aliasPath(call, context);
+    auto body = context.scope->getContainingInstance();
+    if (!name || !body)
+        return nullptr;
+
+    if (auto scoped = name->as_if<ScopedNameSyntax>()) {
+        LookupResult lookup;
+        Lookup::name(*scoped->left, context, LookupFlags::ForceHierarchical, lookup);
+        auto instance = lookup.found ? lookup.found->as_if<InstanceSymbol>() : nullptr;
+        if (!instance || lookup.hasError() || !lookup.selectors.empty())
+            return nullptr;
+        body = &instance->body;
+        name = scoped->right;
+    }
+
+    auto identifier = name->getFirstToken().valueText();
+    auto symbol = body->findPort(identifier);
+    auto port = symbol ? symbol->as_if<PortSymbol>() : nullptr;
+    auto target = port && port->internalSymbol ? port->internalSymbol->as_if<NetSymbol>() : nullptr;
+    if (!target || getNetDomain(*target) != DisciplineDomain::Continuous ||
+        !source.discipline->isCompatibleWith(*target->discipline)) {
+        return nullptr;
+    }
+
+    auto& type = port->getType();
+    if (auto select = name->as_if<IdentifierSelectNameSyntax>()) {
+        if (select->selectors.size() != 1 || !type.hasFixedRange())
+            return nullptr;
+        auto bit = select->selectors[0]->selector->as_if<BitSelectSyntax>();
+        if (!bit)
+            return nullptr;
+        Compilation::DiagnosticCapture capture(context.getCompilation());
+        auto& index = Expression::bind(*bit->expr, context);
+        auto value = context.tryEval(index);
+        if (!value.isInteger())
+            return nullptr;
+        auto integer = value.integer().as<int32_t>();
+        if (!integer || !type.getFixedRange().containsPoint(*integer))
+            return nullptr;
+    }
+    else if (name->kind != SyntaxKind::IdentifierName || !type.isScalar()) {
+        return nullptr;
+    }
+    return target;
+}
+
+struct AliasSourceFinder
+    : ASTVisitor<AliasSourceFinder,
+                 VisitFlags::Symbols | VisitFlags::Statements | VisitFlags::Expressions> {
+    const NetSymbol& net;
+    const CallExpression* excluded;
+    bool requireValidPort;
+    bool found = false;
+
+    AliasSourceFinder(const NetSymbol& net, bool requireValidPort,
+                      const CallExpression* excluded = nullptr) :
+        net(net), excluded(excluded), requireValidPort(requireValidPort) {}
+
+    void handle(const InstanceSymbol&) {}
+    void handle(const ProceduralBlockSymbol& block) {
+        if (!found && block.procedureKind == ProceduralBlockKind::AnalogInitial)
+            block.getBody().visit(*this);
+    }
+
+    void handle(const CallExpression& call) {
+        auto system = std::get_if<CallExpression::SystemCallInfo>(&call.subroutine);
+        auto name = call.getSubroutineName();
+        if (system && &call != excluded && call.arguments().size() == 2 &&
+            (name == "$analog_port_alias" || (!requireValidPort && name == "$analog_node_alias")) &&
+            getNet(*call.arguments()[0]) == &net) {
+            ASTContext context(*system->scope, LookupLocation::max);
+            found |= !requireValidPort || portAliasTarget(call, net, context) != nullptr;
+        }
+        if (!found)
+            visitDefault(call);
+    }
+};
+
 class AliasGuards
     : public ASTVisitor<AliasGuards, VisitFlags::Statements | VisitFlags::Expressions> {
     ASTContext context;
@@ -304,12 +404,39 @@ public:
     }
 
     void handle(const CallExpression& call) {
+        auto system = std::get_if<CallExpression::SystemCallInfo>(&call.subroutine);
         auto name = call.getSubroutineName();
-        if (call.isSystemCall() && (name == "$analog_node_alias" || name == "$analog_port_alias") &&
-            std::ranges::any_of(guards, [&](auto expr) {
-                return !context.tryEval(*expr) && !usesUnboundParameter(*expr, context);
-            })) {
-            context.addDiag(diag::VamsAnalogAliasConditional, call.sourceRange);
+        if (system && call.arguments().size() == 2 &&
+            (name == "$analog_node_alias" || name == "$analog_port_alias")) {
+            if (std::ranges::any_of(guards, [&](auto expr) {
+                    return !context.tryEval(*expr) && !usesUnboundParameter(*expr, context);
+                })) {
+                context.addDiag(diag::VamsAnalogAliasConditional, call.sourceRange);
+            }
+            ASTContext callContext(*system->scope, LookupLocation::max);
+            if (auto source = getNet(*call.arguments()[0])) {
+                const NetSymbol* target = nullptr;
+                if (name == "$analog_port_alias") {
+                    target = portAliasTarget(call, *source, callContext);
+                }
+                else if (auto path = aliasPath(call, callContext)) {
+                    LookupResult result;
+                    Lookup::name(*path, callContext, LookupFlags::None, result);
+                    if (result.found && !result.hasError())
+                        target = result.found->as_if<NetSymbol>();
+                }
+                if (target) {
+                    if (auto body = target->getParentScope()->getContainingInstance()) {
+                        AliasSourceFinder finder(*target, false, &call);
+                        body->visit(finder);
+                        if (finder.found) {
+                            context.addDiag(diag::VamsAnalogAliasChained,
+                                            call.arguments()[1]->sourceRange)
+                                << target->name;
+                        }
+                    }
+                }
+            }
         }
         visitDefault(call);
     }
@@ -332,6 +459,17 @@ TimingControl* bindDriverUpdate(parsing::Token edge, const Expression& signal,
     }
 
     return comp.emplace<SignalEventControl>(EdgeKind::DriverUpdate, signal, condition, range);
+}
+
+const NetSymbol* findAnalogPortAlias(const InstanceBodySymbol& body, std::string_view name) {
+    auto symbol = body.find(name);
+    auto net = symbol ? symbol->as_if<NetSymbol>() : nullptr;
+    if (!net || getNetDomain(*net) != DisciplineDomain::Continuous)
+        return nullptr;
+
+    AliasSourceFinder finder(*net, true);
+    body.visit(finder);
+    return finder.found ? net : nullptr;
 }
 
 void checkAnalogAliasGuards(const Statement& body, const Scope& scope) {

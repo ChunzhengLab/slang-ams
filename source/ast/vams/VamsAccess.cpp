@@ -117,17 +117,20 @@ const InstanceBodySymbol* findInstance(const ExpressionSyntax& syntax, const AST
 struct AccessTarget {
     const BranchSymbol* branch = nullptr;
     const PortSymbol* port = nullptr;
+    const NetSymbol* portAlias = nullptr;
     std::array<const DisciplineSymbol*, 2> disciplines = {};
     size_t netCount = 0;
     SmallVector<const Expression*, 3> operands;
 
     bool addPort(const PortBranchExpressionSyntax& syntax, const ASTContext& context) {
         SmallVector<const ElementSelectSyntax*, 2> selectors;
-        port = resolvePortBranch(*syntax.port, context, selectors);
-        if (!port)
+        port = resolvePortBranch(*syntax.port, context, selectors, &portAlias);
+        if (!port && !portAlias)
             return false;
 
-        auto net = port->internalSymbol ? port->internalSymbol->as_if<NetSymbol>() : nullptr;
+        auto net = portAlias;
+        if (port && port->internalSymbol)
+            net = port->internalSymbol->as_if<NetSymbol>();
         if (!net) {
             context.addDiag(diag::InvalidBranchTerminal, syntax.sourceRange());
             return false;
@@ -141,10 +144,11 @@ struct AccessTarget {
 
         disciplines[0] = net->discipline;
         auto& comp = context.getCompilation();
+        const Symbol& operand = port ? static_cast<const Symbol&>(*port) : *portAlias;
         operands.push_back(comp.emplace<ArbitrarySymbolExpression>(
-            *context.scope, *port, comp.getVoidType(), nullptr, syntax.sourceRange()));
+            *context.scope, operand, comp.getVoidType(), nullptr, syntax.sourceRange()));
 
-        auto& type = port->getType();
+        auto& type = port ? port->getType() : portAlias->getType();
         const bool isBus = type.isPackedArray() || type.isUnpackedArray();
         if (isBus || !selectors.empty()) {
             auto range = isBus ? std::optional(type.getFixedRange()) : std::nullopt;
@@ -228,7 +232,7 @@ struct AccessTarget {
     }
 
     const NatureSymbol* getNature(PotentialOrFlow quantity) const {
-        if (port || (branch && branch->getPort())) {
+        if (port || portAlias || (branch && branch->getPort())) {
             if (quantity != PotentialOrFlow::Flow)
                 return nullptr;
         }
@@ -241,7 +245,8 @@ struct AccessTarget {
 } // namespace
 
 const PortSymbol* resolvePortBranch(const NameSyntax& syntax, const ASTContext& context,
-                                    SmallVectorBase<const ElementSelectSyntax*>& selectors) {
+                                    SmallVectorBase<const ElementSelectSyntax*>& selectors,
+                                    const NetSymbol** portAlias) {
     const auto* instance = context.scope->getContainingInstance();
     const auto* name = &syntax;
     if (auto scoped = name->as_if<ScopedNameSyntax>()) {
@@ -261,8 +266,12 @@ const PortSymbol* resolvePortBranch(const NameSyntax& syntax, const ASTContext& 
 
     auto symbol = instance ? instance->findPort(identifier) : nullptr;
     auto port = symbol ? symbol->as_if<PortSymbol>() : nullptr;
-    if (!port)
-        context.addDiag(diag::PortBranchNotAPort, name->sourceRange()) << identifier;
+    if (!port) {
+        if (portAlias && instance)
+            *portAlias = findAnalogPortAlias(*instance, identifier);
+        if (!portAlias || !*portAlias)
+            context.addDiag(diag::PortBranchNotAPort, name->sourceRange()) << identifier;
+    }
     return port;
 }
 

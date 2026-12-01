@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "slang/util/FlatMap.h"
+#include "slang/util/SmallVector.h"
 
 namespace slang::ast {
 class InstanceBodySymbol;
@@ -24,10 +25,19 @@ class WrealConnections {
 public:
     explicit WrealConnections(const RootSymbol& root);
 
-    // Each group lists the segments of one real net, starting with a wreal declaration.
+    using Bounds = std::pair<uint64_t, uint64_t>;
+    struct Alias {
+        const PortSymbol* port;
+        const NetSymbol* other;
+        Bounds source;
+        Bounds destination;
+    };
+
+    // A port can join a selected portion of a net to another segment.
+    flat_hash_map<const NetSymbol*, SmallVector<Alias, 2>> adjacent;
+    flat_hash_map<const NetSymbol*, SmallVector<Bounds, 2>> realRanges;
     std::vector<std::vector<const NetSymbol*>> groups;
     flat_hash_set<const PortSymbol*> ports;
-    flat_hash_set<const NetSymbol*> nets;
     flat_hash_set<const InstanceBodySymbol*> uniqueBodies;
     std::vector<const InstanceSymbol*> cachedInstances;
 };

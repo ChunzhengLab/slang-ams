@@ -561,6 +561,8 @@ void Compilation::resolveDefParamsAndBinds() {
         ConstantValue value;
         std::string pathStr;
         bool isImplicitString = false;
+        bool targetsParamset = false;
+        std::string_view canonicalName;
     };
     SmallVector<OverrideEntry, 4> overrides;
 
@@ -608,8 +610,9 @@ void Compilation::resolveDefParamsAndBinds() {
             auto [existing,
                   inserted] = [&]() -> std::pair<HierarchyOverrideNode::ParamOverride*, bool> {
                 if (!entry.implicitName.empty()) {
-                    auto [it, added] = node->namedParamOverrides.emplace(entry.implicitName,
-                                                                         newOverride);
+                    auto& namedOverrides = entry.targetsParamset ? node->paramsetParamOverrides
+                                                                 : node->namedParamOverrides;
+                    auto [it, added] = namedOverrides.emplace(entry.implicitName, newOverride);
                     return {&it->second, added};
                 }
                 auto [it, added] = node->paramOverrides.emplace(entry.targetSyntax, newOverride);
@@ -623,11 +626,10 @@ void Compilation::resolveDefParamsAndBinds() {
             // result is undefined, so we just keep the first one we found.
             SLANG_ASSERT(existing->defparam);
             auto prevSyntax = existing->defparam;
-            bool aliasConflict = isFinal && !entry.implicitName.empty() &&
-                                 vams::checkSystemParameterDefparamAliases(*c.root,
-                                                                           entry.implicitName,
-                                                                           *prevSyntax,
-                                                                           *entry.defparamSyntax);
+            bool aliasConflict = isFinal && !entry.canonicalName.empty() &&
+                                 vams::checkParameterDefparamAliases(*c.root, entry.canonicalName,
+                                                                     *prevSyntax,
+                                                                     *entry.defparamSyntax);
             auto ignored = entry.defparamSyntax;
             if (auto sm = c.getSourceManager()) {
                 auto isBefore = sm->isBeforeInCompilationUnit(
@@ -685,11 +687,21 @@ void Compilation::resolveDefParamsAndBinds() {
                 overrides.emplace_back();
             }
             else {
-                auto name = vams::implicitSystemParameterName(*target);
-                overrides.push_back({OpaqueInstancePath(*target), getTargetSyntax(*target, name),
-                                     name, defparam->getSyntax(), defparam->getValue(),
-                                     target->getHierarchicalPath(),
-                                     defparam->getInitializer().isImplicitString()});
+                auto instance = defparam->getParamsetInstance();
+                auto name = instance ? target->name : vams::implicitSystemParameterName(*target);
+                auto& targetSite = instance ? static_cast<const Symbol&>(*instance) : *target;
+                auto targetSyntax = instance ? instance->getSyntax()
+                                             : getTargetSyntax(*target, name);
+                auto path = targetSite.getHierarchicalPath();
+                if (instance) {
+                    path += '.';
+                    path += target->name;
+                }
+
+                overrides.push_back({OpaqueInstancePath(targetSite), targetSyntax, name,
+                                     defparam->getSyntax(), defparam->getValue(), std::move(path),
+                                     defparam->getInitializer().isImplicitString(),
+                                     instance != nullptr, target->name});
             }
         }
 
@@ -848,9 +860,12 @@ void Compilation::resolveDefParamsAndBinds() {
                 const SyntaxNode* targetNode = nullptr;
                 std::string_view implicitName;
                 auto target = v.found[j]->getTarget();
+                auto instance = v.found[j]->getParamsetInstance();
                 if (target) {
-                    implicitName = vams::implicitSystemParameterName(*target);
-                    targetNode = getTargetSyntax(*target, implicitName);
+                    implicitName = instance ? target->name
+                                            : vams::implicitSystemParameterName(*target);
+                    targetNode = instance ? instance->getSyntax()
+                                          : getTargetSyntax(*target, implicitName);
                 }
 
                 auto getRange = [&] {
@@ -862,7 +877,8 @@ void Compilation::resolveDefParamsAndBinds() {
                 auto& prevEntry = overrides[j];
                 if (prevEntry.targetSyntax && targetNode &&
                     (prevEntry.targetSyntax != targetNode ||
-                     prevEntry.implicitName != implicitName)) {
+                     prevEntry.implicitName != implicitName ||
+                     prevEntry.targetsParamset != (instance != nullptr))) {
                     auto& diag = root->addDiag(diag::DefParamTargetChange, getRange());
                     diag << prevEntry.pathStr;
                     diag << target->getHierarchicalPath();
