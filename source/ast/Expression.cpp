@@ -1479,6 +1479,11 @@ static const SyntaxNode* findOverrideNodeSource(const HierarchyOverrideNode& nod
             return val.defparam;
     }
 
+    for (auto& [_, val] : node.paramsetParamOverrides) {
+        if (val.defparam)
+            return val.defparam;
+    }
+
     for (auto& [info, _] : node.binds) {
         if (info.bindSyntax)
             return info.bindSyntax;

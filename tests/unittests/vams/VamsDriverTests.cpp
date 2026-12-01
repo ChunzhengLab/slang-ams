@@ -228,3 +228,31 @@ TEST_CASE("VAMS analog node alias counterexamples") {
     };
     checkCounterexamples(disciplines, cases);
 }
+
+TEST_CASE("VAMS port aliases support a port flow access") {
+    const Counterexample cases[] = {
+        {"the access can precede the analog initial block",
+         R"(module sub(p); inout p; electrical p; endmodule
+            module top;
+                electrical n, a;
+                sub u(n);
+                integer ok; real current;
+                analog current = I(<a>);
+                analog initial ok = $analog_port_alias(a, "u.p");
+            endmodule)",
+         {}},
+        {"a nonexistent port does not turn a node into a port alias",
+         R"(module top;
+                electrical a;
+                integer ok; real current;
+                analog initial ok = $analog_port_alias(a, "missing.p");
+                analog current = I(<a>);
+            endmodule)",
+         {diag::PortBranchNotAPort}},
+    };
+    checkCounterexamples(R"(
+nature Current; units = "A"; access = I; abstol = 1p; endnature
+discipline electrical; flow Current; domain continuous; enddiscipline
+)",
+                         cases);
+}

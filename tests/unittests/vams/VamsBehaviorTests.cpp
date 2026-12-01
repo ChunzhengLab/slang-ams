@@ -76,7 +76,8 @@ module m;
             if (bus_value[8:1] == 8'd0 && count == 0)
                 result = 1.0;
         end
-        case (mode)
+        if ({mode[1], mode[0]} === 2'b1x) result = 4.0;
+        case ({mode[1], {mode[0]}})
             2'bx1: result = 2.0;
             2'bz0: result = 3.0;
             default: result = 0.0;
@@ -101,6 +102,10 @@ TEST_CASE("VAMS behavioral interaction counterexamples") {
          {diag::AnalogUnknownBits}},
         {"7.3.2: case equality does not inspect X or Z on a reg",
          "module m; reg state; integer val; analog if (state === 1'bx) val = 1; endmodule",
+         {diag::AnalogUnknownBits}},
+        {"7.3.2: all concatenation operands must be discrete nets to allow X or Z",
+         "module m; wire state; reg other; integer val; "
+         "analog if ({state, other} === 2'b1x) val = 1; endmodule",
          {diag::AnalogUnknownBits}},
         {"7.3.2: equality cannot inspect X or Z even on a discrete net",
          "module m; wire state; integer val; analog if (state == 1'bz) val = 1; endmodule",

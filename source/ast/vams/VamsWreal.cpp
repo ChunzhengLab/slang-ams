@@ -14,6 +14,8 @@
 #include "slang/ast/ASTContext.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
+#include "slang/ast/EvalContext.h"
+#include "slang/ast/ValuePath.h"
 #include "slang/ast/expressions/AssignmentExpressions.h"
 #include "slang/ast/symbols/PortSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
@@ -47,8 +49,23 @@ const NetSymbol* getPortNet(const PortSymbol& port) {
     return nullptr;
 }
 
-bool isWholeNetReference(const Expression& expr) {
-    return ValueExpressionBase::isKind(expr.kind);
+using DriverBounds = WrealConnections::Bounds;
+
+DriverBounds realNetDriverBounds(const NetSymbol& net, DriverBounds bounds);
+
+std::optional<DriverBounds> getAliasBounds(const NetSymbol& net, const Expression* expr,
+                                           const Scope& scope) {
+    auto width = net.getType().getSelectableWidth();
+    if (width == 0)
+        return std::nullopt;
+    if (!expr)
+        return realNetDriverBounds(net, {0, width - 1});
+
+    EvalContext evalContext(ASTContext(scope, LookupLocation::max));
+    ValuePath path(*expr, evalContext);
+    if (!path.lsp || !path.isFullyStatic() || path.rootSymbol() != &net)
+        return std::nullopt;
+    return realNetDriverBounds(net, path.lspBounds);
 }
 
 bool isWireOrTri(const NetSymbol& net) {
@@ -165,10 +182,9 @@ const Type& checkWrealPort(const PortSymbol* port, const Type& expected, const E
         context.addDiag(diag::WrealConnectionShape, actual.sourceRange) << expected << *actual.type;
     }
     else if (internal && external && (wireOrTri || port->direction != ArgumentDirection::In) &&
-             (!isWholeNetReference(actual) ||
-              (port->getInternalExpr() && !isWholeNetReference(*port->getInternalExpr())))) {
-        context.addDiag(diag::VamsNotYetSupported, actual.sourceRange)
-            << "collapsed wreal ports with net selections"sv;
+             (!getAliasBounds(*external, &actual, *context.scope) ||
+              !getAliasBounds(*internal, port->getInternalExpr(), *port->getParentScope()))) {
+        context.addDiag(diag::WrealConnectionStaticSelection, actual.sourceRange);
     }
     else {
         // A compatible wire or tri at a port is part of the real net [3.7].
@@ -218,11 +234,6 @@ bool canCollapse(const NetSymbol& net) {
 }
 
 struct PortAliases : ASTVisitor<PortAliases, VisitFlags::Symbols> {
-    struct Alias {
-        const PortSymbol* port;
-        const NetSymbol* other;
-    };
-
     struct Boundary {
         const NetSymbol* internal;
         const NetSymbol* external;
@@ -232,7 +243,7 @@ struct PortAliases : ASTVisitor<PortAliases, VisitFlags::Symbols> {
         bool incompatibleType;
     };
 
-    flat_hash_map<const NetSymbol*, SmallVector<Alias, 2>> adjacent;
+    decltype(WrealConnections::adjacent) adjacent;
     std::vector<const NetSymbol*> realNets;
     std::vector<Boundary> boundaries;
     std::vector<const PortSymbol*> drivenRealInputs;
@@ -258,10 +269,6 @@ struct PortAliases : ASTVisitor<PortAliases, VisitFlags::Symbols> {
                 expr = &assignment->left();
             expr = &expr->unwrapImplicitConversions();
             auto internalExpr = port->getInternalExpr();
-            if (!isWholeNetReference(*expr) ||
-                (internalExpr && !isWholeNetReference(*internalExpr)))
-                continue;
-
             auto external = getNet(expr->getSymbolReference());
             if (!internal || !external || getNetDomain(*internal) != DisciplineDomain::Discrete ||
                 getNetDomain(*external) != DisciplineDomain::Discrete) {
@@ -275,8 +282,13 @@ struct PortAliases : ASTVisitor<PortAliases, VisitFlags::Symbols> {
                                    : isWreal(external) ? haveSameShape(extType, intType)
                                                        : intType.isEquivalent(extType);
             if (!incompatibleType && sameShape) {
-                adjacent[internal].push_back({port, external});
-                adjacent[external].push_back({port, internal});
+                auto intBounds = getAliasBounds(*internal, internalExpr, instance.body);
+                auto extBounds = getAliasBounds(*external, expr, *instance.getParentScope());
+                if (intBounds && extBounds &&
+                    intBounds->second - intBounds->first == extBounds->second - extBounds->first) {
+                    adjacent[internal].push_back({port, external, *intBounds, *extBounds});
+                    adjacent[external].push_back({port, internal, *extBounds, *intBounds});
+                }
             }
             else {
                 boundaries.push_back(
@@ -301,8 +313,6 @@ const WrealConnections* getWrealConnections(const Symbol& symbol) {
     auto scope = symbol.getParentScope();
     return scope ? getWrealConnections(scope->getCompilation()) : nullptr;
 }
-
-using DriverBounds = std::pair<uint64_t, uint64_t>;
 
 DriverBounds realNetDriverBounds(const NetSymbol& net, DriverBounds bounds) {
     const Type* leaf = &net.getType();
@@ -332,14 +342,15 @@ WrealConnections::WrealConnections(const RootSymbol& root) {
     for (auto instance : root.topInstances)
         instance->visit(aliases);
 
+    adjacent = std::move(aliases.adjacent);
     for (auto seed : aliases.realNets) {
-        if (!aliases.adjacent.contains(seed) || !nets.emplace(seed).second)
+        if (!adjacent.contains(seed) || !nets.emplace(seed).second)
             continue;
 
         auto& group = groups.emplace_back();
         group.push_back(seed);
         for (size_t i = 0; i < group.size(); i++) {
-            for (auto& alias : aliases.adjacent.at(group[i])) {
+            for (auto& alias : adjacent.at(group[i])) {
                 ports.emplace(alias.port);
                 if (nets.emplace(alias.other).second)
                     group.push_back(alias.other);
@@ -451,60 +462,77 @@ void checkCollapsedWrealDrivers(const Compilation& compilation,
     struct DriverSite {
         const NetSymbol* net;
         SourceRange range;
+        DriverBounds bounds;
     };
-    using DriverMap = IntervalMap<uint64_t, DriverSite, 4>;
-    BumpAllocator storage;
-    DriverMap::allocator_type allocator(storage);
 
     for (auto& group : connections->groups) {
-        DriverMap seen;
-        auto addDriver = [&](const NetSymbol& net, DriverBounds bounds, SourceRange range) {
-            for (auto it = seen.find(bounds); it != seen.end(); ++it) {
-                auto& previous = *it;
-                // Ordinary UDN overlap checking already handled drivers on this segment.
-                if (previous.net == &net)
-                    continue;
-
-                auto& first = *group.front();
-                auto& diag = context.addDiag(first, diag::MultipleUDNTDrivers, range);
-                diag << first.name << first.netType.name;
-                if (previous.range == range) {
-                    diag.addNote(diag::NoteFromHere2, SourceLocation::NoLocation)
-                        << net.getHierarchicalPath() << previous.net->getHierarchicalPath();
-                }
-                else {
-                    diag.addNote(diag::NoteAssignedHere, previous.range);
-                }
-                return false;
-            }
-
-            seen.insert(bounds, DriverSite{&net, range}, allocator);
-            return true;
-        };
-
-        bool ok = true;
+        flat_hash_map<const NetSymbol*, SmallVector<DriverSite, 2>> drivers;
         for (auto net : group) {
-            auto drivers = tracker.getDrivers(*net);
-            for (auto driver : drivers) {
+            auto& sites = drivers[net];
+            auto tracked = tracker.getDrivers(*net);
+            for (auto driver : tracked) {
                 if (driver->kind == analysis::DriverKind::Continuous) {
-                    ok = addDriver(*net, realNetDriverBounds(*net, driver->getBounds()),
-                                   driver->getSourceRange());
-                    if (!ok)
-                        break;
+                    sites.push_back({net, driver->getSourceRange(),
+                                     realNetDriverBounds(*net, driver->getBounds())});
                 }
             }
 
-            // The normal driver map adds declaration assignments when a
-            // second driver appears. Account for a lone assignment here.
-            if (drivers.empty() && net->getInitializer()) {
-                ok = addDriver(
-                    *net, realNetDriverBounds(*net, {0, net->getType().getSelectableWidth() - 1}),
-                    net->getInitializer()->sourceRange);
+            // The tracker records a declaration initializer when another driver appears.
+            if (tracked.empty() && net->getInitializer()) {
+                auto bounds = realNetDriverBounds(*net,
+                                                  {0, net->getType().getSelectableWidth() - 1});
+                sites.push_back({net, net->getInitializer()->sourceRange, bounds});
             }
-            if (!ok)
+        }
+
+        bool reported = false;
+        for (auto net : group) {
+            for (auto& driver : drivers.at(net)) {
+                using Segment = std::pair<const NetSymbol*, DriverBounds>;
+                SmallVector<Segment> pending{{net, driver.bounds}};
+                flat_hash_set<Segment> visited;
+                visited.insert(pending.front());
+                for (size_t index = 0; index < pending.size() && !reported; index++) {
+                    auto [segment, bounds] = pending[index];
+                    for (auto& other : drivers.at(segment)) {
+                        // The tracker checks directly overlapping drivers on the same segment.
+                        if (segment == net || bounds.first > other.bounds.second ||
+                            other.bounds.first > bounds.second)
+                            continue;
+
+                        auto& first = *group.front();
+                        auto& diag = context.addDiag(first, diag::MultipleUDNTDrivers, other.range);
+                        diag << first.name << first.netType.name;
+                        if (other.range == driver.range) {
+                            diag.addNote(diag::NoteFromHere2, SourceLocation::NoLocation)
+                                << other.net->getHierarchicalPath()
+                                << driver.net->getHierarchicalPath();
+                        }
+                        else {
+                            diag.addNote(diag::NoteAssignedHere, driver.range);
+                        }
+                        reported = true;
+                        break;
+                    }
+
+                    for (auto& alias : connections->adjacent.at(segment)) {
+                        auto lower = std::max(bounds.first, alias.source.first);
+                        auto upper = std::min(bounds.second, alias.source.second);
+                        if (lower > upper)
+                            continue;
+                        Segment next{alias.other,
+                                     {lower - alias.source.first + alias.destination.first,
+                                      upper - alias.source.first + alias.destination.first}};
+                        if (visited.insert(next).second)
+                            pending.push_back(next);
+                    }
+                }
+                if (reported)
+                    break;
+            }
+            if (reported)
                 break;
         }
-        seen.clear(allocator);
     }
 }
 

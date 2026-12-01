@@ -89,8 +89,6 @@ namespace {
 using Assignments = flat_hash_map<std::string_view, const ExpressionSyntax*>;
 using CandidateScore = std::tuple<size_t, std::make_signed_t<size_t>, size_t>;
 
-constexpr auto paramsetStatistics = "statistical functions in parameter expressions"sv;
-
 struct Candidate {
     ParamsetSymbol* scope = nullptr;
     const DefinitionSymbol* module = nullptr;
@@ -126,7 +124,9 @@ bool isOutput(const Symbol& symbol) {
     auto variable = symbol.as_if<VariableSymbol>();
     return variable && (variable->getType().isIntegral() || variable->getType().isFloating()) &&
            std::ranges::any_of(symbol.getParentScope()->getCompilation().getAttributes(symbol),
-                               [](auto attr) { return attr->name == "desc"sv; });
+                               [](auto attr) {
+                                   return attr->name == "desc"sv || attr->name == "units"sv;
+                               });
 }
 
 std::optional<size_t> countUnconnected(const DefinitionSymbol& module,
@@ -243,6 +243,19 @@ bool isValueParameter(const ParameterDeclarationStatementSyntax& statement) {
             return true;
         default:
             return false;
+    }
+}
+
+void getParameterDeclarations(const ParamSetDeclarationSyntax& syntax, const Scope& lexicalScope,
+                              SmallVectorBase<ParameterBuilder::Decl>& declarations) {
+    for (auto item : syntax.items) {
+        if (auto param = item->as_if<ParameterDeclarationStatementSyntax>();
+            param && isValueParameter(*param)) {
+            ParameterBuilder::createDecls(lexicalScope, *param->parameter,
+                                          param->parameter->keyword.kind ==
+                                              TokenKind::LocalParamKeyword,
+                                          /* isPort */ true, param->attributes, declarations);
+        }
     }
 }
 
@@ -418,10 +431,11 @@ private:
                     walk(*branch, history);
             }
         }
-        else if (context && StatementSyntax::isKind(node.kind) &&
+        else if (!context && StatementSyntax::isKind(node.kind) &&
                  containsParamsetAssignment(node)) {
-            context->addDiag(diag::VamsNotYetSupported, node.sourceRange())
-                << "paramset assignments in this statement"sv;
+            // Annex A allows analog function loops but their bodies cannot contain
+            // the special paramset assignments.
+            scope.addDiag(diag::InvalidParamsetAssignmentStatement, node.sourceRange());
         }
     }
 };
@@ -448,7 +462,8 @@ public:
 
     Candidate choose(std::string_view name, const Assignments& named,
                      std::span<const ExpressionSyntax* const> ordered,
-                     const ASTContext& overrideContext) {
+                     const ASTContext& overrideContext,
+                     const HierarchyOverrideNode* overrides = nullptr, bool provisional = false) {
         auto declarations = comp.getVamsState().getParamsets(name);
         Candidate best;
         Candidate failure;
@@ -466,7 +481,8 @@ public:
                 continue;
             }
 
-            auto candidate = bind(*declaration, named, ordered, overrideContext);
+            auto candidate = bind(*declaration, named, ordered, overrideContext, overrides,
+                                  provisional);
             if (!candidate.scope) {
                 if (!failure.failure)
                     failure.failure = candidate.failure;
@@ -484,7 +500,7 @@ public:
             }
         }
 
-        if (ambiguous) {
+        if (ambiguous && !provisional) {
             Candidate result;
             result.failure.emplace(diag::AmbiguousParamset, name);
             return result;
@@ -501,23 +517,28 @@ private:
 
     Candidate bind(const ParamsetSymbol& declaration, const Assignments& named,
                    std::span<const ExpressionSyntax* const> ordered,
-                   const ASTContext& overrideContext) {
+                   const ASTContext& overrideContext,
+                   const HierarchyOverrideNode* hierarchyOverrides, bool provisional) {
         auto& syntax = getDeclaration(declaration);
         auto& lexicalScope = *declaration.getParentScope();
         SmallVector<ParameterBuilder::Decl> declarations;
-        for (auto item : syntax.items) {
-            if (auto param = item->as_if<ParameterDeclarationStatementSyntax>();
-                param && isValueParameter(*param)) {
-                ParameterBuilder::createDecls(lexicalScope, *param->parameter,
-                                              param->parameter->keyword.kind ==
-                                                  TokenKind::LocalParamKeyword,
-                                              /* isPort */ true, param->attributes, declarations);
-            }
-        }
+        getParameterDeclarations(syntax, lexicalScope, declarations);
 
         auto overrides = matchOverrides(declarations, named, ordered, syntax);
         if (!overrides)
             return {};
+
+        HierarchyOverrideNode paramsetOverrides;
+        if (hierarchyOverrides) {
+            for (auto& [name, value] : hierarchyOverrides->paramsetParamOverrides) {
+                auto canonical = canonicalParamsetParameterName(syntax, name);
+                auto target = std::ranges::find(declarations, canonical,
+                                                &ParameterBuilder::Decl::name);
+                if (target == declarations.end() || target->isLocalParam)
+                    return {};
+                paramsetOverrides.paramOverrides.emplace(target->valueDecl, value);
+            }
+        }
 
         auto scope = comp.emplace<ParamsetSymbol>(comp, declaration.name, declaration.location,
                                                   &declaration);
@@ -526,6 +547,7 @@ private:
         Compilation::DiagnosticCapture capture(comp);
         ParameterBuilder builder(lexicalScope, declaration.name, declarations);
         builder.setInstanceContext(overrideContext);
+        builder.setOverrides(&paramsetOverrides);
         for (auto [paramName, expression] : *overrides) {
             if (expression)
                 builder.addAssignment(paramName, *expression);
@@ -543,24 +565,16 @@ private:
                 valid = false;
                 continue;
             }
-            diagnose(parameter);
+            if (!provisional)
+                diagnose(parameter);
             if (!parameter.isLocalParam())
-                defaults += !parameter.isOverridden();
+                defaults += !parameter.isOverridden() &&
+                            !paramsetOverrides.paramOverrides.contains(parameter.getSyntax());
             else if (auto initializer = parameter.getSyntax()->as<DeclaratorSyntax>().initializer)
                 rangedLocals += initializer->expr->kind == SyntaxKind::ParamValueRangeExpression;
         }
 
         auto diags = capture.finish();
-        for (auto& diag : diags) {
-            if (diag.code == diag::VamsNotYetSupported && !diag.args.empty()) {
-                if (auto message = std::get_if<std::string>(&diag.args.front());
-                    message && *message == paramsetStatistics) {
-                    Candidate failure;
-                    failure.failure.emplace(diag.code, paramsetStatistics);
-                    return failure;
-                }
-            }
-        }
         if (!valid || std::ranges::any_of(diags, &Diagnostic::isError))
             return {};
 
@@ -589,7 +603,7 @@ private:
                     innerOverrides.emplace(paramName, expr);
             }
 
-            auto next = choose(targetName, innerOverrides, {}, *context);
+            auto next = choose(targetName, innerOverrides, {}, *context, nullptr, provisional);
             assignmentDiags.append_range(next.assignmentDiags);
             if (!next.scope) {
                 next.assignmentDiags = std::move(assignmentDiags);
@@ -678,9 +692,9 @@ void diagnose(const ParamsetSymbol& symbol) {
     }
 }
 
-static ParamsetBinding selectParamset(const HierarchyInstantiationSyntax& syntax,
-                                      const HierarchicalInstanceSyntax& instance,
-                                      const ASTContext& context) {
+ParamsetBinding selectParamset(const HierarchyInstantiationSyntax& syntax,
+                               const HierarchicalInstanceSyntax& instance,
+                               const ASTContext& context, const HierarchyOverrideNode* overrides) {
     auto name = syntax.type.valueText();
     Assignments named;
     SmallVector<const ExpressionSyntax*> ordered;
@@ -708,7 +722,14 @@ static ParamsetBinding selectParamset(const HierarchyInstantiationSyntax& syntax
     }
 
     Selection selector(context, instance);
-    auto result = selector.choose(name, named, ordered, context);
+    auto result = selector.choose(name, named, ordered, context, overrides);
+    if (!result.scope && context.getCompilation().isResolvingDefparams()) {
+        // A defparam can disambiguate overloads or replace a value outside every range.
+        // Keep a provisional body so the next defparam pass has a target to look up.
+        auto provisional = selector.choose(name, named, ordered, context, overrides, true);
+        if (provisional.scope)
+            result = std::move(provisional);
+    }
     context.getCompilation().addDiagnostics(result.assignmentDiags);
     if (!result.scope) {
         if (result.failure) {
@@ -756,31 +777,22 @@ static ParamsetBinding selectParamset(const HierarchyInstantiationSyntax& syntax
     return binding;
 }
 
-bool instantiateParamsets(
-    const HierarchyInstantiationSyntax& syntax, const ASTContext& context,
-    function_ref<void(const HierarchicalInstanceSyntax&, const ParamsetBinding&)> create) {
+bool isParamsetInstantiation(const HierarchyInstantiationSyntax& syntax,
+                             const ASTContext& context) {
     auto& comp = context.getCompilation();
     auto name = syntax.type.valueText();
-    if (comp.getVamsState().getParamsets(name).empty() ||
-        comp.tryGetDefinition(name, *context.scope).definition)
-        return false;
-
-    for (auto instance : syntax.instances)
-        create(*instance, selectParamset(syntax, *instance, context));
-    return true;
+    auto state = comp.getVamsStateIfPresent();
+    return state && !state->getParamsets(name).empty() &&
+           !comp.tryGetDefinition(name, *context.scope).definition;
 }
 
-bool applyParamsetBinding(ParameterBuilder& builder, const ParamsetBinding* binding) {
-    if (!binding)
-        return false;
-
-    for (auto [name, expr] : binding->assignments)
-        builder.addAssignment(name, *expr);
-    for (auto [name, syntax] : binding->systemParameterAssignments)
+void applyParamsetBinding(ParameterBuilder& builder, const ParamsetBinding& binding) {
+    builder.setParamset(*binding.scope);
+    builder.setInstanceContext(*binding.context);
+    for (auto [name, syntax] : binding.assignments)
+        builder.addAssignment(name, *syntax);
+    for (auto [name, syntax] : binding.systemParameterAssignments)
         builder.addSystemParameterAssignment(name, *syntax);
-    builder.setInstanceContext(*binding->context);
-    builder.setParamset(*binding->scope);
-    return true;
 }
 
 bool canLookupInScope(SymbolKind kind) {
@@ -802,6 +814,8 @@ ParamsetSymbol* cloneParamset(const ParamsetSymbol* selected) {
                                                    parameter.isPortParam());
         if (parameter.isOverridden())
             param->getDeclaredType()->addFlags(DeclaredTypeFlags::InitializerOverridden);
+        if (auto typeSyntax = parameter.getDeclaredType()->getTypeSyntax())
+            param->setDeclaredType(*typeSyntax);
         param->setType(parameter.getType());
         param->setSyntax(*parameter.getSyntax());
         param->setValue(comp, ConstantValue(parameter.getValue()), /* needsCoercion */ false);
@@ -920,9 +934,7 @@ bool isParamsetLocalConstant(const Symbol& symbol, const ASTContext& context) {
            parentParamset(*context.scope);
 }
 
-bool checkParamsetDefparam(const ASTContext& context, const Symbol* target,
-                           const NameSyntax& name) {
-    auto range = name.sourceRange();
+bool checkParamsetDefparam(const ASTContext& context, SourceRange range) {
     for (const Scope* scope = context.scope; scope;
          scope = scope->asSymbol().getHierarchicalParent()) {
         if (auto body = scope->asSymbol().as_if<InstanceBodySymbol>(); body && body->paramset) {
@@ -931,38 +943,73 @@ bool checkParamsetDefparam(const ASTContext& context, const Symbol* target,
         }
     }
 
-    auto parent = target ? target->getParentScope() : nullptr;
-    auto body = parent ? parent->asSymbol().as_if<InstanceBodySymbol>() : nullptr;
-    if (!target) {
-        // The override can name a paramset parameter that the module itself does not declare.
-        if (auto scoped = name.as_if<ScopedNameSyntax>();
-            scoped && scoped->separator.kind == TokenKind::Dot) {
-            LookupResult lookup;
-            Lookup::name(*scoped->left, context, LookupFlags::None, lookup);
-            if (auto instance = lookup.found ? lookup.found->as_if<InstanceSymbol>() : nullptr)
-                body = &instance->body;
-        }
-    }
-    if (body && body->paramset && (!target || implicitSystemParameterName(*target).empty())) {
-        context.addDiag(diag::VamsNotYetSupported, range) << "defparam overrides of paramsets"sv;
-        return false;
-    }
     return true;
 }
 
-bool reportUnsupportedParamsetStatistics(const ASTContext& context, SourceRange range,
-                                         bool hasMonteCarloQualifier) {
+const InstanceSymbol* lookupParamsetDefparam(const NameSyntax& name, const ASTContext& context,
+                                             LookupResult& result) {
+    auto state = context.getCompilation().getVamsStateIfPresent();
+    auto path = name.as_if<ScopedNameSyntax>();
+    if (!state || !state->hasParamsets() || !path || path->separator.kind != TokenKind::Dot)
+        return nullptr;
+
+    auto id = path->right->as_if<IdentifierNameSyntax>();
+    if (!id)
+        return nullptr;
+
+    LookupResult parent;
+    Lookup::name(*path->left, context, LookupFlags::NoSelectors, parent);
+    auto instance = parent.found ? parent.found->as_if<InstanceSymbol>() : nullptr;
+    if (!instance || !instance->body.paramset)
+        return nullptr;
+
+    result = std::move(parent);
+    auto spelling = id->identifier.valueText();
+    auto paramset = instance->body.paramset;
+    result.found = paramset->find(spelling);
+    if (!result.found && context.getCompilation().isResolvingDefparams()) {
+        // The override may name a parameter present only in another overload.
+        auto& comp = context.getCompilation();
+        for (auto declaration : state->getParamsets(paramset->name)) {
+            auto& syntax = getDeclaration(*declaration);
+            auto canonical = canonicalParamsetParameterName(syntax, spelling);
+            auto& lexicalScope = *declaration->getParentScope();
+            SmallVector<ParameterBuilder::Decl> declarations;
+            getParameterDeclarations(syntax, lexicalScope, declarations);
+            auto target = std::ranges::find(declarations, canonical, &ParameterBuilder::Decl::name);
+            if (target == declarations.end() || target->isLocalParam)
+                continue;
+
+            auto scope = comp.emplace<ParamsetSymbol>(comp, declaration->name,
+                                                      declaration->location, declaration);
+            scope->setParent(lexicalScope);
+            scope->setSyntax(syntax);
+            ParameterBuilder builder(lexicalScope, declaration->name, declarations);
+            for (auto& param : declarations) {
+                auto& symbol = builder.createParam(param, *scope, declaration->location);
+                if (&param == &*target) {
+                    result.found = &symbol.symbol;
+                    break;
+                }
+            }
+            break;
+        }
+    }
+    if (!result.found) {
+        result.addDiag(*context.scope, diag::ParameterDoesNotExist, id->identifier.location())
+            << spelling << paramset->name;
+    }
+    return instance;
+}
+
+bool allowsParamsetStatistics(const ASTContext& context, bool hasMonteCarloQualifier) {
     auto state = context.getCompilation().getVamsStateIfPresent();
     // The example in 6.4.1 uses qualified local parameters in a companion module.
     bool companionInitializer = hasMonteCarloQualifier && state && state->hasParamsets() &&
                                 context.flags.has(ASTFlags::StaticInitializer) &&
                                 !context.flags.has(ASTFlags::NonProceduralInitializer) &&
                                 !context.scope->isProceduralContext();
-    if (companionInitializer || parentParamset(*context.scope)) {
-        context.addDiag(diag::VamsNotYetSupported, range) << paramsetStatistics;
-        return true;
-    }
-    return false;
+    return companionInitializer || parentParamset(*context.scope);
 }
 
 void serializeParamset(const InstanceBodySymbol& module, ASTSerializer& serializer) {

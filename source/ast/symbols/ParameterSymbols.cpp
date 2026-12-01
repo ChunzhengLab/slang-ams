@@ -403,6 +403,12 @@ const Symbol* DefParamSymbol::getTarget() const {
     return target;
 }
 
+const InstanceSymbol* DefParamSymbol::getParamsetInstance() const {
+    if (!initializer)
+        resolve();
+    return paramsetInstance;
+}
+
 const Expression& DefParamSymbol::getInitializer() const {
     if (!initializer)
         resolve();
@@ -415,13 +421,13 @@ const ConstantValue& DefParamSymbol::getValue() const {
     return *v;
 }
 
-static const Symbol* checkDefparamHierarchy(const Symbol& target, const Scope& defparamScope) {
+static const Symbol* checkDefparamHierarchy(const Scope& targetScope, const Scope& defparamScope) {
     // defparams are not allowed to extend upward through a generate block or instance
     // array and affect a param outside of that hierarchy. To check this, build the parent
     // chain for the target and then walk the defparam's parent chain and see if we pass one
     // of the disallowed nodes before we hit a common ancestor.
     SmallSet<const Scope*, 4> targetChain;
-    auto scope = target.getParentScope();
+    auto scope = &targetScope;
     while (scope) {
         targetChain.emplace(scope);
 
@@ -495,9 +501,12 @@ void DefParamSymbol::resolve() const {
 
     ASTContext context(*scope, LookupLocation::before(*this));
     LookupResult result;
-    if (!vams::lookupSystemParameterDefparam(*assignment.name, context, result))
-        Lookup::name(*assignment.name, context, LookupFlags::NoSelectors, result);
-    if (vams::checkParamsetDefparam(context, result.found, *assignment.name)) {
+    if (vams::checkParamsetDefparam(context, assignment.name->sourceRange())) {
+        if (!vams::lookupSystemParameterDefparam(*assignment.name, context, result)) {
+            paramsetInstance = vams::lookupParamsetDefparam(*assignment.name, context, result);
+            if (!paramsetInstance)
+                Lookup::name(*assignment.name, context, LookupFlags::NoSelectors, result);
+        }
         result.reportDiags(context);
         target = result.found;
     }
@@ -525,7 +534,8 @@ void DefParamSymbol::resolve() const {
         return;
     }
 
-    if (auto invalidParent = checkDefparamHierarchy(*target, *scope)) {
+    auto targetScope = paramsetInstance ? &paramsetInstance->body : target->getParentScope();
+    if (auto invalidParent = checkDefparamHierarchy(*targetScope, *scope)) {
         auto& diag = context.addDiag(diag::DefparamBadHierarchy, assignment.name->sourceRange());
         diag.addNote(diag::NoteCommonAncestor, invalidParent->location);
 

@@ -34,6 +34,7 @@ enum class ASTFlags : uint64_t;
 class Compilation;
 class ASTContext;
 class Scope;
+struct HierarchyOverrideNode;
 struct LookupResult;
 class Type;
 class Symbol;
@@ -102,7 +103,8 @@ Expression& bindNatureAttribute(const syntax::NatureAttributeReferenceSyntax& sy
                                 const ASTContext& context);
 Statement& bindContribution(const syntax::StatementSyntax& syntax, const ASTContext& context);
 const PortSymbol* resolvePortBranch(const syntax::NameSyntax& name, const ASTContext& context,
-                                    SmallVectorBase<const syntax::ElementSelectSyntax*>& selectors);
+                                    SmallVectorBase<const syntax::ElementSelectSyntax*>& selectors,
+                                    const NetSymbol** portAlias = nullptr);
 
 const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& context);
 
@@ -229,6 +231,7 @@ TimingControl* bindDriverUpdate(parsing::Token edge, const Expression& signal,
 const SystemSubroutine* findConnectBuiltin(std::string_view name);
 
 /// Checks that alias calls occur under constant conditional guards [9.20].
+const NetSymbol* findAnalogPortAlias(const InstanceBodySymbol& body, std::string_view name);
 void checkAnalogAliasGuards(const Statement& body, const Scope& scope);
 
 /// Parameter value ranges (from / exclude) belong to the parameter declaration
@@ -289,13 +292,17 @@ struct ParamsetBinding {
         systemParameterAssignments;
 };
 
-/// Selects and visits each instance of an overloadable paramset, if the type names one [6.4.2].
-bool instantiateParamsets(
-    const syntax::HierarchyInstantiationSyntax& syntax, const ASTContext& context,
-    function_ref<void(const syntax::HierarchicalInstanceSyntax&, const ParamsetBinding&)> create);
+/// Checks whether an instantiation names an overloadable paramset [6.4.2].
+bool isParamsetInstantiation(const syntax::HierarchyInstantiationSyntax& syntax,
+                             const ASTContext& context);
+
+/// Selects the paramset for an instance, including overrides of this array element.
+ParamsetBinding selectParamset(const syntax::HierarchyInstantiationSyntax& syntax,
+                               const syntax::HierarchicalInstanceSyntax& instance,
+                               const ASTContext& context, const HierarchyOverrideNode* overrides);
 
 /// Applies selected paramset assignments in the paramset scope instead of the caller's scope.
-bool applyParamsetBinding(ParameterBuilder& builder, const ParamsetBinding* binding);
+void applyParamsetBinding(ParameterBuilder& builder, const ParamsetBinding& binding);
 
 /// Materializes instance-specific paramset metadata from a selected parameter scope.
 ParamsetSymbol* cloneParamset(const ParamsetSymbol* selected);
@@ -307,12 +314,13 @@ void finalizeParamset(const InstanceBodySymbol& module);
 bool isParamsetLocalConstant(const Symbol& symbol, const ASTContext& context);
 
 /// Rejects defparam statements in or under a paramset instance [6.3.1].
-bool checkParamsetDefparam(const ASTContext& context, const Symbol* target,
-                           const syntax::NameSyntax& name);
+bool checkParamsetDefparam(const ASTContext& context, SourceRange range);
 
-/// Reports unsupported Monte Carlo sampling in paramsets and their parameter expressions [6.4.1].
-bool reportUnsupportedParamsetStatistics(const ASTContext& context, SourceRange range,
-                                         bool hasMonteCarloQualifier);
+const InstanceSymbol* lookupParamsetDefparam(const syntax::NameSyntax& name,
+                                             const ASTContext& context, LookupResult& result);
+
+/// Checks whether elaboration can use a nominal statistical value [6.4.1].
+bool allowsParamsetStatistics(const ASTContext& context, bool hasMonteCarloQualifier);
 
 /// Serializes the selected paramset scope alongside the associated module instance.
 void serializeParamset(const InstanceBodySymbol& module, ASTSerializer& serializer);

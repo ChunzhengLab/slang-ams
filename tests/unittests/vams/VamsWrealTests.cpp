@@ -217,10 +217,10 @@ TEST_CASE("VAMS wreal declaration and connection counterexamples") {
         {"6.5.2.2: split port declarations must have identical ranges",
          "module m(n); input [1:0] n; wreal [0:1] n; endmodule",
          {diag::PortDeclDimensionsMismatch}},
-        {"3.7: collapsing a selected net in an output connection remains unsupported",
+        {"3.7: an output connection can collapse a wreal array element",
          "module source(output wreal n); endmodule "
          "module m; wreal [1:0] n; source s(n[0]); endmodule",
-         {diag::VamsNotYetSupported}},
+         {}},
         {"3.7: incompatible wire and real net array shapes cannot collapse",
          "module sink(input wreal [1:0] n); endmodule "
          "module m; wire [2:0] n; sink s(n); endmodule",
@@ -312,4 +312,32 @@ endmodule
     analysis::AnalysisManager analysis;
     analysis.analyze(compilation);
     REQUIRE(analysis.getDiagnostics().empty());
+}
+
+TEST_CASE("VAMS collapsed wreal selections keep drivers on separate elements") {
+    auto sources = R"(
+module source(output wreal a); assign a = 1.0; endmodule
+module tap(inout wreal a); endmodule
+)";
+    CHECK(analysisErrors(fmt::format("{}{}", sources, R"(
+module top;
+    wreal [0:1] bus;
+    source s0(bus[0]), s1(bus[1]);
+    tap t(bus[0]);
+endmodule
+)"))
+              .empty());
+    CHECK(analysisErrors(fmt::format("{}{}", sources, R"(
+module top;
+    wreal [0:1] bus;
+    source s0(bus[0]), s1(bus[0]);
+endmodule
+)")) == std::vector<DiagCode>{diag::MultipleUDNTDrivers});
+
+    const Counterexample cases[] = {
+        {"a collapsed connection needs a static select",
+         "module top; wreal [0:1] bus; integer index; tap t(bus[index]); endmodule",
+         {diag::WrealConnectionStaticSelection}},
+    };
+    checkCounterexamples(sources, cases);
 }

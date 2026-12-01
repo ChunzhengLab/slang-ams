@@ -58,6 +58,10 @@ const NetSymbol* getNet(const Expression& expr) {
 }
 
 bool isDiscreteLogicNet(const Expression& expr) {
+    if (auto concat = expr.as_if<ConcatenationExpression>())
+        return std::ranges::all_of(concat->operands(),
+                                   [](auto op) { return isDiscreteLogicNet(*op); });
+
     auto net = getNet(expr);
     return net && getNetDomain(*net) == DisciplineDomain::Discrete && expr.type->isIntegral() &&
            expr.type->isFourState();

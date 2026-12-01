@@ -471,7 +471,7 @@ bool lookupDownward(std::span<const NamePlusLoc> nameParts, NameComponents name,
 
         if (!name.selectors.empty()) {
             symbol = Lookup::selectChild(*symbol, name.selectors, context, result);
-            if (!symbol)
+            if (!symbol || symbol->kind == SymbolKind::UninstantiatedDef)
                 return false;
         }
 

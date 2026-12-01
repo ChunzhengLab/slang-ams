@@ -16,11 +16,12 @@ TEST_CASE("VAMS paramset chains supply module parameters and effective outputs")
     compilation.addSyntaxTree(parseVams(R"(
 module core(inout wire terminal);
     parameter real gain = 1.0 from (0:inf);
-    (* desc = "base" *) real sample, hidden, replace;
+    (* units = "V" *) real sample;
+    (* desc = "base" *) real hidden, replace;
 endmodule
 paramset inner core;
     parameter real size = 2.0;
-    (* desc = "twice the sample" *) real amplified;
+    (* units = "V" *) real amplified;
     real hidden;
     (* desc = "replacement" *) real replace;
     .gain = size * 2.0;
@@ -52,6 +53,9 @@ endmodule
     REQUIRE(card.associatedParamset);
     CHECK(card.associatedParamset->find<ParameterSymbol>("size").getValue().real() == 5.0);
     REQUIRE(card.outputs.size() == 3);
+    CHECK(std::ranges::any_of(card.outputs, [](const auto& output) {
+        return output.variable->name == "amplified";
+    }));
     CHECK(std::ranges::none_of(card.outputs, [](const auto& output) {
         return output.variable->name == "hidden";
     }));
@@ -117,10 +121,10 @@ TEST_CASE("VAMS paramset counterexamples") {
          "module wrapper; core dut(); defparam dut.p = 2.0; endmodule "
          "paramset a wrapper; endparamset module top; a inst(); endmodule",
          {diag::DefparamUnderParamset}},
-        {"defparam overriding a selected paramset [6.3.1]",
-         "paramset a core; parameter real scale = 1.0; .p = scale; endparamset "
+        {"local paramset parameter cannot be overridden",
+         "paramset a core; localparam real scale = 1.0; .p = scale; endparamset "
          "module top; a inst(); defparam inst.scale = 2.0; endmodule",
-         {diag::VamsNotYetSupported}},
+         {diag::DefParamLocal}},
         {"paramset variable used as a parameter value [6.4.1]",
          "paramset a core; real signalValue = 2.0; .p = signalValue; endparamset "
          "module top; a inst(); endmodule",
@@ -137,10 +141,13 @@ TEST_CASE("VAMS paramset counterexamples") {
          "paramset a core; real v; .p = 1.0; @(initial_step) v = 2.0; endparamset "
          "module top; a inst(); endmodule",
          {diag::AnalogConstructInRestrictedContext}},
-        {"statistical parameter expression pending simulation support [6.4.1]",
-         "paramset a core; .p = $rdist_normal(1, 0.0, 1.0); endparamset "
+        {"paramset local variable assignments can be looped",
+         "paramset a core; integer n; .p = 1.0; repeat (2) n = 1; endparamset "
          "module top; a inst(); endmodule",
-         {diag::VamsNotYetSupported}},
+         {}},
+        {"paramset parameter assignments cannot be looped",
+         "paramset a core; repeat (2) .p = 1.0; endparamset",
+         {diag::InvalidParamsetAssignmentStatement}},
         {"unknown assignment [6.4.1]",
          "paramset a core; .missing = 1.0; endparamset module top; a inst(); endmodule",
          {diag::UnknownParamsetAssignment}},
@@ -335,22 +342,72 @@ module m; bad b(); endmodule
     CHECK(errors == std::vector<DiagCode>{diag::InvalidParamsetTarget});
 }
 
-TEST_CASE("VAMS statistical parameter expressions retain their unsupported diagnostic") {
+TEST_CASE("VAMS paramset defparam overrides select an overload for each instance") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module low; parameter real result = 0.0; endmodule
+module high; parameter real result = 0.0; endmodule
+paramset card low;
+    parameter real setting = 1.0 from [0:3];
+    aliasparam s = setting;
+    .result = setting;
+endparamset
+paramset card high;
+    parameter real setting = 5.0 from (3:10];
+    aliasparam s = setting;
+    .result = setting * 2.0;
+endparamset
+module top;
+    card #(.setting(2.0)) u[0:1]();
+    defparam u[1].setting = 5.0;
+    card #(.setting(-1.0)) rescued();
+    defparam rescued.setting = 5.0;
+endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+    auto& elements = compilation.getRoot().topInstances[0]->body.find<InstanceArraySymbol>("u");
+    REQUIRE(elements.elements.size() == 2);
+    auto& first = elements.elements[0]->as<InstanceSymbol>();
+    auto& second = elements.elements[1]->as<InstanceSymbol>();
+    CHECK(first.getDefinition().name == "low");
+    CHECK(first.body.find<ParameterSymbol>("result").getValue().real() == 2.0);
+    CHECK(second.getDefinition().name == "high");
+    CHECK(second.body.find<ParameterSymbol>("result").getValue().real() == 10.0);
+    auto& rescued = compilation.getRoot().topInstances[0]->body.find<InstanceSymbol>("rescued");
+    CHECK(rescued.getDefinition().name == "high");
+    CHECK(rescued.body.find<ParameterSymbol>("result").getValue().real() == 10.0);
+}
+
+TEST_CASE("VAMS paramset statistical expressions use deterministic nominal values") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module companion;
+    localparam real shift = $rdist_normal(1, 2.0, 0.1, "instance");
+endmodule
+module core;
+    parameter real p = 0.0;
+    parameter integer sample = 42;
+endmodule
+paramset card core;
+    parameter integer seed = 13;
+    localparam real nominal = $rdist_uniform(seed, 1.0, 3.0, "global");
+    .p = companion.shift + nominal + $rdist_erlang(seed, 2, 3.0);
+    .sample = $arandom(seed);
+endparamset
+module top; card u(); endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+    auto& body =
+        compilation.getRoot().find<InstanceSymbol>("top").body.find<InstanceSymbol>("u").body;
+    CHECK(body.find<ParameterSymbol>("p").getValue().real() == 7.0);
+    CHECK(body.find<ParameterSymbol>("sample").getValue().integer() == 0);
+
     const Counterexample cases[] = {
-        {"6.4.1 statistical parameters may be declared in an associated module",
-         "module m; localparam real sample = $rdist_normal(1, 0, 1, \"global\"); endmodule "
-         "paramset p m; endparamset",
-         {diag::VamsNotYetSupported}},
-        {"6.4.1 failed paramset matching preserves unsupported statistical calls",
-         "module core; parameter real p = 0.0; endmodule "
-         "paramset sample core; parameter real x = $rdist_normal(1, 0, 1); .p = x; endparamset "
-         "module m; sample p(); endmodule",
-         {diag::VamsNotYetSupported}},
-        {"6.4.1 sampling with $arandom in a paramset assignment remains unsupported",
-         "module core; parameter integer n = 0; endmodule "
-         "paramset p core; .n = $arandom(13, \"instance\"); endparamset "
-         "module top; p inst(); endmodule",
-         {diag::VamsNotYetSupported}},
+        {"6.4.1 statistical inputs in a parameter assignment must be constant",
+         "module leaf; parameter real p = 0.0; endmodule "
+         "paramset p leaf; real mean; .p = $rdist_normal(1, mean, 1.0); endparamset "
+         "module m; p u(); endmodule",
+         {diag::ConstEvalNonConstVariable}},
     };
     checkCounterexamples("", cases);
 }

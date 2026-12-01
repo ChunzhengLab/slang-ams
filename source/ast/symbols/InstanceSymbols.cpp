@@ -64,8 +64,12 @@ public:
         instanceDepth = instanceDepth_;
     }
 
+    using LeafBuilder =
+        function_ref<Symbol*(const HierarchicalInstanceSyntax&, const HierarchyOverrideNode*)>;
+
     // Creates instance(s) for the given syntax node.
-    Symbol* create(const HierarchicalInstanceSyntax& syntax) {
+    Symbol* create(const HierarchicalInstanceSyntax& syntax, std::string_view kind = {},
+                   LeafBuilder createLeaf = {}) {
         ast::detail::createImplicitNets(syntax, context, netType, flags, implicitNetNames,
                                         implicitNets);
 
@@ -73,7 +77,7 @@ public:
 
         if (!syntax.decl) {
             context.addDiag(diag::InstanceNameRequired, syntax.sourceRange());
-            return createInstance(syntax, nullptr);
+            return createLeaf ? createLeaf(syntax, nullptr) : createInstance(syntax, nullptr);
         }
 
         const HierarchyOverrideNode* overrideNode = nullptr;
@@ -86,7 +90,7 @@ public:
         }
 
         auto dims = syntax.decl->dimensions;
-        return recurse(syntax, overrideNode, dims.begin(), dims.end());
+        return recurse(syntax, overrideNode, dims.begin(), dims.end(), kind, createLeaf);
     }
 
     SmallSet<std::string_view, 8> implicitNetNames;
@@ -112,6 +116,7 @@ private:
     bitmask<InstanceFlags> flags;
     uint32_t instanceDepth = 0;
 
+public:
     Symbol* createInstance(const HierarchicalInstanceSyntax& syntax,
                            const HierarchyOverrideNode* overrideNode) {
         numCreated++;
@@ -133,10 +138,13 @@ private:
         return inst;
     }
 
+private:
     Symbol* recurse(const HierarchicalInstanceSyntax& syntax,
-                    const HierarchyOverrideNode* overrideNode, DimIterator it, DimIterator end) {
+                    const HierarchyOverrideNode* overrideNode, DimIterator it, DimIterator end,
+                    std::string_view kind, LeafBuilder createLeaf) {
         if (it == end)
-            return createInstance(syntax, overrideNode);
+            return createLeaf ? createLeaf(syntax, overrideNode)
+                              : createInstance(syntax, overrideNode);
 
         SLANG_ASSERT(syntax.decl);
         auto nameToken = syntax.decl->name;
@@ -157,7 +165,8 @@ private:
         ConstantRange range = dim.range;
         if (range.width() > comp.getOptions().maxInstanceArray) {
             auto& diag = context.addDiag(diag::MaxInstanceArrayExceeded, dimSyntax.sourceRange());
-            diag << definition->getKindString() << comp.getOptions().maxInstanceArray;
+            diag << (kind.empty() ? definition->getKindString() : kind)
+                 << comp.getOptions().maxInstanceArray;
             auto result = &InstanceArraySymbol::createEmpty(comp, nameToken.valueText(),
                                                             nameToken.location());
             result->setSyntax(syntax);
@@ -174,7 +183,7 @@ private:
             }
 
             path.push_back(i);
-            auto symbol = recurse(syntax, childOverrides, it, end);
+            auto symbol = recurse(syntax, childOverrides, it, end, kind, createLeaf);
             path.pop_back();
 
             symbol->name = "";
@@ -593,12 +602,48 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
                                             builder.netType);
     };
 
+    auto validateDefinition = [&](const DefinitionSymbol& definition,
+                                  const HierarchicalInstanceSyntax* specificInstance,
+                                  function_ref<Diagnostic&(DiagCode)> addDiag) {
+        if (inChecker) {
+            addDiag(diag::InvalidInstanceForParent)
+                << definition.getArticleKindString() << "a checker"sv;
+        }
+        else if (owningDefinition) {
+            auto owningKind = owningDefinition->definitionKind;
+            if (owningKind == DefinitionKind::Program ||
+                (owningKind == DefinitionKind::Interface &&
+                 definition.definitionKind == DefinitionKind::Module)) {
+                addDiag(diag::InvalidInstanceForParent) << definition.getArticleKindString()
+                                                        << owningDefinition->getArticleKindString();
+            }
+        }
+
+        // This check breaks infinitely recursive hierarchies. Note that this is deliberately
+        // off by one; most of the time this will get hit first in ElabVisitors and we won't
+        // even try to create more instances beneath that. In certain cases (or when visiting
+        // the AST manually) it's possible to get in here instead.
+        if (instanceDepth > comp.getOptions().maxInstanceDepth + 1) {
+            auto loc = syntax.type.location();
+            if (specificInstance)
+                loc = detail::getNameLoc(*specificInstance).second;
+            else if (!syntax.instances.empty())
+                loc = detail::getNameLoc(*syntax.instances[0]).second;
+
+            auto& diag = context.addDiag(diag::MaxInstanceDepthExceeded, loc);
+            diag << definition.getKindString();
+            diag << comp.getOptions().maxInstanceDepth;
+            return false;
+        }
+
+        return true;
+    };
+
     // Creates instance symbols -- if specificInstance is provided then only that
     // instance will be created, otherwise all instances in the original syntax
     // node will be created in one go.
     auto createInstances = [&](const Compilation::DefinitionLookupResult& defResult,
-                               const HierarchicalInstanceSyntax* specificInstance,
-                               const vams::ParamsetBinding* paramset = nullptr) {
+                               const HierarchicalInstanceSyntax* specificInstance) {
         auto def = defResult.definition;
         if (!def) {
             createUninstantiated(specificInstance);
@@ -638,42 +683,14 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
         }
 
         auto& definition = def->as<DefinitionSymbol>();
-        definition.noteInstantiated();
-
-        if (inChecker) {
-            addDiag(diag::InvalidInstanceForParent)
-                << definition.getArticleKindString() << "a checker"sv;
-        }
-        else if (owningDefinition) {
-            auto owningKind = owningDefinition->definitionKind;
-            if (owningKind == DefinitionKind::Program ||
-                (owningKind == DefinitionKind::Interface &&
-                 definition.definitionKind == DefinitionKind::Module)) {
-                addDiag(diag::InvalidInstanceForParent) << definition.getArticleKindString()
-                                                        << owningDefinition->getArticleKindString();
-            }
-        }
-
-        // This check breaks infinitely recursive hierarchies. Note that this is deliberately
-        // off by one; most of the time this will get hit first in ElabVisitors and we won't
-        // even try to create more instances beneath that. In certain cases (or when visiting
-        // the AST manually) it's possible to get in here instead.
-        if (instanceDepth > comp.getOptions().maxInstanceDepth + 1) {
-            auto loc = syntax.type.location();
-            if (specificInstance)
-                loc = detail::getNameLoc(*specificInstance).second;
-            else if (!syntax.instances.empty())
-                loc = detail::getNameLoc(*syntax.instances[0]).second;
-
-            auto& diag = context.addDiag(diag::MaxInstanceDepthExceeded, loc);
-            diag << definition.getKindString();
-            diag << comp.getOptions().maxInstanceDepth;
+        if (!validateDefinition(definition, specificInstance, addDiag)) {
             createUninstantiated(specificInstance);
             return;
         }
+        definition.noteInstantiated();
 
         ParameterBuilder paramBuilder(*context.scope, definition);
-        if (!vams::applyParamsetBinding(paramBuilder, paramset) && syntax.parameters)
+        if (syntax.parameters)
             paramBuilder.setAssignments(*syntax.parameters, /* isFromConfig */ false);
 
         auto localConfig = resolvedConfig;
@@ -749,9 +766,30 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
         }
     }
 
-    if (vams::instantiateParamsets(syntax, context, [&](const auto& instance, const auto& binding) {
-            createInstances({binding.module}, &instance, &binding);
-        })) {
+    if (vams::isParamsetInstantiation(syntax, context)) {
+        auto createLeaf = [&](const HierarchicalInstanceSyntax& instance,
+                              const HierarchyOverrideNode* overrides) -> Symbol* {
+            auto binding = vams::selectParamset(syntax, instance, context, overrides);
+            auto addDiag = [&](DiagCode code) -> Diagnostic& {
+                return context.addDiag(code, syntax.type.range()) << instance.sourceRange();
+            };
+            if (binding.module && validateDefinition(*binding.module, &instance, addDiag)) {
+                binding.module->noteInstantiated();
+                ParameterBuilder paramBuilder(*context.scope, *binding.module);
+                vams::applyParamsetBinding(paramBuilder, binding);
+                builder.reset(*binding.module, paramBuilder, resolvedConfig, nullptr,
+                              instanceDepth + 1);
+                return builder.createInstance(instance, overrides);
+            }
+
+            SmallVector<const Symbol*, 2> fallback;
+            UninstantiatedDefSymbol::fromSyntax(comp, syntax, &instance, context, fallback,
+                                                implicitNets, builder.implicitNetNames,
+                                                builder.netType);
+            return const_cast<Symbol*>(fallback.front());
+        };
+        for (auto instance : syntax.instances)
+            results.push_back(builder.create(*instance, "paramset"sv, createLeaf));
         return;
     }
 

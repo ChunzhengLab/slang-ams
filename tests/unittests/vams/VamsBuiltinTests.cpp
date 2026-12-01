@@ -403,3 +403,15 @@ TEST_CASE("VAMS statistical function argument checks and runtime evaluation") {
     };
     checkCounterexamples("", cases);
 }
+
+TEST_CASE("VAMS file debug uses file display argument rules") {
+    const Counterexample cases[] = {
+        {"file debug accepts a descriptor and formatted arguments",
+         "module m; integer fd; analog $fdebug(fd, \"x=%g\", 1.0); endmodule",
+         {}},
+        {"file debug requires an integral descriptor",
+         "module m; real fd; analog $fdebug(fd, \"x\"); endmodule",
+         {diag::BadSystemSubroutineArg}},
+    };
+    checkCounterexamples("", cases);
+}

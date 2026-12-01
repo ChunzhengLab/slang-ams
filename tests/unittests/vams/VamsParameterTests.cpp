@@ -192,3 +192,19 @@ TEST_CASE("VAMS missing system-parameter alias targets keep the parser diagnosti
     CHECK(std::ranges::count(codes, diag::ExpectedIdentifier) == 1);
     CHECK(std::ranges::count(codes, diag::InvalidVamsParameterAlias) == 0);
 }
+
+TEST_CASE("VAMS parameter array ranges apply to each element") {
+    const Counterexample cases[] = {
+        {"disjoint ranges accept different elements",
+         "module m; parameter real a[0:1] = '{1.0, 6.0} from [0:2] from [4:10]; endmodule",
+         {}},
+        {"out-of-range element is checked on a parameter override",
+         "module sub; parameter real a[0:1] = '{1.0, 2.0} from [0:10]; endmodule "
+         "module m; sub #(.a('{1.0, 11.0})) u(); endmodule",
+         {diag::VamsParameterOutOfRange}},
+        {"an exclusion still takes priority for each element",
+         "module m; parameter real a[0:1] = '{1.0, 2.0} from [0:10] exclude 2.0; endmodule",
+         {diag::VamsParameterOutOfRange}},
+    };
+    checkCounterexamples("", cases);
+}
