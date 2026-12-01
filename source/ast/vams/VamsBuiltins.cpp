@@ -25,6 +25,7 @@
 #include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/NumericDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
+#include "slang/parsing/LexerFacts.h"
 #include "slang/syntax/AllSyntax.h"
 
 namespace slang::ast::vams {
@@ -595,12 +596,6 @@ const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& con
         VamsBuiltin({"$simprobe", Runtime, 2, 3, {String, String, Numeric}}),
         VamsBuiltin({"$param_given", BindingQuery, 1, 1, {Parameter}}),
         VamsBuiltin({"$port_connected", BindingQuery, 1, 1, {Port}}),
-        VamsBuiltin({"$mfactor", KernelQuery, 0, 0}),
-        VamsBuiltin({"$xposition", KernelQuery, 0, 0}),
-        VamsBuiltin({"$yposition", KernelQuery, 0, 0}),
-        VamsBuiltin({"$angle", KernelQuery, 0, 0}),
-        VamsBuiltin({"$hflip", KernelQuery, 0, 0}),
-        VamsBuiltin({"$vflip", KernelQuery, 0, 0}),
         VamsBuiltin({"$limit", Operator, 1, Variadic, {BranchAccess, LimitingFunction}}),
         VamsBuiltin({"$discontinuity", Task, 0, 1, {Integer}}),
         VamsBuiltin({"$bound_step", Task, 1, 1}),
@@ -611,6 +606,20 @@ const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& con
     for (auto& builtin : builtins) {
         if (name == builtin.name)
             return &builtin;
+    }
+
+    static const auto systemParameters = [] {
+        auto names = LexerFacts::getVamsSystemParameterNames();
+        std::vector<std::unique_ptr<const VamsBuiltin>> functions;
+        functions.reserve(names.size());
+        for (auto parameter : names)
+            functions.push_back(
+                std::make_unique<const VamsBuiltin>(Signature{parameter, KernelQuery, 0, 0}));
+        return functions;
+    }();
+    for (auto& parameter : systemParameters) {
+        if (name == parameter->name)
+            return parameter.get();
     }
     return findConnectBuiltin(name);
 }
