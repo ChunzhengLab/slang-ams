@@ -13,6 +13,7 @@
 namespace slang::ast {
 
 class ParameterSymbolBase;
+class InstanceBodySymbol;
 class ParamsetSymbol;
 class Scope;
 struct HierarchyOverrideNode;
@@ -33,6 +34,15 @@ public:
     bool hasErrors() const { return anyErrors; }
 
     void setAssignments(const syntax::ParameterValueAssignmentSyntax& syntax, bool isFromConfig);
+
+    /// Records named overrides for the AMS elaboration hook [6.3.6].
+    void prepareSystemParameterOverrides(const InstanceBodySymbol& body) const;
+
+    void addSystemParameterAssignment(std::string_view name,
+                                      const syntax::NamedParamAssignmentSyntax& syntax,
+                                      bool isFromConfig = false) {
+        systemParameterAssignments.insert_or_assign(name, std::make_pair(&syntax, isFromConfig));
+    }
 
     void addAssignment(std::string_view name, const syntax::ExpressionSyntax& syntax) {
         assignments.emplace(name, std::make_pair(&syntax, false));
@@ -67,6 +77,8 @@ private:
     const DefinitionSymbol* definition = nullptr;
     const ParamsetSymbol* paramset = nullptr;
     SmallMap<std::string_view, std::pair<const syntax::ExpressionSyntax*, bool>, 8> assignments;
+    SmallMap<std::string_view, std::pair<const syntax::NamedParamAssignmentSyntax*, bool>, 1>
+        systemParameterAssignments;
     const ASTContext* instanceContext = nullptr;
     const HierarchyOverrideNode* overrideNode = nullptr;
     const Scope* configScope = nullptr;

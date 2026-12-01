@@ -1238,6 +1238,7 @@ void InstanceSymbol::serializeTo(ASTSerializer& serializer) const {
     else {
         serializer.write("body", body);
     }
+    vams::serializeSystemParameterOverrides(body, serializer);
 
     serializer.startArray("connections");
     for (auto conn : getPortConnections()) {
@@ -1386,6 +1387,7 @@ InstanceBodySymbol& InstanceBodySymbol::fromDefinition(Compilation& comp,
     }
 
     result->parameters = params.copy(comp);
+    paramBuilder.prepareSystemParameterOverrides(*result);
     return *result;
 }
 

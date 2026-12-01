@@ -252,12 +252,22 @@ MemberSyntax& Parser::parseAnalogMember(AttrList attributes, SyntaxKind parentKi
     return factory.analogBlock(attributes, analog, initial, parseStatement());
 }
 
+bool Parser::isVamsSystemParameterToken() {
+    return peek(TokenKind::SystemIdentifier) &&
+           LexerFacts::isVamsKeywordVersion(getPP().getCurrentKeywordVersion()) &&
+           LexerFacts::isVamsSystemParameter(peek().valueText());
+}
+
+Token Parser::parseVamsParameterName() {
+    return isVamsSystemParameterToken() ? consume() : expect(TokenKind::Identifier);
+}
+
 AliasParamDeclarationSyntax& Parser::parseAliasParamDeclaration(AttrList attributes) {
-    // aliasparam_declaration ::= aliasparam parameter_identifier = parameter_identifier ;
+    // The target can also be a hierarchical system parameter [3.4.7].
     auto keyword = consume();
     auto name = expect(TokenKind::Identifier);
     auto equals = expect(TokenKind::Equals);
-    auto target = expect(TokenKind::Identifier);
+    auto target = parseVamsParameterName();
     return factory.aliasParamDeclaration(attributes, keyword, name, equals, target,
                                          expect(TokenKind::Semicolon));
 }
@@ -291,10 +301,10 @@ ExpressionSyntax* Parser::tryParseVamsSystemCall() {
         return nullptr;
 
     auto name = peek().valueText();
-    if (name == "$simparam"sv || name == "$table_model"sv || name == "$arandom"sv ||
-        name == "$rdist_uniform"sv || name == "$rdist_normal"sv || name == "$rdist_exponential"sv ||
-        name == "$rdist_poisson"sv || name == "$rdist_chi_square"sv || name == "$rdist_t"sv ||
-        name == "$rdist_erlang"sv) {
+    if (LexerFacts::isVamsSystemParameter(name) || name == "$simparam"sv ||
+        name == "$table_model"sv || name == "$arandom"sv || name == "$rdist_uniform"sv ||
+        name == "$rdist_normal"sv || name == "$rdist_exponential"sv || name == "$rdist_poisson"sv ||
+        name == "$rdist_chi_square"sv || name == "$rdist_t"sv || name == "$rdist_erlang"sv) {
         return &parseAnalogBuiltinCall();
     }
 

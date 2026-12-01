@@ -17,6 +17,7 @@
 #include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/DeclarationsDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
+#include "slang/parsing/LexerFacts.h"
 #include "slang/syntax/AllSyntax.h"
 #include "slang/util/ScopeGuard.h"
 
@@ -185,24 +186,28 @@ std::optional<size_t> countUnconnected(const DefinitionSymbol& module,
     return ports.size() - connected.size();
 }
 
+std::string_view canonicalParamsetParameterName(const ParamSetDeclarationSyntax& syntax,
+                                                std::string_view name) {
+    for (auto item : syntax.items) {
+        if (auto alias = item->as_if<AliasParamDeclarationSyntax>();
+            alias && alias->name.valueText() == name && !alias->target.isMissing()) {
+            return alias->target.valueText();
+        }
+    }
+    return name;
+}
+
 /// Resolve names and positional overrides before evaluating a candidate [6.4.2].
 std::optional<Assignments> matchOverrides(std::span<const ParameterBuilder::Decl> declarations,
                                           const Assignments& named,
                                           std::span<const ExpressionSyntax* const> ordered,
                                           const ParamSetDeclarationSyntax& syntax) {
-    auto canonical = [&](std::string_view name) {
-        for (auto item : syntax.items) {
-            if (auto alias = item->as_if<AliasParamDeclarationSyntax>();
-                alias && alias->name.valueText() == name) {
-                return alias->target.valueText();
-            }
-        }
-        return name;
-    };
-
     Assignments result;
     for (auto [name, expr] : named) {
-        auto target = canonical(name);
+        auto target = canonicalParamsetParameterName(syntax, name);
+        // Every candidate has the same implicit system parameters.
+        if (LexerFacts::isVamsSystemParameter(target))
+            continue;
         auto it = std::ranges::find(declarations, target, &ParameterBuilder::Decl::name);
         if (it == declarations.end() || it->isLocalParam || !result.emplace(target, expr).second)
             return std::nullopt;
@@ -236,16 +241,13 @@ bool isValueParameter(const ParameterDeclarationStatementSyntax& statement) {
     }
 }
 
-bool isSystemParameter(std::string_view name) {
-    return name == "$mfactor"sv || name == "$xposition"sv || name == "$yposition"sv ||
-           name == "$angle"sv || name == "$hflip"sv || name == "$vflip"sv;
-}
-
 Assignments collectAssignments(const ParamsetSymbol& scope) {
     Assignments result;
     for (auto item : getDeclaration(scope).items) {
-        if (auto assignment = item->as_if<ParamSetAssignmentSyntax>())
+        if (auto assignment = item->as_if<ParamSetAssignmentSyntax>();
+            assignment && !assignment->name.valueText().empty()) {
             result.emplace(assignment->name.valueText(), assignment->expr);
+        }
     }
     return result;
 }
@@ -395,7 +397,7 @@ private:
             auto guard = ScopeGuard([&] { active.pop_back(); });
             Assignments innerOverrides;
             for (auto [paramName, expr] : assignments) {
-                if (!isSystemParameter(paramName))
+                if (!LexerFacts::isVamsSystemParameter(paramName))
                     innerOverrides.emplace(paramName, expr);
             }
 
@@ -445,6 +447,9 @@ const Expression& bindAssignment(const ExpressionSyntax& expr, const ASTContext&
 } // namespace
 
 void declareParamset(Scope& scope, const ParamSetDeclarationSyntax& syntax) {
+    if (syntax.name.valueText().empty())
+        return;
+
     auto& comp = scope.getCompilation();
     auto symbol = comp.emplace<ParamsetSymbol>(comp, syntax.name.valueText(),
                                                syntax.name.location(), nullptr);
@@ -465,7 +470,8 @@ void diagnose(const ParamsetSymbol& symbol) {
             symbol.addDiag(diag::InvalidParamsetDeclaration, param->sourceRange());
         }
         if (auto assignment = item->as_if<ParamSetAssignmentSyntax>();
-            assignment && !assigned.insert(assignment->name.valueText()).second) {
+            assignment && !assignment->name.valueText().empty() &&
+            !assigned.insert(assignment->name.valueText()).second) {
             symbol.addDiag(diag::DuplicateParamAssignment, assignment->name.range())
                 << assignment->name.valueText();
         }
@@ -499,6 +505,8 @@ static ParamsetBinding selectParamset(const HierarchyInstantiationSyntax& syntax
             }
             else {
                 auto& arg = param->as<NamedParamAssignmentSyntax>();
+                if (arg.name.valueText().empty())
+                    return {};
                 if (!named.emplace(arg.name.valueText(), arg.expr).second) {
                     context.addDiag(diag::DuplicateParamAssignment, arg.name.range())
                         << arg.name.valueText();
@@ -530,6 +538,27 @@ static ParamsetBinding selectParamset(const HierarchyInstantiationSyntax& syntax
     binding.module = result.module;
     binding.scope = result.scope;
     binding.context = result.assignmentContext;
+    if (syntax.parameters) {
+        SmallMap<std::string_view, Token, 8> systemParameters;
+        for (auto param : syntax.parameters->parameters) {
+            auto arg = param->as_if<NamedParamAssignmentSyntax>();
+            if (!arg)
+                continue;
+            auto canonical = canonicalParamsetParameterName(getDeclaration(*result.scope),
+                                                            arg->name.valueText());
+            if (!LexerFacts::isVamsSystemParameter(canonical))
+                continue;
+            auto [it, added] = systemParameters.emplace(canonical, arg->name);
+            if (added) {
+                binding.systemParameterAssignments.emplace_back(canonical, arg);
+            }
+            else {
+                auto& diag = context.addDiag(diag::DuplicateParamAssignment, arg->name.range())
+                             << canonical;
+                diag.addNote(diag::NotePreviousUsage, it->second.range());
+            }
+        }
+    }
     for (auto [target, expr] : result.assignments) {
         auto canonical = canonicalParameterName(result.module, target);
         const auto& params = result.module->parameters;
@@ -560,6 +589,8 @@ bool applyParamsetBinding(ParameterBuilder& builder, const ParamsetBinding* bind
 
     for (auto [name, expr] : binding->assignments)
         builder.addAssignment(name, *expr);
+    for (auto [name, syntax] : binding->systemParameterAssignments)
+        builder.addSystemParameterAssignment(name, *syntax);
     builder.setInstanceContext(*binding->context);
     builder.setParamset(*binding->scope);
     return true;
@@ -623,15 +654,34 @@ void finalizeParamset(const InstanceBodySymbol& module) {
         SmallVector<SyntaxNode*> statements;
         ASTContext constantContext(*scope, LookupLocation::max, ASTFlags::NonProcedural);
         SmallVector<std::pair<std::string_view, const Expression*>> systemParameters;
+        SmallMap<std::string_view, Token, 8> assignedSystemParameters;
         for (auto item : syntax.items) {
             if (auto assignment = item->as_if<ParamSetAssignmentSyntax>()) {
                 auto name = assignment->name.valueText();
-                if (isSystemParameter(name)) {
-                    systemParameters.emplace_back(name, &bindAssignment(*assignment->expr,
-                                                                        constantContext));
+                if (name.empty())
+                    continue;
+
+                auto canonical = scope->associatedParamset
+                                     ? canonicalParamsetParameterName(
+                                           getDeclaration(*scope->associatedParamset), name)
+                                     : canonicalParameterName(&module.getDefinition(), name);
+                if (LexerFacts::isVamsSystemParameter(canonical)) {
+                    auto [it, added] = assignedSystemParameters.emplace(canonical,
+                                                                        assignment->name);
+                    if (added) {
+                        auto& expr = bindSystemParameterOverride(canonical, *assignment->expr,
+                                                                 constantContext);
+                        if (!expr.bad() && expr.getConstant() && *expr.getConstant())
+                            systemParameters.emplace_back(canonical, &expr);
+                    }
+                    else if (it->second.valueText() != name) {
+                        auto& diag =
+                            scope->addDiag(diag::DuplicateParamAssignment, assignment->name.range())
+                            << canonical;
+                        diag.addNote(diag::NotePreviousUsage, it->second.range());
+                    }
                 }
                 else if (!scope->associatedParamset) {
-                    auto canonical = canonicalParameterName(&module.getDefinition(), name);
                     auto target = module.find(canonical);
                     if (auto parameter = target ? target->as_if<ParameterSymbol>() : nullptr;
                         parameter && !parameter->isLocalParam()) {
@@ -704,7 +754,7 @@ bool checkParamsetDefparam(const ASTContext& context, const Symbol* target,
                 body = &instance->body;
         }
     }
-    if (body && body->paramset) {
+    if (body && body->paramset && (!target || implicitSystemParameterName(*target).empty())) {
         context.addDiag(diag::VamsNotYetSupported, range) << "defparam overrides of paramsets"sv;
         return false;
     }
@@ -740,7 +790,9 @@ Expression& bindParamsetOutput(const ParamsetOutputReferenceSyntax& syntax,
                 return *comp.emplace<NamedValueExpression>(*output.variable, syntax.sourceRange());
         }
     }
-    context.addDiag(diag::UnknownParamsetOutput, syntax.name.range()) << syntax.name.valueText();
+    if (!syntax.name.valueText().empty())
+        context.addDiag(diag::UnknownParamsetOutput, syntax.name.range())
+            << syntax.name.valueText();
     return *comp.emplace<InvalidExpression>(nullptr, comp.getErrorType());
 }
 

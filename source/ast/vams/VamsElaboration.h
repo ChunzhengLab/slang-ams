@@ -34,6 +34,7 @@ enum class ASTFlags : uint64_t;
 class Compilation;
 class ASTContext;
 class Scope;
+struct LookupResult;
 class Type;
 class Symbol;
 class NatureSymbol;
@@ -229,6 +230,32 @@ bool isParameterAlias(syntax::SyntaxKind kind);
 const Symbol* elaborateParameterAlias(const Scope& scope, const syntax::SyntaxNode& syntax);
 std::string_view canonicalParameterName(const DefinitionSymbol* definition, std::string_view name);
 
+/// Whether this definition can accept a named hierarchical system parameter [6.3.6].
+bool acceptsSystemParameter(const DefinitionSymbol* definition, std::string_view name);
+
+/// Returns the canonical name if a defparam lookup selected an implicit AMS parameter [6.3.6].
+std::string_view implicitSystemParameterName(const Symbol& target);
+
+/// Resolves a defparam's system-identifier target through the ordinary instance path lookup.
+bool lookupSystemParameterDefparam(const syntax::NameSyntax& name, const ASTContext& context,
+                                   LookupResult& result);
+
+/// Binds and checks a specified system parameter value [9.18].
+const Expression& bindSystemParameterOverride(std::string_view name,
+                                              const syntax::ExpressionSyntax& expr,
+                                              const ASTContext& context);
+
+/// Diagnoses use of different spellings for the same system parameter [3.4.7].
+bool checkSystemParameterDefparamAliases(const Scope& scope, std::string_view canonicalName,
+                                         const syntax::SyntaxNode& earlier,
+                                         const syntax::SyntaxNode& later);
+
+/// Binds instance-level overrides before diagnostic caching can skip this body [6.3.6].
+void finalizeSystemParameterOverrides(const InstanceBodySymbol& body);
+
+/// Serializes instance-level system parameter overrides [6.3.6].
+void serializeSystemParameterOverrides(const InstanceBodySymbol& body, ASTSerializer& serializer);
+
 /// Returns true for AMS statements that have no child statements.
 bool isLeafStatement(syntax::SyntaxKind kind);
 
@@ -249,6 +276,8 @@ struct ParamsetBinding {
     const ParamsetSymbol* scope = nullptr;
     const ASTContext* context = nullptr;
     SmallVector<std::pair<std::string_view, const syntax::ExpressionSyntax*>> assignments;
+    SmallVector<std::pair<std::string_view, const syntax::NamedParamAssignmentSyntax*>>
+        systemParameterAssignments;
 };
 
 /// Selects and visits each instance of an overloadable paramset, if the type names one [6.4.2].

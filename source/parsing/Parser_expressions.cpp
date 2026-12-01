@@ -916,7 +916,11 @@ NameSyntax& Parser::parseName(bitmask<NameOptions> options) {
         else if (previousKind == SyntaxKind::LocalScope)
             nextOptions |= NameOptions::PreviousWasLocal;
 
-        NameSyntax& rhs = parseNamePart(nextOptions);
+        NameSyntax& rhs = kind == TokenKind::Dot &&
+                                  nextOptions.has(NameOptions::AllowVamsSystemParameter) &&
+                                  isVamsSystemParameterToken()
+                              ? factory.identifierName(consume())
+                              : parseNamePart(nextOptions);
         previousKind = rhs.kind;
 
         name = &factory.scopedName(*name, separator, rhs);
@@ -1112,7 +1116,7 @@ ParamAssignmentSyntax& Parser::parseParamValue() {
     // check for named arguments
     if (peek(TokenKind::Dot)) {
         auto dot = consume();
-        auto name = expect(TokenKind::Identifier);
+        auto name = parseVamsParameterName();
 
         auto [innerOpenParen, innerCloseParen,
               expr] = parseGroupOrSkip(TokenKind::OpenParenthesis, TokenKind::CloseParenthesis,

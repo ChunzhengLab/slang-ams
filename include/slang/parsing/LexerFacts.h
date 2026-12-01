@@ -60,6 +60,9 @@ public:
     /// keyword sets, which also enables Verilog-AMS lexical extensions.
     static bool isVamsKeywordVersion(KeywordVersion version);
 
+    /// Returns whether the name denotes an implicit Verilog-AMS module parameter [6.3.6].
+    static bool isVamsSystemParameter(std::string_view name);
+
 private:
     LexerFacts() = default;
 };

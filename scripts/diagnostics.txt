@@ -1442,6 +1442,7 @@ error VamsTableData "$table_model requires numeric inputs followed by a table fi
 error VamsTableControl "invalid $table_model control string"
 error VamsDistributionSeed "random seed must be a writable integral variable or an integer constant"
 error VamsDistributionBounds "$rdist_uniform start value must be smaller than its end value"
+error InvalidVamsSystemParameterValue "value for hierarchical system parameter '{}' must be {}"
 
 group default = { real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
                   unconnected-output-port unconnected-inout-port null-port

@@ -97,9 +97,12 @@ enum class NameOptions {
     SequenceExpr = 1 << 5,
 
     /// This name does not allow class scope components.
-    NoClassScope = 1 << 6
+    NoClassScope = 1 << 6,
+
+    /// A Verilog-AMS defparam can name a hierarchical system parameter.
+    AllowVamsSystemParameter = 1 << 7
 };
-SLANG_BITMASK(NameOptions, NoClassScope)
+SLANG_BITMASK(NameOptions, AllowVamsSystemParameter)
 
 /// Various options for parsing types.
 enum class TypeOptions {
@@ -431,6 +434,8 @@ private:
     syntax::PortBranchExpressionSyntax& parsePortBranchExpression();
     syntax::MemberSyntax& parseAnalogMember(AttrList attributes, syntax::SyntaxKind parentKind);
     syntax::AliasParamDeclarationSyntax& parseAliasParamDeclaration(AttrList attributes);
+    bool isVamsSystemParameterToken();
+    Token parseVamsParameterName();
     syntax::StatementSyntax& parseContributionStatement(syntax::NamedLabelSyntax* label, AttrList attributes, syntax::ExpressionSyntax& lvalue);
     syntax::StatementSyntax& parseIndirectContributionStatement(syntax::NamedLabelSyntax* label, AttrList attributes, syntax::ExpressionSyntax& lvalue);
     syntax::AnalogBuiltinCallExpressionSyntax& parseAnalogBuiltinCall();

@@ -105,8 +105,9 @@ const Type& resolveWrealType(const NetSymbol& net, const ASTContext& context,
     }
     else if (auto named = syntax->as_if<NamedTypeSyntax>()) {
         if (!net.discipline) {
-            context.addDiag(diag::UnknownWrealDiscipline, named->sourceRange())
-                << named->getFirstToken().valueText();
+            auto name = named->getFirstToken().valueText();
+            if (!name.empty())
+                context.addDiag(diag::UnknownWrealDiscipline, named->sourceRange()) << name;
             return comp.getErrorType();
         }
 
@@ -130,7 +131,8 @@ const Type& resolveWrealType(const NetSymbol& net, const ASTContext& context,
 }
 
 void diagnoseWreal(const NetSymbol& net) {
-    if (vams::isWreal(net) && getNetDomain(net) == DisciplineDomain::Continuous) {
+    if (vams::isWreal(net) && !net.name.empty() &&
+        getNetDomain(net) == DisciplineDomain::Continuous) {
         net.getParentScope()->addDiag(diag::WrealContinuousDiscipline, net.location) << net.name;
     }
 }

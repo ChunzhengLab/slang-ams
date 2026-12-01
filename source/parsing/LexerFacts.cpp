@@ -900,6 +900,11 @@ bool LexerFacts::isVamsKeywordVersion(KeywordVersion version) {
     return version == KeywordVersion::vams_2_3 || version == KeywordVersion::vams_2023;
 }
 
+bool LexerFacts::isVamsSystemParameter(std::string_view name) {
+    return name == "$mfactor" || name == "$xposition" || name == "$yposition" || name == "$angle" ||
+           name == "$hflip" || name == "$vflip";
+}
+
 const flat_hash_map<std::string_view, TokenKind>* LexerFacts::getKeywordTable(
     KeywordVersion version) {
     return &allKeywords[(uint8_t)version];

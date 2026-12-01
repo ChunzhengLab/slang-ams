@@ -329,6 +329,8 @@ private:
                 continue;
 
             auto name = declaration->discipline;
+            if (name.valueText().empty())
+                continue;
             auto found = Lookup::unqualifiedAt(instance.body, name.valueText(), LookupLocation::max,
                                                name.range());
             auto discipline = found ? found->as_if<DisciplineSymbol>() : nullptr;
@@ -355,7 +357,11 @@ private:
 
         for (auto& declaration : outOfContext) {
             auto& nameSyntax = *declaration.syntax->name;
+            if (nameSyntax.getLastToken().isMissing())
+                continue;
             auto name = SyntaxPrinter().setIncludeTrivia(false).print(nameSyntax).str();
+            if (name.empty())
+                continue;
             auto it = byPath.find(fmt::format("{}.{}", prefixes[declaration.instancePrefix], name));
             if (it == byPath.end())
                 it = byPath.find(name);

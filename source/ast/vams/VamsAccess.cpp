@@ -341,6 +341,10 @@ Expression& bindAccess(std::string_view name, const ArgumentListSyntax* argument
 Expression& bindNatureAttribute(const NatureAttributeReferenceSyntax& syntax,
                                 const ASTContext& context) {
     auto& comp = context.getCompilation();
+    auto name = syntax.attribute.valueText();
+    if (name.empty())
+        return *comp.emplace<InvalidExpression>(nullptr, comp.getErrorType());
+
     auto& expr = Expression::bind(*syntax.net, context);
     if (!expr.bad()) {
         auto symbol = expr.getSymbolReference();
@@ -348,18 +352,15 @@ Expression& bindNatureAttribute(const NatureAttributeReferenceSyntax& syntax,
         auto quantity = syntax.potentialOrFlow.kind == TokenKind::PotentialKeyword
                             ? PotentialOrFlow::Potential
                             : PotentialOrFlow::Flow;
-        auto attribute = net && net->discipline
-                             ? net->discipline->findAttribute(quantity,
-                                                              syntax.attribute.valueText())
-                             : nullptr;
+        auto attribute = net && net->discipline ? net->discipline->findAttribute(quantity, name)
+                                                : nullptr;
         if (attribute) {
             if (auto type = attribute->getValueType(); type && attribute->getValue())
                 return *comp.emplace<NatureAttributeExpression>(*type, expr, *attribute,
                                                                 syntax.sourceRange());
         }
         else {
-            context.addDiag(diag::AnalogAttributeNotFound, syntax.attribute.range())
-                << syntax.attribute.valueText();
+            context.addDiag(diag::AnalogAttributeNotFound, syntax.attribute.range()) << name;
         }
     }
     return *comp.emplace<InvalidExpression>(nullptr, comp.getErrorType());

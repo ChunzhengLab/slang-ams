@@ -77,6 +77,17 @@ void CompilationState::addParamset(const ParamsetSymbol& paramset) {
     paramsets[paramset.name].push_back(&paramset);
 }
 
+SystemParameterAssignments* CompilationState::findSystemParameterAssignments(
+    const InstanceBodySymbol& body) const {
+    auto it = systemParameterAssignments.find(&body);
+    return it == systemParameterAssignments.end() ? nullptr : it->second;
+}
+
+void CompilationState::addSystemParameterAssignments(const InstanceBodySymbol& body,
+                                                     SystemParameterAssignments& assignments) {
+    systemParameterAssignments.emplace(&body, &assignments);
+}
+
 const DisciplineSymbol* CompilationState::getDiscipline(const VariableSymbol& variable) const {
     auto it = variableDisciplines.find(&variable);
     return it == variableDisciplines.end() ? nullptr : it->second;

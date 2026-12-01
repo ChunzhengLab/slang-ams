@@ -90,6 +90,9 @@ bool Scope::addVamsMembers(const SyntaxNode& syntax) {
                     ? static_cast<const Symbol&>(
                           NatureSymbol::fromSyntax(*this, syntax.as<NatureDeclarationSyntax>()))
                     : DisciplineSymbol::fromSyntax(*this, syntax.as<DisciplineDeclarationSyntax>());
+            if (symbol.name.empty())
+                return true;
+
             addMember(symbol);
             if (auto previous = compilation.getVamsState().addGlobal(symbol);
                 previous && previous->getParentScope() != this &&
@@ -403,7 +406,7 @@ void diagnose(const BranchSymbol& symbol) {
 
 void diagnose(const NetSymbol& net) {
     diagnoseWreal(net);
-    if (net.isGround &&
+    if (net.isGround && !net.name.empty() &&
         (!net.discipline || net.discipline->getDomain() != DisciplineDomain::Continuous)) {
         net.getParentScope()->addDiag(diag::GroundWithoutContinuousDiscipline, net.location)
             << net.name;
@@ -434,9 +437,9 @@ DisciplineType findPortDiscipline(const Scope& scope, const NetPortHeaderSyntax&
         return findDiscipline(scope, *header.dataType);
 
     auto discipline = findDiscipline(scope, *header.discipline);
-    if (!discipline)
-        scope.addDiag(diag::UnknownWrealDiscipline, header.discipline->sourceRange())
-            << header.discipline->getFirstToken().valueText();
+    auto name = header.discipline->getFirstToken().valueText();
+    if (!discipline && !name.empty())
+        scope.addDiag(diag::UnknownWrealDiscipline, header.discipline->sourceRange()) << name;
     return {discipline.discipline, header.dataType};
 }
 

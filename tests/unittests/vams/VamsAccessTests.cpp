@@ -25,6 +25,15 @@ discipline voltage; potential Voltage; enddiscipline
 
 }
 
+TEST_CASE("VAMS missing nature attribute names keep the parser diagnostic") {
+    const Counterexample cases[] = {
+        {"a missing attribute name is diagnosed during parsing",
+         "module m; electrical node; real r; analog r = node.potential.; endmodule",
+         {diag::ExpectedIdentifier}},
+    };
+    checkCounterexamples(declarations, cases);
+}
+
 TEST_CASE("VAMS probes bind from declared natures") {
     Compilation compilation;
     compilation.addSyntaxTree(parseVams(declarations));
