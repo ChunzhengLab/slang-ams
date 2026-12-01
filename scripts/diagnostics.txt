@@ -1495,7 +1495,7 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   missing-global-clocking qualified-pure-virtual-call const-reassign
                   automatic-class-property nonprocedural-assign undef-vams-macro
                   vams-port-direction vams-port-range vams-paramset-reassignment
-                  missing-connect-module }
+                  missing-connect-module ambiguous-resolveto }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const

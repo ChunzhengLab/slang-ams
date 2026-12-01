@@ -2408,6 +2408,22 @@ The directive has no effect on these macros.
 `undef __VAMS_ENABLE__
 ```
 
+-Wambiguous-resolveto
+Issued when several resolveto connect statements apply equally to the
+disciplines meeting on a signal. The LRM requires a warning; the first
+statement is used.
+```
+discipline d1; domain discrete; enddiscipline
+discipline d2; domain discrete; enddiscipline
+connectrules cr;
+    connect d1, d2 resolveto d1;
+    connect d1, d2 resolveto d2;
+endconnectrules
+module s1(p); inout p; d1 p; endmodule
+module s2(p); inout p; d2 p; endmodule
+module top; wire w; s1 u1(w); s2 u2(w); endmodule
+```
+
 -Wmissing-connect-module
 Issued for a port that connects the continuous and discrete domains where no
 connect statement bridges the disciplines of the two sides. The LRM makes this
