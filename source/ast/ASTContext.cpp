@@ -366,7 +366,7 @@ std::optional<bitwidth_t> ASTContext::requireValidBitWidth(const SVInt& value,
 
 std::optional<int32_t> ASTContext::evalInteger(const ExpressionSyntax& syntax,
                                                bitmask<ASTFlags> extraFlags) const {
-    return evalInteger(Expression::bind(syntax, *this, extraFlags));
+    return evalInteger(Expression::bind(syntax, *this, extraFlags | ASTFlags::ElaborationConstant));
 }
 
 std::optional<int32_t> ASTContext::evalInteger(const Expression& expr,

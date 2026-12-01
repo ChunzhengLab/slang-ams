@@ -1014,6 +1014,10 @@ void Scope::checkImportConflict(const Symbol& member, const Symbol& existing) co
     }
 }
 
+void Scope::noteInstanceDependent() const {
+    compilation.noteCannotCache(*this);
+}
+
 void Scope::elaborate() const {
     if (thisSym->kind == SymbolKind::InstanceBody && TimeTrace::isEnabled()) {
         TimeTrace::beginTrace("elaborate scope"sv, [&] { return thisSym->getHierarchicalPath(); });
@@ -1171,6 +1175,7 @@ void Scope::elaborate() const {
                 break;
             }
             case SyntaxKind::IfGenerate: {
+                context.flags |= ASTFlags::ElaborationConstant;
                 SmallVector<GenerateBlockSymbol*> blocks;
                 GenerateBlockSymbol::fromSyntax(compilation, member.node.as<IfGenerateSyntax>(),
                                                 context, constructIndex, isUninstantiated(),
@@ -1184,6 +1189,7 @@ void Scope::elaborate() const {
                 break;
             }
             case SyntaxKind::CaseGenerate: {
+                context.flags |= ASTFlags::ElaborationConstant;
                 SmallVector<GenerateBlockSymbol*> blocks;
                 GenerateBlockSymbol::fromSyntax(compilation, member.node.as<CaseGenerateSyntax>(),
                                                 context, constructIndex, isUninstantiated(),
@@ -1197,6 +1203,7 @@ void Scope::elaborate() const {
                 break;
             }
             case SyntaxKind::LoopGenerate: {
+                context.flags |= ASTFlags::ElaborationConstant;
                 auto array = &GenerateBlockArraySymbol::fromSyntax(
                     compilation, member.node.as<LoopGenerateSyntax>(), symbol->getIndex(), context,
                     constructIndex);

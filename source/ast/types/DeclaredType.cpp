@@ -129,6 +129,8 @@ void DeclaredType::resolveType(const ASTContext& typeContext,
             bitmask<ASTFlags> extraFlags;
             if (flags.has(DeclaredTypeFlags::AllowUnboundedLiteral))
                 extraFlags = ASTFlags::AllowUnboundedLiteral;
+            if (parent.kind == SymbolKind::Parameter)
+                extraFlags |= ASTFlags::ElaborationConstant;
 
             std::tie(initializer, type) = Expression::bindImplicitParam(
                 *syntax, *initializerSyntax, {initializerLocation, initializerLocation + 1},
@@ -502,6 +504,8 @@ void DeclaredType::resolveAt(const ASTContext& context) const {
     else if (flags.has(DeclaredTypeFlags::AllowUnboundedLiteral)) {
         extraFlags = ASTFlags::AllowUnboundedLiteral;
     }
+    if (parent.kind == SymbolKind::Parameter)
+        extraFlags |= ASTFlags::ElaborationConstant;
 
     initializer = &Expression::bindRValue(*targetType, *initializerSyntax,
                                           {initializerLocation, initializerLocation + 1}, context,

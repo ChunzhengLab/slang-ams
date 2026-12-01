@@ -20,6 +20,7 @@
 #include "slang/ast/expressions/CallExpression.h"
 #include "slang/ast/expressions/LiteralExpressions.h"
 #include "slang/ast/expressions/MiscExpressions.h"
+#include "slang/ast/statements/MiscStatements.h"
 #include "slang/ast/symbols/BlockSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
@@ -197,6 +198,8 @@ Expression* Expression::createVams(Compilation& compilation, const ExpressionSyn
 
 Statement* Statement::bindVams(const StatementSyntax& syntax, const ASTContext& context,
                                StatementContext&) {
+    if (syntax.kind == SyntaxKind::ParamSetAssignment)
+        return context.getCompilation().emplace<EmptyStatement>(syntax.sourceRange());
     if (vams::isLeafStatement(syntax.kind))
         return &vams::bindContribution(syntax, context);
     return nullptr;
@@ -217,6 +220,34 @@ bool isSameDeclaration(const Compilation& compilation, const Symbol& first, cons
 
 bool isAnalogFunction(const SyntaxNode& function) {
     return function.parent && function.parent->kind == SyntaxKind::AnalogFunctionDeclaration;
+}
+
+bool checkAnalogArgumentDirection(const Scope& scope, Token name,
+                                  std::span<const FormalArgumentSymbol* const> preceding) {
+    auto syntax = scope.asSymbol().getSyntax();
+    if (!syntax || !isAnalogFunction(*syntax) || name.valueText().empty())
+        return true;
+
+    SourceLocation previous;
+    auto earlier = scope.getUnelaboratedNameMap().find(name.valueText());
+    if (earlier != scope.getUnelaboratedNameMap().end() &&
+        earlier->second->kind == SymbolKind::FormalArgument) {
+        previous = earlier->second->location;
+    }
+    else {
+        auto sameDeclaration = std::ranges::find_if(preceding, [&](const auto* argument) {
+            return argument->name == name.valueText();
+        });
+        if (sameDeclaration != preceding.end())
+            previous = (*sameDeclaration)->location;
+    }
+    if (!previous)
+        return true;
+
+    auto& diag = scope.addDiag(diag::DuplicateAnalogArgumentDirection, name.range())
+                 << name.valueText();
+    diag.addNote(diag::NotePreviousDefinition, previous);
+    return false;
 }
 
 bool checkAnalogCall(const SubroutineSymbol& function, const ASTContext& context,
@@ -358,6 +389,7 @@ const ExpressionSyntax& stripValueRanges(const ExpressionSyntax& expr) {
 
 bool isLeafStatement(SyntaxKind kind) {
     switch (kind) {
+        case SyntaxKind::ParamSetAssignment:
         case SyntaxKind::ContributionStatement:
         case SyntaxKind::IndirectContributionStatement:
             return true;

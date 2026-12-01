@@ -446,7 +446,7 @@ private:
     void parseBranchTerminalList(Token& openParen, SmallVectorBase<syntax::TokenOrSyntax>& terminals, Token& closeParen);
     syntax::HierarchicalBranchReferenceSyntax& parseHierarchicalBranchReference(syntax::ExpressionSyntax& instance);
     syntax::ParamSetDeclarationSyntax& parseParamSetDeclaration(AttrList attributes);
-    syntax::ParamSetAssignmentSyntax& parseParamSetAssignment();
+    syntax::ParamSetAssignmentSyntax& parseParamSetAssignment(syntax::NamedLabelSyntax* label, AttrList attributes);
     syntax::ConnectRulesDeclarationSyntax& parseConnectRulesDeclaration(AttrList attributes);
     syntax::ConnectRulesItemSyntax& parseConnectRulesItem();
     // clang-format on

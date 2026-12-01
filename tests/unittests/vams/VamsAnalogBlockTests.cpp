@@ -70,6 +70,21 @@ endmodule
     CHECK(std::ranges::count(codes, diag::AnalogCallInDigitalContext) == 1);
 }
 
+TEST_CASE("VAMS legacy analog function directions are declared once") {
+    const Counterexample cases[] = {
+        {"4.7.1 a type declaration completes a direction declaration",
+         "module m; analog function real f; input x; real x; f = x; endfunction endmodule",
+         {}},
+        {"4.7.1 a repeated direction is the only error",
+         "module m; analog function real f; input x; input x; real x; f = x; endfunction endmodule",
+         {diag::DuplicateAnalogArgumentDirection}},
+        {"4.7.1 a duplicate in the same list is also a direction error",
+         "module m; analog function real f; input x, x; real x; f = x; endfunction endmodule",
+         {diag::DuplicateAnalogArgumentDirection}},
+    };
+    checkCounterexamples("", cases);
+}
+
 TEST_CASE("VAMS analog for loops over genvars are unrolled") {
     // Each iteration sees the genvar as a constant, so V(in[i]) is a valid
     // access of one element of the bus [5.9.3, 4.4].

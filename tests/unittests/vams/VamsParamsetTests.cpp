@@ -121,9 +121,6 @@ TEST_CASE("VAMS paramset counterexamples") {
          "paramset a core; parameter real scale = 1.0; .p = scale; endparamset "
          "module top; a inst(); defparam inst.scale = 2.0; endmodule",
          {diag::VamsNotYetSupported}},
-        {"duplicate assignment [6.4.1]",
-         "paramset a core; .p = 1.0; .p = 2.0; endparamset",
-         {diag::DuplicateParamAssignment}},
         {"paramset variable used as a parameter value [6.4.1]",
          "paramset a core; real signalValue = 2.0; .p = signalValue; endparamset "
          "module top; a inst(); endmodule",
@@ -153,6 +150,80 @@ TEST_CASE("VAMS paramset counterexamples") {
          {diag::UnknownParamsetOutput}},
     };
     checkCounterexamples("module core; parameter real p = 1.0 from (0:inf); endmodule", cases);
+}
+
+TEST_CASE("VAMS paramset parameter assignments keep the last assignment on the selected path") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module leaf;
+    parameter real gain = 0.0;
+endmodule
+paramset card leaf;
+    parameter integer mode = 0;
+    if ($param_given(mode)) begin
+        .gain = 1.0;
+        .gain = 2.0;
+    end
+    else
+        .gain = 3.0;
+endparamset
+paramset by_case leaf;
+    parameter integer mode = 0;
+    case (mode)
+        2, 3: .gain = 4.0;
+        default: .gain = 5.0;
+    endcase
+endparamset
+module top;
+    card defaults();
+    card #(.mode(0)) selected();
+    by_case #(.mode(2)) match();
+    by_case fallback();
+endmodule
+)"));
+    auto& diagnostics = compilation.getAllDiagnostics();
+    CHECK(std::ranges::none_of(diagnostics, &Diagnostic::isError));
+    CHECK(std::ranges::count(diagnostics, diag::VamsParamsetReassignment, &Diagnostic::code) == 1);
+    auto& top = compilation.getRoot().find<InstanceSymbol>("top").body;
+    auto gain = [&](std::string_view name) {
+        return top.find<InstanceSymbol>(name).body.find<ParameterSymbol>("gain").getValue().real();
+    };
+    CHECK(gain("defaults") == 3.0);
+    CHECK(gain("selected") == 2.0);
+    CHECK(gain("match") == 4.0);
+    CHECK(gain("fallback") == 5.0);
+}
+
+TEST_CASE("VAMS paramset assignment warning follows possible paths") {
+    const Counterexample cases[] = {
+        {"6.4.1 sequential reassignment warns even for an uninstantiated paramset",
+         "paramset card leaf; .gain = 1.0; .gain = 2.0; endparamset",
+         {diag::VamsParamsetReassignment}},
+        {"6.4.1 alternatives do not assign twice",
+         "paramset card leaf; parameter integer s = 0; "
+         "if (s) .gain = 1.0; else .gain = 2.0; endparamset "
+         "module top; card u(); endmodule",
+         {}},
+        {"6.4.1 a subsequent assignment can repeat one made in a conditional",
+         "paramset card leaf; parameter integer s = 0; if (s) .gain = 1.0; "
+         ".gain = 2.0; endparamset",
+         {diag::VamsParamsetReassignment}},
+        {"6.4.1 a condition selecting a parameter assignment is evaluated at elaboration",
+         "paramset card leaf; integer variable = 1; if (variable) .gain = 1.0; "
+         "endparamset module top; card u(); endmodule",
+         {diag::ConstEvalNonConstVariable}},
+    };
+    checkCounterexamples("module leaf; parameter real gain = 0.0; endmodule", cases,
+                         [](std::string_view source) {
+                             Compilation compilation;
+                             compilation.addSyntaxTree(parseVams(source));
+                             std::vector<DiagCode> codes;
+                             for (auto& diag : compilation.getAllDiagnostics()) {
+                                 if (diag.isError() || diag.code == diag::VamsParamsetReassignment)
+                                     codes.push_back(diag.code);
+                             }
+                             return codes;
+                         });
 }
 
 TEST_CASE("VAMS paramset selection ranks ranged locals before unused ports") {

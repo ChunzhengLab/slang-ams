@@ -244,6 +244,9 @@ public:
     /// Reports a name conflict between the two given symbols in this scope.
     void reportNameConflict(const Symbol& member, const Symbol& existing) const;
 
+    /// Records that elaboration depends on this particular instance and its connections.
+    void noteInstanceDependent() const;
+
     /// Collection of information about wildcard imports in a scope.
     class WildcardImportData {
     public:

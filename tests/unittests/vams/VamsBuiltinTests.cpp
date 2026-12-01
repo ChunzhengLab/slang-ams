@@ -4,9 +4,11 @@
 #include "VamsTest.h"
 
 #include "slang/ast/ASTVisitor.h"
+#include "slang/ast/symbols/BlockSymbols.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
+#include "slang/ast/symbols/PortSymbols.h"
 
 using namespace slang::ast;
 
@@ -28,6 +30,148 @@ endmodule
     CHECK(body.find<ParameterSymbol>("other").getValue().real() == 9.0);
     CHECK(body.find<ParameterSymbol>("fallback").getValue().real() == 1.5);
     CHECK(body.find<ParameterSymbol>("remainder").getValue().real() == -1.5);
+}
+
+TEST_CASE("VAMS system math preserves integer and real results") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module m;
+    localparam magnitude = $abs(-9);
+    localparam lower = $min(-4, 2);
+    localparam upper = $max(64'sd9007199254740993, 64'sd9007199254740992);
+    localparam mixed = $max(2.5, 2);
+    localparam absolute_real = $abs(-2.5);
+    localparam round_trip = $ln1p($expm1(0.125));
+    real digital_value, analog_value;
+    initial digital_value = $expm1($ln1p(2.5));
+    analog analog_value = $max($abs(-2.0), $ln1p(1.0));
+endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+
+    auto& body = compilation.getRoot().find<InstanceSymbol>("m").body;
+    auto value = [&](std::string_view name) -> const ConstantValue& {
+        return body.find<ParameterSymbol>(name).getValue();
+    };
+    CHECK(value("magnitude").integer() == 9);
+    CHECK(value("lower").integer() == -4);
+    CHECK(value("upper").integer().as<int64_t>() == 9'007'199'254'740'993LL);
+    CHECK(value("mixed").real() == 2.5);
+    CHECK(value("absolute_real").real() == 2.5);
+    CHECK(withinUlp(value("round_trip").real(), 0.125));
+}
+
+TEST_CASE("VAMS system math rejects nonnumeric operands") {
+    const Counterexample cases[] = {
+        {"4.3.1 absolute value requires a numeric operand",
+         "module m; localparam bad = $abs(\"text\"); endmodule",
+         {diag::BadSystemSubroutineArg}},
+        {"4.3.1 both minimum operands are numeric",
+         "module m; localparam bad = $min(1, \"text\"); endmodule",
+         {diag::BadSystemSubroutineArg}},
+        {"4.3.1 exponential requires one operand",
+         "module m; localparam bad = $expm1(); endmodule",
+         {diag::TooFewArguments}},
+    };
+    checkCounterexamples("", cases);
+}
+
+TEST_CASE("VAMS constant binding queries distinguish otherwise identical instances") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module probe(input wire p, input integer fallback = 5);
+    parameter real gain = 2.0;
+    localparam given = $param_given(gain);
+    localparam integer connected = $port_connected(p);
+    localparam integer default_connected = $port_connected(fallback);
+    generate
+        if ($param_given(gain)) begin : explicit_gain
+            localparam integer chosen = 1;
+        end
+        if ($port_connected(p)) begin : wired
+            localparam integer chosen = 1;
+        end
+        case ($param_given(gain))
+            1: begin : selected_case
+                localparam integer chosen = 1;
+            end
+            default: begin : default_case
+                localparam integer chosen = 0;
+            end
+        endcase
+    endgenerate
+endmodule
+module top;
+    wire node;
+    probe untouched(.p());
+    probe #(.gain(2.0)) wired_override(.p(node));
+    probe patched(.p());
+    defparam patched.gain = 2.0;
+endmodule
+)"));
+    auto& diags = compilation.getAllDiagnostics();
+    INFO(report(diags));
+    REQUIRE(std::ranges::none_of(diags, &Diagnostic::isError));
+
+    auto& top = compilation.getRoot().find<InstanceSymbol>("top").body;
+    auto check = [&](std::string_view name, bool given, bool connected) {
+        auto& instance = top.find<InstanceSymbol>(name);
+        auto& body = instance.body;
+        CHECK(body.find<ParameterSymbol>("given").getValue().integer() == int(given));
+        CHECK(body.find<ParameterSymbol>("connected").getValue().integer() == int(connected));
+        CHECK(body.find<ParameterSymbol>("default_connected").getValue().integer() == 0);
+        CHECK(body.find<GenerateBlockSymbol>("explicit_gain").isUninstantiated == !given);
+        CHECK(body.find<GenerateBlockSymbol>("wired").isUninstantiated == !connected);
+        CHECK(body.find<GenerateBlockSymbol>("selected_case").isUninstantiated == !given);
+        CHECK(instance.getCanonicalBody() == nullptr);
+    };
+    check("untouched", false, false);
+    check("wired_override", true, true);
+    check("patched", true, false);
+}
+
+TEST_CASE("VAMS binding queries reject digital behavior and invalid arguments") {
+    const Counterexample cases[] = {
+        {"Table 9-16 binding queries are unavailable in digital procedural code",
+         "module m; parameter integer p = 1; integer r; initial r = $param_given(p); endmodule",
+         {diag::AnalogConstructInRestrictedContext}},
+        {"Table 9-16 port queries are unavailable in digital continuous assignments",
+         "module m(input wire p); wire r; assign r = $port_connected(p); endmodule",
+         {diag::AnalogConstructInRestrictedContext}},
+        {"9.19 the argument must name a parameter of the current scope",
+         "module m; localparam val = $param_given(1); endmodule",
+         {diag::BadSystemSubroutineArg}},
+        {"9.19 an internal net is not a port",
+         "module m; wire n; localparam val = $port_connected(n); endmodule",
+         {diag::BadSystemSubroutineArg}},
+    };
+    checkCounterexamples("", cases);
+}
+
+TEST_CASE("VAMS port queries can determine the type of the queried port") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module leaf #(parameter integer connected = $port_connected(p))
+            (input wire [connected:0] p);
+endmodule
+module top;
+    wire [1:0] data;
+    leaf has_port(.p(data));
+    leaf no_port(.p());
+endmodule
+)"));
+    auto& diags = compilation.getAllDiagnostics();
+    INFO(report(diags));
+    REQUIRE(std::ranges::none_of(diags, &Diagnostic::isError));
+
+    auto& top = compilation.getRoot().find<InstanceSymbol>("top").body;
+    auto width = [&](std::string_view name) {
+        auto port = top.find<InstanceSymbol>(name).body.findPort("p");
+        REQUIRE(port);
+        return port->as<PortSymbol>().getType().getBitWidth();
+    };
+    CHECK(width("has_port") == 2);
+    CHECK(width("no_port") == 1);
 }
 
 TEST_CASE("VAMS bind analog operators, kernel functions, and event lists") {

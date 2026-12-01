@@ -302,7 +302,9 @@ ExpressionSyntax* Parser::tryParseVamsSystemCall() {
 
     auto name = peek().valueText();
     if (LexerFacts::isVamsSystemParameter(name) || name == "$simparam"sv ||
-        name == "$table_model"sv || name == "$arandom"sv || name == "$rdist_uniform"sv ||
+        name == "$table_model"sv || name == "$arandom"sv || name == "$param_given"sv ||
+        name == "$port_connected"sv || name == "$abs"sv || name == "$min"sv || name == "$max"sv ||
+        name == "$ln1p"sv || name == "$expm1"sv || name == "$rdist_uniform"sv ||
         name == "$rdist_normal"sv || name == "$rdist_exponential"sv || name == "$rdist_poisson"sv ||
         name == "$rdist_chi_square"sv || name == "$rdist_t"sv || name == "$rdist_erlang"sv) {
         return &parseAnalogBuiltinCall();
@@ -399,14 +401,16 @@ HierarchicalBranchReferenceSyntax& Parser::parseHierarchicalBranchReference(
                                                {alloc, terminals}, closeParen);
 }
 
-ParamSetAssignmentSyntax& Parser::parseParamSetAssignment() {
+ParamSetAssignmentSyntax& Parser::parseParamSetAssignment(NamedLabelSyntax* label,
+                                                          AttrList attributes) {
     // .module_parameter_identifier = paramset_constant_expression ;
     // (also module output variables and system parameters such as $mfactor)
     auto dot = consume();
     auto name = peek(TokenKind::SystemIdentifier) ? consume() : expect(TokenKind::Identifier);
     auto equals = expect(TokenKind::Equals);
     auto& expr = parseExpression();
-    return factory.paramSetAssignment(dot, name, equals, expr, expect(TokenKind::Semicolon));
+    return factory.paramSetAssignment(label, attributes, dot, name, equals, expr,
+                                      expect(TokenKind::Semicolon));
 }
 
 ParamSetDeclarationSyntax& Parser::parseParamSetDeclaration(AttrList attributes) {
@@ -426,14 +430,11 @@ ParamSetDeclarationSyntax& Parser::parseParamSetDeclaration(AttrList attributes)
     bool recovering = false;
     while (!peek(TokenKind::EndParamSetKeyword) && !isDescriptionStart(peek().kind)) {
         SyntaxNode* item = nullptr;
-        if (peek(TokenKind::Dot)) {
-            item = &parseParamSetAssignment();
-        }
-        else if (peek(TokenKind::AliasParamKeyword) || isVariableDeclaration()) {
+        if (peek(TokenKind::AliasParamKeyword) || isVariableDeclaration()) {
             bool anyLocalModules = false;
             item = parseMember(SyntaxKind::ParamSetDeclaration, anyLocalModules);
         }
-        else if (isPossibleStatement(peek().kind)) {
+        else if (isPossibleStatement(peek().kind) || peek(TokenKind::Dot)) {
             item = &parseStatement();
         }
 

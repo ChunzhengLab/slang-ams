@@ -10,6 +10,10 @@
 #include "slang/ast/Scope.h"
 #include "slang/ast/Symbol.h"
 
+namespace slang::syntax {
+struct ParamSetAssignmentSyntax;
+}
+
 namespace slang::ast {
 
 class ASTSerializer;
@@ -40,6 +44,9 @@ public:
 
     /// The body of variable assignments bound for this paramset instance [6.4.1].
     const Statement* body = nullptr;
+
+    /// The module assignments executed by the statically selected branches [6.4.1].
+    std::span<const syntax::ParamSetAssignmentSyntax* const> selectedAssignments;
 
     /// Effective output variables and any constant assignments to them [6.4.3].
     std::span<const Output> outputs;

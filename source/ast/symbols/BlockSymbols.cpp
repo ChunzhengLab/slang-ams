@@ -908,7 +908,7 @@ GenerateBlockArraySymbol& GenerateBlockArraySymbol::fromSyntax(Compilation& comp
     iterScope.addEnumMembers(*syntax.iterationExpr);
 
     // Bind the stop and iteration expressions so we can reuse them on each iteration.
-    ASTContext iterContext(iterScope, LookupLocation::max);
+    ASTContext iterContext(iterScope, LookupLocation::max, ASTFlags::ElaborationConstant);
     auto& stopExpr = Expression::bind(*syntax.stopExpr, iterContext);
     auto& iterExpr = Expression::bind(*syntax.iterationExpr, iterContext,
                                       ASTFlags::AssignmentAllowed);

@@ -56,6 +56,7 @@ class DefinitionSymbol;
 class ASTSerializer;
 class Expression;
 class SubroutineSymbol;
+class FormalArgumentSymbol;
 class SystemSubroutine;
 class Statement;
 class TimingControl;
@@ -116,6 +117,9 @@ const SystemSubroutine* findSystemName(std::string_view name, const ASTContext& 
 bool isSameDeclaration(const Compilation& compilation, const Symbol& first, const Symbol& second);
 
 bool isAnalogFunction(const syntax::SyntaxNode& function);
+/// Rejects a second direction declaration for the same analog function argument [4.7.1].
+bool checkAnalogArgumentDirection(const Scope& scope, parsing::Token name,
+                                  std::span<const FormalArgumentSymbol* const> preceding);
 bool checkAnalogCall(const SubroutineSymbol& function, const ASTContext& context,
                      SourceRange range);
 /// Creates a non-ANSI port for a net that has a discipline but no direction
