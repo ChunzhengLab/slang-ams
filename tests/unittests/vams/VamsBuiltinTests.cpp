@@ -415,3 +415,36 @@ TEST_CASE("VAMS file debug uses file display argument rules") {
     };
     checkCounterexamples("", cases);
 }
+
+TEST_CASE("VAMS analog task and operator restrictions") {
+    const Counterexample cases[] = {
+        {"stop cannot be called from analog initial",
+         "module m; analog initial $stop; endmodule",
+         {diag::AnalogConstructInRestrictedContext}},
+        {"stop can be called from a regular analog process",
+         "module m; analog $stop; endmodule",
+         {}},
+        {"bound_step rejects a negative constant",
+         "module m; analog $bound_step(-1.0); endmodule",
+         {diag::VamsBoundStepNegative}},
+        {"bound_step permits zero and a runtime real argument",
+         "module m; real step; analog begin $bound_step(0.0); $bound_step(step); end endmodule",
+         {}},
+        {"custom limiting functions cannot write to their arguments",
+         "module m(p); inout p; electrical p; real v; "
+         "analog function real limiting; input x; output y; real x, y; "
+         "begin y = x; limiting = x; end endfunction "
+         "analog v = $limit(V(p), limiting); endmodule",
+         {diag::VamsLimitOutputArgument}},
+        {"a custom limiting function can take an input argument",
+         "module m(p); inout p; electrical p; real v; "
+         "analog function real limiting; input x; real x; limiting = x; endfunction "
+         "analog v = $limit(V(p), limiting); endmodule",
+         {}},
+    };
+    checkCounterexamples(R"(
+nature Voltage; units = "V"; access = V; abstol = 1u; endnature
+discipline electrical; potential Voltage; domain continuous; enddiscipline
+)",
+                         cases);
+}

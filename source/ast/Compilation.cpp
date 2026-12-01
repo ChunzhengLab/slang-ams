@@ -1650,8 +1650,10 @@ void Compilation::elaborate() {
     DiagnosticVisitor elabVisitor(*this, numErrors, errorLimit);
     rootSym.visit(elabVisitor);
 
-    if (!elabVisitor.finishedEarly())
+    if (!elabVisitor.finishedEarly()) {
         elabVisitor.finalize();
+        vams::checkVariableDomains(*this);
+    }
 
     if (elabVisitor.finishedEarly()) {
         sawFatalError = true;

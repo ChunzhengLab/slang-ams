@@ -562,6 +562,7 @@ void Compilation::resolveDefParamsAndBinds() {
         std::string pathStr;
         bool isImplicitString = false;
         bool targetsParamset = false;
+        std::string_view canonicalName;
     };
     SmallVector<OverrideEntry, 4> overrides;
 
@@ -625,11 +626,10 @@ void Compilation::resolveDefParamsAndBinds() {
             // result is undefined, so we just keep the first one we found.
             SLANG_ASSERT(existing->defparam);
             auto prevSyntax = existing->defparam;
-            bool aliasConflict = isFinal && !entry.targetsParamset && !entry.implicitName.empty() &&
-                                 vams::checkSystemParameterDefparamAliases(*c.root,
-                                                                           entry.implicitName,
-                                                                           *prevSyntax,
-                                                                           *entry.defparamSyntax);
+            bool aliasConflict = isFinal && !entry.canonicalName.empty() &&
+                                 vams::checkParameterDefparamAliases(*c.root, entry.canonicalName,
+                                                                     *prevSyntax,
+                                                                     *entry.defparamSyntax);
             auto ignored = entry.defparamSyntax;
             if (auto sm = c.getSourceManager()) {
                 auto isBefore = sm->isBeforeInCompilationUnit(
@@ -701,7 +701,7 @@ void Compilation::resolveDefParamsAndBinds() {
                 overrides.push_back({OpaqueInstancePath(targetSite), targetSyntax, name,
                                      defparam->getSyntax(), defparam->getValue(), std::move(path),
                                      defparam->getInitializer().isImplicitString(),
-                                     instance != nullptr});
+                                     instance != nullptr, target->name});
             }
         }
 

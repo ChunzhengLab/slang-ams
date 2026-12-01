@@ -327,12 +327,17 @@ const NetSymbol* portAliasTarget(const CallExpression& call, const NetSymbol& so
     return target;
 }
 
-struct PortAliasFinder : ASTVisitor<PortAliasFinder, VisitFlags::Symbols | VisitFlags::Statements |
-                                                         VisitFlags::Expressions> {
+struct AliasSourceFinder
+    : ASTVisitor<AliasSourceFinder,
+                 VisitFlags::Symbols | VisitFlags::Statements | VisitFlags::Expressions> {
     const NetSymbol& net;
+    const CallExpression* excluded;
+    bool requireValidPort;
     bool found = false;
 
-    explicit PortAliasFinder(const NetSymbol& net) : net(net) {}
+    AliasSourceFinder(const NetSymbol& net, bool requireValidPort,
+                      const CallExpression* excluded = nullptr) :
+        net(net), excluded(excluded), requireValidPort(requireValidPort) {}
 
     void handle(const InstanceSymbol&) {}
     void handle(const ProceduralBlockSymbol& block) {
@@ -342,10 +347,12 @@ struct PortAliasFinder : ASTVisitor<PortAliasFinder, VisitFlags::Symbols | Visit
 
     void handle(const CallExpression& call) {
         auto system = std::get_if<CallExpression::SystemCallInfo>(&call.subroutine);
-        if (system && call.getSubroutineName() == "$analog_port_alias" &&
-            call.arguments().size() == 2 && getNet(*call.arguments()[0]) == &net) {
+        auto name = call.getSubroutineName();
+        if (system && &call != excluded && call.arguments().size() == 2 &&
+            (name == "$analog_port_alias" || (!requireValidPort && name == "$analog_node_alias")) &&
+            getNet(*call.arguments()[0]) == &net) {
             ASTContext context(*system->scope, LookupLocation::max);
-            found |= portAliasTarget(call, net, context) != nullptr;
+            found |= !requireValidPort || portAliasTarget(call, net, context) != nullptr;
         }
         if (!found)
             visitDefault(call);
@@ -397,12 +404,39 @@ public:
     }
 
     void handle(const CallExpression& call) {
+        auto system = std::get_if<CallExpression::SystemCallInfo>(&call.subroutine);
         auto name = call.getSubroutineName();
-        if (call.isSystemCall() && (name == "$analog_node_alias" || name == "$analog_port_alias") &&
-            std::ranges::any_of(guards, [&](auto expr) {
-                return !context.tryEval(*expr) && !usesUnboundParameter(*expr, context);
-            })) {
-            context.addDiag(diag::VamsAnalogAliasConditional, call.sourceRange);
+        if (system && call.arguments().size() == 2 &&
+            (name == "$analog_node_alias" || name == "$analog_port_alias")) {
+            if (std::ranges::any_of(guards, [&](auto expr) {
+                    return !context.tryEval(*expr) && !usesUnboundParameter(*expr, context);
+                })) {
+                context.addDiag(diag::VamsAnalogAliasConditional, call.sourceRange);
+            }
+            ASTContext callContext(*system->scope, LookupLocation::max);
+            if (auto source = getNet(*call.arguments()[0])) {
+                const NetSymbol* target = nullptr;
+                if (name == "$analog_port_alias") {
+                    target = portAliasTarget(call, *source, callContext);
+                }
+                else if (auto path = aliasPath(call, callContext)) {
+                    LookupResult result;
+                    Lookup::name(*path, callContext, LookupFlags::None, result);
+                    if (result.found && !result.hasError())
+                        target = result.found->as_if<NetSymbol>();
+                }
+                if (target) {
+                    if (auto body = target->getParentScope()->getContainingInstance()) {
+                        AliasSourceFinder finder(*target, false, &call);
+                        body->visit(finder);
+                        if (finder.found) {
+                            context.addDiag(diag::VamsAnalogAliasChained,
+                                            call.arguments()[1]->sourceRange)
+                                << target->name;
+                        }
+                    }
+                }
+            }
         }
         visitDefault(call);
     }
@@ -433,7 +467,7 @@ const NetSymbol* findAnalogPortAlias(const InstanceBodySymbol& body, std::string
     if (!net || getNetDomain(*net) != DisciplineDomain::Continuous)
         return nullptr;
 
-    PortAliasFinder finder(*net);
+    AliasSourceFinder finder(*net, true);
     body.visit(finder);
     return finder.found ? net : nullptr;
 }

@@ -196,3 +196,44 @@ endmodule
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::UnknownFormatSpecifier);
 }
+
+TEST_CASE("VAMS variable domains follow assignments in the elaborated instance") {
+    const Counterexample cases[] = {
+        {"analog variables cannot be read hierarchically",
+         "module child; real x; analog x = 1.0; endmodule "
+         "module top; child first(), second(); real y; analog y = second.x; endmodule",
+         {diag::VamsHierarchicalAnalogVariable}},
+        {"analog variables cannot be written hierarchically",
+         "module child; real x; analog x = 1.0; endmodule "
+         "module top; child u(); analog u.x = 2.0; endmodule",
+         {diag::VamsHierarchicalAnalogVariable}},
+        {"a digital variable may be read from an analog process hierarchically",
+         "module child; real x; initial x = 1.0; endmodule "
+         "module top; child u(); real y; analog y = u.x; endmodule",
+         {}},
+        {"analog initial and digital writes cannot assign one variable",
+         "module top; real x; initial x = 1.0; analog initial x = 2.0; endmodule",
+         {diag::VamsMixedVariableAssignment}},
+        {"reads do not define the assignment domain of a variable",
+         "module top; real x, y; initial x = 1.0; analog y = x; endmodule",
+         {}},
+    };
+    checkCounterexamples("", cases);
+}
+
+TEST_CASE("VAMS continuous nets require probes in digital functions and event operands") {
+    const Counterexample cases[] = {
+        {"digital function cannot directly read a continuous net",
+         "module m; electrical n; function integer read(input integer a); read = n; endfunction "
+         "integer y; initial y = read(0); endmodule",
+         {diag::DigitalContinuousNetReference}},
+        {"ordinary edge control in analog code cannot directly read a continuous net",
+         "module m; electrical n; real x; analog @(posedge n) x = 1.0; endmodule",
+         {diag::DigitalContinuousNetReference}},
+        {"discrete edge controls and continuous monitored events are accepted",
+         "module m; electrical n; wire d; real x; "
+         "analog begin @(posedge d) x = 1.0; @(cross(Sense(n), 1)) x = 2.0; end endmodule",
+         {}},
+    };
+    checkCounterexamples(disciplines, cases);
+}

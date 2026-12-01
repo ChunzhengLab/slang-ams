@@ -35,6 +35,7 @@ public:
 
     // A port can join a selected portion of a net to another segment.
     flat_hash_map<const NetSymbol*, SmallVector<Alias, 2>> adjacent;
+    flat_hash_map<const NetSymbol*, SmallVector<Bounds, 2>> realRanges;
     std::vector<std::vector<const NetSymbol*>> groups;
     flat_hash_set<const PortSymbol*> ports;
     flat_hash_set<const NetSymbol*> nets;

@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "../FmtHelpers.h"
+#include "../vams/VamsElaboration.h"
 #include "Builtins.h"
 
 #include "slang/ast/ASTVisitor.h"
@@ -109,6 +110,11 @@ public:
         auto& comp = context.getCompilation();
         if (!checkArgCount(context, false, args, range, 0, 1))
             return comp.getErrorType();
+
+        if (knownNameId == KnownSystemName::Stop && context.flags.has(ASTFlags::AnalogInitial)) {
+            vams::reportRestricted(context, range, "$stop"sv);
+            return comp.getErrorType();
+        }
 
         if (args.size() == 1)
             FmtHelpers::checkFinishNum(context, *args[0]);

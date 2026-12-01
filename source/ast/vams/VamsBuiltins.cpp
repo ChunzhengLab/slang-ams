@@ -22,6 +22,7 @@
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
+#include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/ast/vams/VamsAccess.h"
@@ -430,6 +431,25 @@ public:
                 continue;
             if (!validArgument(argumentKind(i), arg, *context.scope))
                 return badArg(context, arg);
+        }
+
+        if (name == "$limit" && args.size() > 1) {
+            auto symbol = args[1]->getSymbolReference();
+            if (auto subroutine = symbol ? symbol->as_if<SubroutineSymbol>() : nullptr;
+                subroutine && std::ranges::any_of(subroutine->getArguments(), [](auto formal) {
+                    return formal->direction != ArgumentDirection::In;
+                })) {
+                context.addDiag(diag::VamsLimitOutputArgument, args[1]->sourceRange);
+                return comp.getErrorType();
+            }
+        }
+
+        if (name == "$bound_step") {
+            auto value = context.tryEval(*args[0]).convertToReal();
+            if (value && value.real() < 0.0) {
+                context.addDiag(diag::VamsBoundStepNegative, args[0]->sourceRange);
+                return comp.getErrorType();
+            }
         }
 
         if (usage == Event) {

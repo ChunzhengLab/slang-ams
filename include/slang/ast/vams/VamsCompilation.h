@@ -96,6 +96,17 @@ public:
     /// True if elaboration needs to collapse real net segments before driver analysis.
     bool hasWrealNets() const { return anyWrealNets; }
 
+    struct VariableUse {
+        const Scope* scope;
+        SourceRange range;
+    };
+    struct VariableDomains {
+        std::optional<VariableUse> analogAssignment;
+        std::optional<VariableUse> digitalAssignment;
+        std::vector<VariableUse> hierarchicalUses;
+    };
+    flat_hash_map<const VariableSymbol*, VariableDomains> variableDomains;
+
     /// Builds the real net connections and returns cached instances to revisit [3.7].
     std::vector<const InstanceSymbol*> resolveWrealConnections(const RootSymbol& root);
 

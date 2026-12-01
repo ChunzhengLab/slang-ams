@@ -265,8 +265,10 @@ Expression& ValueExpressionBase::fromSymbol(const ASTContext& context, const Sym
 
     Expression* result;
     if (hierRef && hierRef->target && !vams::isParamsetLocalConstant(symbol, context)) {
-        result = comp.emplace<HierarchicalValueExpression>(*context.scope, value, *hierRef,
-                                                           sourceRange);
+        auto expr = comp.emplace<HierarchicalValueExpression>(*context.scope, value, *hierRef,
+                                                              sourceRange);
+        vams::noteHierarchicalVariable(*expr, context);
+        result = expr;
     }
     else {
         result = comp.emplace<NamedValueExpression>(value, sourceRange);
@@ -288,6 +290,7 @@ bool ValueExpressionBase::requireLValueImpl(const ASTContext& context, SourceLoc
             context.getCompilation().noteHierarchicalAssignment(ref);
     }
 
+    vams::noteVariableAssignment(symbol, context, sourceRange);
     return true;
 }
 

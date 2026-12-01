@@ -581,6 +581,12 @@ void DefParamSymbol::resolve() const {
                                               ASTFlags::AllowUnboundedLiteral);
     }
 
+    if (!vams::checkParameterStringConversion(param, *initializer, *initializer->type, context,
+                                              true)) {
+        makeInvalid();
+        return;
+    }
+
     // Like other parameter values, a defparam is allowed to assign '$' [6.20.7].
     context.eval(*initializer, EvalFlags::AllowUnboundedPlaceholder);
     if (!initializer->getConstant())

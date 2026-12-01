@@ -9,6 +9,7 @@
 
 #include "../symbols/ParameterBuilder.h"
 #include "VamsElaboration.h"
+#include <cmath>
 #include <compare>
 
 #include "slang/ast/ASTContext.h"
@@ -28,6 +29,7 @@
 #include "slang/parsing/LexerFacts.h"
 #include "slang/syntax/AllSyntax.h"
 #include "slang/syntax/SyntaxPrinter.h"
+#include "slang/syntax/SyntaxTree.h"
 
 namespace slang::ast::vams {
 
@@ -151,9 +153,7 @@ std::optional<ValueRange> bindRange(const ParamValueRangeSyntax& range, bool isS
         if (!left || !right)
             return std::nullopt;
 
-        auto bounds = compare(left, right);
-        if (!(bounds < 0 || (bounds == 0 && interval->openToken.kind == TokenKind::OpenBracket &&
-                             interval->closeToken.kind == TokenKind::CloseBracket)))
+        if (!(compare(left, right) < 0))
             return invalid();
 
         result.bounds.push_back(std::move(left));
@@ -172,11 +172,13 @@ std::optional<ValueRange> bindRange(const ParamValueRangeSyntax& range, bool isS
             if (result.bounds.size() != items->items.size())
                 return std::nullopt;
         }
-        else if (auto bound = evalBound(expression, isString, context)) {
-            result.bounds.push_back(std::move(bound));
-        }
         else {
-            return std::nullopt;
+            if (result.isInclusion())
+                return invalid();
+            auto bound = evalBound(expression, isString, context);
+            if (!bound)
+                return std::nullopt;
+            result.bounds.push_back(std::move(bound));
         }
     }
     return result;
@@ -270,6 +272,79 @@ void diagnose(const ParameterSymbol& parameter) {
     printed.erase(0, printed.find_first_not_of(" \t"));
     diag << parameter.name << invalidValue->toString() << printed;
     diag.addNote(diag::NoteDeclarationHere, violation->sourceRange());
+}
+
+bool checkParameterStringConversion(const Symbol& symbol, const Expression& initializer,
+                                    const Type& type, const ASTContext& context, bool isOverride) {
+    if (symbol.kind != SymbolKind::Parameter || initializer.bad() || type.isError())
+        return true;
+
+    auto& scope = *symbol.getParentScope();
+    auto body = scope.getContainingInstance();
+    if (body) {
+        auto tree = body->getDefinition().syntaxTree;
+        if (!tree || !tree->getMetadata().hasVamsSource)
+            return true;
+    }
+    else if (scope.asSymbol().kind != SymbolKind::Paramset) {
+        return true;
+    }
+
+    auto& original = initializer.unwrapImplicitConversions();
+    // An unresolved parameter may report itself as an implicit string to suppress
+    // cascading errors. A floating-point expression has already ruled out a string.
+    const bool fromString = original.type->isString() ||
+                            (original.type->isIntegral() && original.isImplicitString() &&
+                             bool(context.tryEval(original)));
+    const Type* element = &type;
+    while (element->isUnpackedArray())
+        element = element->getArrayElementType();
+
+    bool floating = element->isFloating();
+    if (isOverride && fromString && !floating && symbol.getSyntax()) {
+        auto decl = symbol.getSyntax()->as_if<DeclaratorSyntax>();
+        auto syntax = symbol.getDeclaredType()->getTypeSyntax();
+        if (decl && decl->initializer && syntax && syntax->kind == SyntaxKind::ImplicitType) {
+            // A string override must also respect a real type inferred from the default.
+            ASTContext defaultContext(scope, LookupLocation::before(symbol),
+                                      ASTFlags::ElaborationConstant | ASTFlags::NonProcedural);
+            Compilation::DiagnosticCapture capture(context.getCompilation());
+            auto& expr = Expression::bind(*decl->initializer->expr, defaultContext);
+            floating = expr.type->isFloating();
+        }
+    }
+
+    if ((floating && fromString) ||
+        (element->isString() && !fromString && original.type->isNumeric())) {
+        context.addDiag(diag::VamsParameterStringConversion, original.sourceRange) << symbol.name;
+        return false;
+    }
+    return true;
+}
+
+bool checkParameterAliasReference(const Symbol& symbol, const SyntaxNode* reference,
+                                  const Scope& scope, LookupResult& result) {
+    if (!reference || !symbol.getSyntax() || !isParameterAlias(symbol.getSyntax()->kind))
+        return true;
+
+    auto name = reference;
+    while (name->parent && NameSyntax::isKind(name->parent->kind))
+        name = name->parent;
+    if (name->parent) {
+        auto assignment = name->parent->as_if<DefParamAssignmentSyntax>();
+        if (assignment && assignment->name == name)
+            return true;
+    }
+
+    auto& alias = symbol.getSyntax()->as<AliasParamDeclarationSyntax>();
+    result.addDiag(scope, diag::VamsParameterAliasReference, reference->sourceRange())
+        << alias.name.valueText() << alias.target.valueText();
+    return false;
+}
+
+bool checkParameterOverrideAliases(const Scope& scope, std::string_view name, Token first,
+                                   Token second) {
+    return diagnoseDifferentSpellings(scope, name, first, second);
 }
 
 bool isParameterAlias(SyntaxKind kind) {
@@ -399,6 +474,8 @@ const Expression& bindSystemParameterOverride(std::string_view name, const Expre
         return report("a real number"sv);
 
     auto number = value.convertToReal().real();
+    if (!std::isfinite(number))
+        return report("a finite real number"sv);
     if (name == "$mfactor"sv && !(number > 0))
         return report("greater than zero"sv);
     if (name == "$angle"sv && !(number >= 0 && number < 360))
@@ -408,8 +485,8 @@ const Expression& bindSystemParameterOverride(std::string_view name, const Expre
     return bound;
 }
 
-bool checkSystemParameterDefparamAliases(const Scope& scope, std::string_view name,
-                                         const SyntaxNode& earlier, const SyntaxNode& later) {
+bool checkParameterDefparamAliases(const Scope& scope, std::string_view name,
+                                   const SyntaxNode& earlier, const SyntaxNode& later) {
     return diagnoseDifferentSpellings(scope, name, defparamSpelling(earlier),
                                       defparamSpelling(later));
 }

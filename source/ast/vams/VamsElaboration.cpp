@@ -400,8 +400,11 @@ bool isLeafStatement(SyntaxKind kind) {
 
 void diagnose(const SubroutineSymbol& function) {
     auto syntax = function.getSyntax();
-    if (!syntax || !isAnalogFunction(*syntax))
+    if (!syntax || !isAnalogFunction(*syntax)) {
+        if (hasVamsSource(function.getCompilation()))
+            checkDigitalBody(function.getBody(), function);
         return;
+    }
 
     auto& scope = *function.getParentScope();
     auto& proto = *syntax->as<FunctionDeclarationSyntax>().prototype;

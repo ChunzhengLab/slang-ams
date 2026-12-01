@@ -256,3 +256,45 @@ discipline electrical; flow Current; domain continuous; enddiscipline
 )",
                          cases);
 }
+
+TEST_CASE("VAMS node aliases cannot target other aliases") {
+    const Counterexample cases[] = {
+        {"a local alias node cannot be the target of another alias",
+         R"(module child; electrical n; endmodule
+            module top;
+                electrical a, b;
+                child u();
+                integer ok;
+                analog initial begin
+                    ok = $analog_node_alias(b, "a");
+                    ok = $analog_node_alias(a, "u.n");
+                end
+            endmodule)",
+         {diag::VamsAnalogAliasChained}},
+        {"a hierarchical alias target cannot be an aliased node in another instance",
+         R"(module child(p); inout p; electrical p; endmodule
+            module top;
+                electrical a, b, n;
+                child u(n);
+                integer ok;
+                analog initial begin
+                    ok = $analog_port_alias(a, "u.p");
+                    ok = $analog_node_alias(b, "top.a");
+                end
+            endmodule)",
+         {diag::VamsAnalogAliasChained}},
+        {"two aliases may refer directly to the same ordinary target",
+         R"(module child; electrical n; endmodule
+            module top;
+                electrical a, b;
+                child u();
+                integer ok;
+                analog initial begin
+                    ok = $analog_node_alias(a, "u.n");
+                    ok = $analog_node_alias(b, "u.n");
+                end
+            endmodule)",
+         {}},
+    };
+    checkCounterexamples(disciplines, cases);
+}

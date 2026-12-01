@@ -241,15 +241,15 @@ TEST_CASE("VAMS wreal permits a single driver across collapsed port segments") {
         {"3.7: initializers count across multiple transitive wire and tri aliases",
          "module source(inout wreal n); assign n = 1.0; endmodule "
          "module bridge(inout wire n); source a(n); endmodule "
-         "module m; tri n = 1'b0; bridge a(n); endmodule",
+         "module m; tri n = 0.0; bridge a(n); endmodule",
          {diag::MultipleUDNTDrivers}},
         {"3.7: packed and unpacked alias driver positions match in declaration order",
          "module source(inout wreal [7:6] n); assign n[7] = 1.0; endmodule "
-         "module m; wire [0:1] n; assign n[0] = 1'b0; source s(n); endmodule",
+         "module m; wire [0:1] n; assign n[0] = 0.0; source s(n); endmodule",
          {diag::MultipleUDNTDrivers}},
         {"3.7: distinct array elements have distinct drivers",
          "module source(inout wreal [7:6] n); assign n[7] = 1.0; endmodule "
-         "module m; wire [0:1] n; assign n[1] = 1'b0; source s(n); endmodule",
+         "module m; wire [0:1] n; assign n[1] = 0.0; source s(n); endmodule",
          {}},
         {"3.7: port aliases without drivers do not introduce a driver",
          "module relay(inout wreal n); endmodule "
@@ -340,4 +340,26 @@ endmodule
          {diag::WrealConnectionStaticSelection}},
     };
     checkCounterexamples(sources, cases);
+}
+
+TEST_CASE("VAMS ordinary wire segments take on the selected wreal driving rules") {
+    const Counterexample cases[] = {
+        {"a logic assignment cannot drive a collapsed wire",
+         "module top; wire w; assign w = 1'b1; tap t(w); endmodule",
+         {diag::WrealDigitalDriver}},
+        {"a gate cannot drive a collapsed wire",
+         "module top; wire w, x; buf b(w, x); tap t(w); endmodule",
+         {diag::WrealDigitalDriver}},
+        {"a logic initializer cannot drive a collapsed tri",
+         "module top; tri w = 1'b0; tap t(w); endmodule",
+         {diag::WrealDigitalDriver}},
+        {"a real assignment may drive a collapsed wire",
+         "module top; wire w; assign w = 2.0; tap t(w); endmodule",
+         {}},
+        {"logic drivers on uncollapsed bits do not drive the wreal element",
+         "module top; wire [1:0] w; assign w[1] = 1'b0; assign w[1] = 1'b1; "
+         "assign w[0] = 2.0; tap t(w[0]); endmodule",
+         {}},
+    };
+    checkCounterexamples("module tap(input wreal p); endmodule", cases, analysisErrors);
 }

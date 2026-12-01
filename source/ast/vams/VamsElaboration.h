@@ -40,6 +40,8 @@ class Type;
 class Symbol;
 class NatureSymbol;
 class DisciplineSymbol;
+class ValueSymbol;
+class HierarchicalValueExpression;
 class BranchSymbol;
 class ConnectRulesSymbol;
 class NetSymbol;
@@ -91,6 +93,18 @@ void diagnose(const ProceduralBlockSymbol& block);
 void diagnose(const ContinuousAssignSymbol& assignment);
 
 /// Checks continuous statements and monitored event arguments [7.3.1–7.3.5].
+/// Records the context in which a module variable is assigned [7.2.2].
+void noteVariableAssignment(const ValueSymbol& symbol, const ASTContext& context,
+                            SourceRange range);
+
+/// Records a hierarchical variable reference for checking after elaboration [6.7.1].
+void noteHierarchicalVariable(const HierarchicalValueExpression& expr, const ASTContext& context);
+
+/// Checks variable domains after elaborating every referenced instance.
+void checkVariableDomains(Compilation& compilation);
+
+/// Checks for continuous nets in expressions evaluated in the digital domain [7.3].
+void checkDigitalBody(const Statement& body, const Scope& scope);
 void checkContinuousBody(const Statement& body, const Scope& scope);
 void checkContinuousExpression(const Expression& expr, const Scope& scope);
 
@@ -207,6 +221,9 @@ bool isUndrivenWrealInput(const PortSymbol& port);
 /// Returns the effective wreal nettype for a discrete wire or tri segment, if any [3.7].
 const NetType* getCollapsedWrealType(const NetSymbol& net);
 
+/// Tests if a range of the net is connected to wreal through a port [3.7].
+bool isCollapsedWrealDriver(const NetSymbol& net, std::pair<uint64_t, uint64_t> bounds);
+
 /// Checks single-driver overlap across segments of the same real net [3.7].
 void checkCollapsedWrealDrivers(const Compilation& compilation,
                                 const analysis::DriverTracker& tracker,
@@ -242,6 +259,18 @@ bool isParameterAlias(syntax::SyntaxKind kind);
 const Symbol* elaborateParameterAlias(const Scope& scope, const syntax::SyntaxNode& syntax);
 std::string_view canonicalParameterName(const DefinitionSymbol* definition, std::string_view name);
 
+/// Checks Verilog-AMS restrictions on parameter string conversions [3.4.1].
+bool checkParameterStringConversion(const Symbol& symbol, const Expression& initializer,
+                                    const Type& type, const ASTContext& context, bool isOverride);
+
+/// Restricts parameter aliases to override syntax [3.4.7].
+bool checkParameterAliasReference(const Symbol& symbol, const syntax::SyntaxNode* reference,
+                                  const Scope& scope, LookupResult& result);
+
+/// Diagnoses two spellings used to override one parameter [3.4.7].
+bool checkParameterOverrideAliases(const Scope& scope, std::string_view name, parsing::Token first,
+                                   parsing::Token second);
+
 /// Whether this definition can accept a named hierarchical system parameter [6.3.6].
 bool acceptsSystemParameter(const DefinitionSymbol* definition, std::string_view name);
 
@@ -257,10 +286,10 @@ const Expression& bindSystemParameterOverride(std::string_view name,
                                               const syntax::ExpressionSyntax& expr,
                                               const ASTContext& context);
 
-/// Diagnoses use of different spellings for the same system parameter [3.4.7].
-bool checkSystemParameterDefparamAliases(const Scope& scope, std::string_view canonicalName,
-                                         const syntax::SyntaxNode& earlier,
-                                         const syntax::SyntaxNode& later);
+/// Diagnoses use of different spellings for the same parameter in defparam statements [3.4.7].
+bool checkParameterDefparamAliases(const Scope& scope, std::string_view canonicalName,
+                                   const syntax::SyntaxNode& earlier,
+                                   const syntax::SyntaxNode& later);
 
 /// Binds instance-level overrides before diagnostic caching can skip this body [6.3.6].
 void finalizeSystemParameterOverrides(const InstanceBodySymbol& body);

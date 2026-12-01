@@ -17,6 +17,7 @@
 #include "slang/ast/EvalContext.h"
 #include "slang/ast/ValuePath.h"
 #include "slang/ast/expressions/AssignmentExpressions.h"
+#include "slang/ast/symbols/MemberSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
@@ -335,6 +336,42 @@ DriverBounds realNetDriverBounds(const NetSymbol& net, DriverBounds bounds) {
     return bounds;
 }
 
+using Segment = std::pair<const NetSymbol*, DriverBounds>;
+
+bool overlaps(DriverBounds a, DriverBounds b) {
+    return a.first <= b.second && b.first <= a.second;
+}
+
+bool overlapsRealRange(const WrealConnections& connections, const NetSymbol& net,
+                       DriverBounds bounds) {
+    auto ranges = connections.realRanges.find(&net);
+    return ranges != connections.realRanges.end() &&
+           std::ranges::any_of(ranges->second, [&](auto range) { return overlaps(range, bounds); });
+}
+
+// Translates just the overlapping part of each selection across the port.
+void visitSegments(const WrealConnections& connections, SmallVector<Segment>& pending,
+                   function_ref<bool(const Segment&)> visit) {
+    flat_hash_set<Segment> visited(pending.begin(), pending.end());
+    for (size_t i = 0; i < pending.size(); i++) {
+        auto [segment, bounds] = pending[i];
+        if (!visit(pending[i]))
+            return;
+
+        for (auto& alias : connections.adjacent.at(segment)) {
+            auto lower = std::max(bounds.first, alias.source.first);
+            auto upper = std::min(bounds.second, alias.source.second);
+            if (lower > upper)
+                continue;
+            Segment next{alias.other,
+                         {lower - alias.source.first + alias.destination.first,
+                          upper - alias.source.first + alias.destination.first}};
+            if (visited.insert(next).second)
+                pending.push_back(next);
+        }
+    }
+}
+
 } // namespace
 
 WrealConnections::WrealConnections(const RootSymbol& root) {
@@ -357,6 +394,19 @@ WrealConnections::WrealConnections(const RootSymbol& root) {
             }
         }
     }
+
+    SmallVector<Segment> work;
+    for (auto seed : aliases.realNets) {
+        if (adjacent.contains(seed)) {
+            auto bounds = getAliasBounds(*seed, nullptr, *seed->getParentScope());
+            if (bounds)
+                work.emplace_back(seed, *bounds);
+        }
+    }
+    visitSegments(*this, work, [&](const auto& segment) {
+        realRanges[segment.first].push_back(segment.second);
+        return true;
+    });
 
     // Each affected body and its ancestors must be analyzed at the actual site.
     auto markPath = [&](const Symbol& segment) {
@@ -447,9 +497,14 @@ bool isUndrivenWrealInput(const PortSymbol& port) {
 
 const NetType* getCollapsedWrealType(const NetSymbol& net) {
     auto connections = getWrealConnections(net);
-    if (connections && connections->nets.contains(&net))
+    if (connections && connections->realRanges.contains(&net))
         return &net.getParentScope()->getCompilation().getNetType(parsing::TokenKind::WRealKeyword);
     return nullptr;
+}
+
+bool isCollapsedWrealDriver(const NetSymbol& net, DriverBounds bounds) {
+    auto connections = getWrealConnections(net);
+    return connections && overlapsRealRange(*connections, net, realNetDriverBounds(net, bounds));
 }
 
 void checkCollapsedWrealDrivers(const Compilation& compilation,
@@ -470,34 +525,62 @@ void checkCollapsedWrealDrivers(const Compilation& compilation,
         for (auto net : group) {
             auto& sites = drivers[net];
             auto tracked = tracker.getDrivers(*net);
-            for (auto driver : tracked) {
-                if (driver->kind == analysis::DriverKind::Continuous) {
-                    sites.push_back({net, driver->getSourceRange(),
-                                     realNetDriverBounds(*net, driver->getBounds())});
+            auto addDriver = [&](DriverBounds bounds, SourceRange range, bool digital) {
+                if (!overlapsRealRange(*connections, *net, bounds))
+                    return;
+                if (!isWreal(net) && digital) {
+                    context.addDiag(*net, diag::WrealDigitalDriver, range) << net->name;
+                    return;
                 }
+                sites.push_back({net, range, bounds});
+            };
+
+            for (auto driver : tracked) {
+                if (driver->kind != analysis::DriverKind::Continuous)
+                    continue;
+                auto& owner = *driver->containingSymbol;
+                bool digital = owner.kind == SymbolKind::PrimitiveInstance ||
+                               driver->flags.has(analysis::DriverFlags::OutputPort);
+                if (auto continuous = owner.as_if<ContinuousAssignSymbol>()) {
+                    auto assignment = continuous->getAssignment().as_if<AssignmentExpression>();
+                    digital = assignment &&
+                              !isRealValue(*assignment->right().unwrapImplicitConversions().type);
+                }
+                else if (driver->flags.has(analysis::DriverFlags::Initializer)) {
+                    if (auto init = net->getInitializer())
+                        digital = !isRealValue(*init->unwrapImplicitConversions().type);
+                }
+                addDriver(realNetDriverBounds(*net, driver->getBounds()), driver->getSourceRange(),
+                          digital);
             }
 
             // The tracker records a declaration initializer when another driver appears.
-            if (tracked.empty() && net->getInitializer()) {
-                auto bounds = realNetDriverBounds(*net,
-                                                  {0, net->getType().getSelectableWidth() - 1});
-                sites.push_back({net, net->getInitializer()->sourceRange, bounds});
+            if (tracked.empty()) {
+                if (auto init = net->getInitializer()) {
+                    auto bounds = realNetDriverBounds(*net,
+                                                      {0, net->getType().getSelectableWidth() - 1});
+                    addDriver(bounds, init->sourceRange,
+                              !isRealValue(*init->unwrapImplicitConversions().type));
+                }
             }
         }
 
         bool reported = false;
         for (auto net : group) {
             for (auto& driver : drivers.at(net)) {
-                using Segment = std::pair<const NetSymbol*, DriverBounds>;
                 SmallVector<Segment> pending{{net, driver.bounds}};
-                flat_hash_set<Segment> visited;
-                visited.insert(pending.front());
-                for (size_t index = 0; index < pending.size() && !reported; index++) {
-                    auto [segment, bounds] = pending[index];
+                visitSegments(*connections, pending, [&](const Segment& current) {
+                    auto [segment, bounds] = current;
                     for (auto& other : drivers.at(segment)) {
                         // The tracker checks directly overlapping drivers on the same segment.
-                        if (segment == net || bounds.first > other.bounds.second ||
-                            other.bounds.first > bounds.second)
+                        if (&other == &driver || !overlaps(bounds, other.bounds) ||
+                            (segment == net && overlaps(driver.bounds, other.bounds))) {
+                            continue;
+                        }
+
+                        auto common = DriverBounds{std::max(bounds.first, other.bounds.first),
+                                                   std::min(bounds.second, other.bounds.second)};
+                        if (!overlapsRealRange(*connections, *segment, common))
                             continue;
 
                         auto& first = *group.front();
@@ -512,21 +595,10 @@ void checkCollapsedWrealDrivers(const Compilation& compilation,
                             diag.addNote(diag::NoteAssignedHere, driver.range);
                         }
                         reported = true;
-                        break;
+                        return false;
                     }
-
-                    for (auto& alias : connections->adjacent.at(segment)) {
-                        auto lower = std::max(bounds.first, alias.source.first);
-                        auto upper = std::min(bounds.second, alias.source.second);
-                        if (lower > upper)
-                            continue;
-                        Segment next{alias.other,
-                                     {lower - alias.source.first + alias.destination.first,
-                                      upper - alias.source.first + alias.destination.first}};
-                        if (visited.insert(next).second)
-                            pending.push_back(next);
-                    }
-                }
+                    return true;
+                });
                 if (reported)
                     break;
             }

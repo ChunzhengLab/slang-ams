@@ -23,6 +23,7 @@
 #include "slang/parsing/LexerFacts.h"
 #include "slang/syntax/AllSyntax.h"
 #include "slang/syntax/SyntaxVisitor.h"
+#include "slang/text/SourceManager.h"
 #include "slang/util/ScopeGuard.h"
 
 namespace slang::ast {
@@ -202,11 +203,48 @@ std::string_view canonicalParamsetParameterName(const ParamSetDeclarationSyntax&
     return name;
 }
 
+std::string_view canonicalAssignmentName(const ParamsetSymbol& scope, std::string_view name) {
+    auto targetName = getDeclaration(scope).moduleName.valueText();
+    auto& lexicalScope = *scope.getParentScope();
+    auto& comp = scope.getCompilation();
+    auto symbol = comp.tryGetDefinition(targetName, lexicalScope).definition;
+    if (auto target = symbol ? symbol->as_if<DefinitionSymbol>() : nullptr)
+        return canonicalParameterName(target, name);
+
+    auto candidates = comp.getVamsState().getParamsets(targetName);
+    if (candidates.empty())
+        return name;
+    auto canonical = canonicalParamsetParameterName(getDeclaration(*candidates.front()), name);
+    if (std::ranges::all_of(candidates, [&](auto candidate) {
+            return canonicalParamsetParameterName(getDeclaration(*candidate), name) == canonical;
+        })) {
+        return canonical;
+    }
+    return name;
+}
+
+struct ConflictingAssignments {
+    std::string_view canonical;
+    Token first;
+    Token second;
+};
+
+Token overrideSpelling(const ExpressionSyntax* expression) {
+    if (!expression || !expression->parent)
+        return {};
+    if (auto dot = expression->parent->as_if<ParamSetAssignmentSyntax>())
+        return dot->name;
+    if (auto instance = expression->parent->as_if<NamedParamAssignmentSyntax>())
+        return instance->name;
+    return {};
+}
+
 /// Resolve names and positional overrides before evaluating a candidate [6.4.2].
 std::optional<Assignments> matchOverrides(std::span<const ParameterBuilder::Decl> declarations,
                                           const Assignments& named,
                                           std::span<const ExpressionSyntax* const> ordered,
-                                          const ParamSetDeclarationSyntax& syntax) {
+                                          const ParamSetDeclarationSyntax& syntax,
+                                          std::optional<ConflictingAssignments>& conflict) {
     Assignments result;
     for (auto [name, expr] : named) {
         auto target = canonicalParamsetParameterName(syntax, name);
@@ -214,8 +252,17 @@ std::optional<Assignments> matchOverrides(std::span<const ParameterBuilder::Decl
         if (LexerFacts::isVamsSystemParameter(target))
             continue;
         auto it = std::ranges::find(declarations, target, &ParameterBuilder::Decl::name);
-        if (it == declarations.end() || it->isLocalParam || !result.emplace(target, expr).second)
+        if (it == declarations.end() || it->isLocalParam)
             return std::nullopt;
+
+        auto [existing, inserted] = result.emplace(target, expr);
+        if (!inserted) {
+            auto first = overrideSpelling(existing->second);
+            auto second = overrideSpelling(expr);
+            if (first && second)
+                conflict.emplace(target, first, second);
+            return std::nullopt;
+        }
     }
 
     size_t index = 0;
@@ -346,7 +393,18 @@ public:
     SmallVector<const ParamSetAssignmentSyntax*> selected;
 
 private:
-    using History = flat_hash_map<std::string_view, Token>;
+    struct Spellings {
+        Token first;
+        Token alternative;
+
+        void add(Token token) {
+            if (!first)
+                first = token;
+            else if (first.valueText() != token.valueText() && !alternative)
+                alternative = token;
+        }
+    };
+    using History = flat_hash_map<std::string_view, Spellings>;
     const ParamsetSymbol& scope;
     const ASTContext* context;
 
@@ -357,7 +415,12 @@ private:
                 continue;
             auto path = history;
             walk(*branch, path);
-            merged.insert(path.begin(), path.end());
+            for (auto& [name, spellings] : path) {
+                auto& combined = merged[name];
+                combined.add(spellings.first);
+                if (spellings.alternative)
+                    combined.add(spellings.alternative);
+            }
         }
         history = std::move(merged);
     }
@@ -371,13 +434,19 @@ private:
                 selected.push_back(assignment);
             }
             else {
-                auto [earlier, first] = history.emplace(name, assignment->name);
-                if (!first) {
+                auto canonical = canonicalAssignmentName(scope, name);
+                auto& spellings = history[canonical];
+                auto earlier = spellings.first;
+                if (earlier && earlier.valueText() == name && spellings.alternative)
+                    earlier = spellings.alternative;
+                if (earlier &&
+                    !checkParameterOverrideAliases(scope, canonical, earlier, assignment->name)) {
                     auto& diag =
                         scope.addDiag(diag::VamsParamsetReassignment, assignment->name.range())
-                        << name;
-                    diag.addNote(diag::NotePreviousUsage, earlier->second.range());
+                        << canonical;
+                    diag.addNote(diag::NotePreviousUsage, earlier.range());
                 }
+                spellings.add(assignment->name);
             }
         }
         else if (auto block = node.as_if<BlockStatementSyntax>();
@@ -440,10 +509,12 @@ private:
     }
 };
 
-Assignments collectAssignments(std::span<const ParamSetAssignmentSyntax* const> selected) {
+Assignments collectAssignments(const ParamsetSymbol& scope) {
     Assignments result;
-    for (auto assignment : selected)
-        result.insert_or_assign(assignment->name.valueText(), assignment->expr);
+    for (auto assignment : scope.selectedAssignments) {
+        auto name = canonicalAssignmentName(scope, assignment->name.valueText());
+        result.insert_or_assign(name, assignment->expr);
+    }
     return result;
 }
 
@@ -524,9 +595,23 @@ private:
         SmallVector<ParameterBuilder::Decl> declarations;
         getParameterDeclarations(syntax, lexicalScope, declarations);
 
-        auto overrides = matchOverrides(declarations, named, ordered, syntax);
-        if (!overrides)
-            return {};
+        std::optional<ConflictingAssignments> conflict;
+        auto overrides = matchOverrides(declarations, named, ordered, syntax, conflict);
+        if (!overrides) {
+            Candidate failure;
+            if (conflict) {
+                Compilation::DiagnosticCapture capture(comp);
+                auto [canonical, first, second] = *conflict;
+                if (auto sm = comp.getSourceManager();
+                    sm && sm->isBeforeInCompilationUnit(second.location(), first.location())
+                              .value_or(false)) {
+                    std::swap(first, second);
+                }
+                checkParameterOverrideAliases(lexicalScope, canonical, first, second);
+                failure.assignmentDiags = capture.finish();
+            }
+            return failure;
+        }
 
         HierarchyOverrideNode paramsetOverrides;
         if (hierarchyOverrides) {
@@ -587,7 +672,7 @@ private:
         walker.walkItems(syntax.items);
         scope->selectedAssignments = walker.selected.copy(comp);
         auto assignmentDiags = assignmentCapture.finish();
-        auto assignments = collectAssignments(scope->selectedAssignments);
+        auto assignments = collectAssignments(*scope);
         const DefinitionSymbol* module;
         const ASTContext* assignmentContext = context;
         if (target && target->kind == SymbolKind::Definition &&
@@ -736,7 +821,8 @@ ParamsetBinding selectParamset(const HierarchyInstantiationSyntax& syntax,
             auto [code, targetName] = *result.failure;
             context.addDiag(code, instance.sourceRange()) << targetName;
         }
-        else if (!result.invalidTarget) {
+        else if (!result.invalidTarget &&
+                 std::ranges::none_of(result.assignmentDiags, &Diagnostic::isError)) {
             context.addDiag(diag::NoMatchingParamset, instance.sourceRange()) << name;
         }
         return {};
@@ -754,8 +840,19 @@ ParamsetBinding selectParamset(const HierarchyInstantiationSyntax& syntax,
                 continue;
             auto canonical = canonicalParamsetParameterName(getDeclaration(*result.scope),
                                                             arg->name.valueText());
-            if (!LexerFacts::isVamsSystemParameter(canonical))
+            if (!LexerFacts::isVamsSystemParameter(canonical)) {
+                if (overrides) {
+                    auto override = overrides->paramsetParamOverrides.find(canonical);
+                    if (override != overrides->paramsetParamOverrides.end() &&
+                        override->second.defparam) {
+                        auto& assignment =
+                            override->second.defparam->as<DefParamAssignmentSyntax>();
+                        checkParameterOverrideAliases(*context.scope, canonical, arg->name,
+                                                      assignment.name->getLastToken());
+                    }
+                }
                 continue;
+            }
             auto [it, added] = systemParameters.emplace(canonical, arg->name);
             if (added) {
                 binding.systemParameterAssignments.emplace_back(canonical, arg);
