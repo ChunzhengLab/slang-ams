@@ -363,3 +363,62 @@ TEST_CASE("VAMS ordinary wire segments take on the selected wreal driving rules"
     };
     checkCounterexamples("module tap(input wreal p); endmodule", cases, analysisErrors);
 }
+
+TEST_CASE("VAMS malformed wreal bounds do not generate a second driver error") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module child(inout wreal p);
+    assign p = 1.0;
+endmodule
+module top;
+    wreal [bad:0] w = 1.0;
+    child u(w);
+endmodule
+)"));
+    std::vector<DiagCode> errors;
+    for (auto& diagnostic : compilation.getAllDiagnostics()) {
+        if (diagnostic.isError())
+            errors.push_back(diagnostic.code);
+    }
+    CHECK(errors == std::vector<DiagCode>{diag::UndeclaredIdentifier});
+
+    compilation.freeze();
+    analysis::AnalysisManager analysis;
+    analysis.analyze(compilation);
+    CHECK(std::ranges::none_of(analysis.getDiagnostics(), &Diagnostic::isError));
+}
+
+TEST_CASE("VAMS incompatible port diagnostics respect the selected wreal lanes") {
+    const Counterexample cases[] = {
+        {"a digital port on a separate lane has no connection to wreal",
+         "module top; wire [1:0] w; source s(w[1]); tap t(w[0]); endmodule",
+         {}},
+        {"the same digital port cannot connect to a real lane",
+         "module top; wire [1:0] w; source s(w[0]); tap t(w[0]); endmodule",
+         {diag::WrealConnectionType}},
+    };
+    checkCounterexamples("module source(output wand p); assign p = 1'b0; endmodule "
+                         "module tap(input wreal p); endmodule",
+                         cases);
+}
+
+TEST_CASE("VAMS wreal signed is permitted on ports and keeps the real type") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module ansi_port(input wreal signed p); endmodule
+module separate_port(p); input wreal signed p; endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+    for (auto module : compilation.getRoot().topInstances) {
+        auto& p = module->body.find<NetSymbol>("p");
+        CHECK(p.getType().isFloating());
+        CHECK_FALSE(p.getType().isSigned());
+    }
+
+    const Counterexample cases[] = {
+        {"signed is not part of a standalone wreal declaration",
+         "module top; wreal signed p; endmodule",
+         {diag::WrealDeclarationType}},
+    };
+    checkCounterexamples("", cases);
+}

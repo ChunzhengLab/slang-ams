@@ -1353,7 +1353,7 @@ warning nonstandard-line-continuation NonstandardLineContinuation "line continua
 error VamsParameterStringConversion "cannot convert between strings and numeric values for Verilog-AMS parameter '{}'"
 error VamsParameterAliasReference "parameter alias '{}' may be used for overrides only; reference '{}' instead"
 error InvalidVamsParameterRange "invalid Verilog-AMS parameter value range"
-error VamsParameterOutOfRange "parameter '{}' has value {}, which violates {}"
+error VamsParameterOutOfRange "parameter '{}' has value {}, which does not satisfy {}"
 error InvalidVamsParameterAlias "aliasparam target '{}' is not an overridable parameter of this module"
 error AnalogEventOutsideControl "analog event '{}' must appear in an event control"
 error AnalogAccessNotConstant "analog branch contributions and accesses require a simulation"

@@ -215,8 +215,8 @@ bool requiresUniqueWrealBody(const InstanceBodySymbol& body);
 /// True when this port just connects two segments of one real net [3.7].
 bool isCollapsedWrealPort(const PortSymbol& port);
 
-/// Unconnected real net input ports have no driver and read as zero [3.7].
-bool isUndrivenWrealInput(const PortSymbol& port);
+/// A real net has no driver from an absent or invalid port connection [3.7].
+bool isUndrivenWrealPort(const PortSymbol& port);
 
 /// Returns the effective wreal nettype for a discrete wire or tri segment, if any [3.7].
 const NetType* getCollapsedWrealType(const NetSymbol& net);

@@ -267,11 +267,27 @@ void diagnose(const ParameterSymbol& parameter) {
     auto location = parameter.getDeclaredType()->getInitializerLocation();
     auto& diag = scope.addDiag(diag::VamsParameterOutOfRange,
                                location ? location : parameter.location);
-    auto printed =
-        SyntaxPrinter().setIncludeComments(false).setSquashNewlines(true).print(*violation).str();
-    printed.erase(0, printed.find_first_not_of(" \t"));
-    diag << parameter.name << invalidValue->toString() << printed;
-    diag.addNote(diag::NoteDeclarationHere, violation->sourceRange());
+    std::string descriptions;
+    auto describe = [&](const ParamValueRangeSyntax& range) {
+        auto text =
+            SyntaxPrinter().setIncludeComments(false).setSquashNewlines(true).print(range).str();
+        text.erase(0, text.find_first_not_of(" \t"));
+        if (!descriptions.empty())
+            descriptions += " or ";
+        descriptions += text;
+        diag.addNote(diag::NoteDeclarationHere, range.sourceRange());
+    };
+
+    if (violation == firstIncluded) {
+        for (auto range : rangeSyntax->ranges) {
+            if (range->keyword.kind == TokenKind::FromKeyword)
+                describe(*range);
+        }
+    }
+    else {
+        describe(*violation);
+    }
+    diag << parameter.name << invalidValue->toString() << descriptions;
 }
 
 bool checkParameterStringConversion(const Symbol& symbol, const Expression& initializer,
@@ -525,12 +541,14 @@ void finalizeSystemParameterOverrides(const InstanceBodySymbol& body) {
                 if (named->configScope)
                     continue;
             }
-            if (!override.cv)
+            auto value = override.cv.convertToReal();
+            if (!value)
                 continue;
 
-            auto& expr = *comp.emplace<RealLiteral>(comp.getRealType(),
-                                                    override.cv.convertToReal().real(),
-                                                    override.defparam->sourceRange());
+            auto range = override.defparam ? override.defparam->sourceRange()
+                                           : SourceRange{body.parentInstance->location,
+                                                         body.parentInstance->location};
+            auto& expr = *comp.emplace<RealLiteral>(comp.getRealType(), value.real(), range);
             context.eval(expr);
             resolved.insert_or_assign(name, &expr);
         }

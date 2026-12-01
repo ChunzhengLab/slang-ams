@@ -56,8 +56,9 @@ DriverBounds realNetDriverBounds(const NetSymbol& net, DriverBounds bounds);
 
 std::optional<DriverBounds> getAliasBounds(const NetSymbol& net, const Expression* expr,
                                            const Scope& scope) {
-    auto width = net.getType().getSelectableWidth();
-    if (width == 0)
+    auto& type = net.getType();
+    auto width = type.getSelectableWidth();
+    if (type.isError() || width == 0)
         return std::nullopt;
     if (!expr)
         return realNetDriverBounds(net, {0, width - 1});
@@ -111,6 +112,7 @@ const Type& resolveWrealType(const NetSymbol& net, const ASTContext& context,
     };
 
     if (auto implicit = syntax->as_if<ImplicitTypeSyntax>()) {
+        // Syntax 6-7 permits signed on a wreal port; its data type is still real.
         const bool signedPort = implicit->signing.kind == parsing::TokenKind::SignedKeyword &&
                                 implicit->parent &&
                                 implicit->parent->kind == SyntaxKind::NetPortHeader;
@@ -241,6 +243,8 @@ struct PortAliases : ASTVisitor<PortAliases, VisitFlags::Symbols> {
         const PortSymbol* port;
         const Scope* connectionScope;
         const Expression* expression;
+        DriverBounds internalBounds;
+        DriverBounds externalBounds;
         bool incompatibleType;
     };
 
@@ -282,18 +286,19 @@ struct PortAliases : ASTVisitor<PortAliases, VisitFlags::Symbols> {
             const bool sameShape = isWreal(internal)   ? haveSameShape(intType, extType)
                                    : isWreal(external) ? haveSameShape(extType, intType)
                                                        : intType.isEquivalent(extType);
-            if (!incompatibleType && sameShape) {
-                auto intBounds = getAliasBounds(*internal, internalExpr, instance.body);
-                auto extBounds = getAliasBounds(*external, expr, *instance.getParentScope());
-                if (intBounds && extBounds &&
-                    intBounds->second - intBounds->first == extBounds->second - extBounds->first) {
-                    adjacent[internal].push_back({port, external, *intBounds, *extBounds});
-                    adjacent[external].push_back({port, internal, *extBounds, *intBounds});
-                }
+            auto intBounds = getAliasBounds(*internal, internalExpr, instance.body);
+            auto extBounds = getAliasBounds(*external, expr, *instance.getParentScope());
+            if (!intBounds || !extBounds)
+                continue;
+
+            if (!incompatibleType && sameShape &&
+                intBounds->second - intBounds->first == extBounds->second - extBounds->first) {
+                adjacent[internal].push_back({port, external, *intBounds, *extBounds});
+                adjacent[external].push_back({port, internal, *extBounds, *intBounds});
             }
             else {
-                boundaries.push_back(
-                    {internal, external, port, instance.getParentScope(), expr, incompatibleType});
+                boundaries.push_back({internal, external, port, instance.getParentScope(), expr,
+                                      *intBounds, *extBounds, incompatibleType});
             }
         }
         visitDefault(instance);
@@ -380,16 +385,16 @@ WrealConnections::WrealConnections(const RootSymbol& root) {
         instance->visit(aliases);
 
     adjacent = std::move(aliases.adjacent);
+    flat_hash_set<const NetSymbol*> grouped;
     for (auto seed : aliases.realNets) {
-        if (!adjacent.contains(seed) || !nets.emplace(seed).second)
+        if (!adjacent.contains(seed) || !grouped.emplace(seed).second)
             continue;
 
         auto& group = groups.emplace_back();
         group.push_back(seed);
         for (size_t i = 0; i < group.size(); i++) {
             for (auto& alias : adjacent.at(group[i])) {
-                ports.emplace(alias.port);
-                if (nets.emplace(alias.other).second)
+                if (grouped.emplace(alias.other).second)
                     group.push_back(alias.other);
             }
         }
@@ -417,10 +422,16 @@ WrealConnections::WrealConnections(const RootSymbol& root) {
             scope = body->parentInstance->getParentScope();
         }
     };
-    for (auto net : nets)
+    for (auto& [net, ranges] : realRanges) {
         markPath(*net);
-    for (auto port : ports)
-        markPath(*port);
+        for (auto& alias : adjacent.at(net)) {
+            if (std::ranges::any_of(ranges,
+                                    [&](auto range) { return overlaps(range, alias.source); }) &&
+                ports.emplace(alias.port).second) {
+                markPath(*alias.port);
+            }
+        }
+    }
 
     // Input drivers also depend on the instance when a real expression, rather
     // than another net segment, is attached to a wreal input.
@@ -436,11 +447,13 @@ WrealConnections::WrealConnections(const RootSymbol& root) {
     }
 
     for (auto& boundary : aliases.boundaries) {
-        if (!nets.contains(boundary.internal) && !nets.contains(boundary.external))
+        const bool internalReal = overlapsRealRange(*this, *boundary.internal,
+                                                    boundary.internalBounds);
+        if (!internalReal && !overlapsRealRange(*this, *boundary.external, boundary.externalBounds))
             continue;
 
         if (boundary.incompatibleType) {
-            auto other = nets.contains(boundary.internal) ? boundary.external : boundary.internal;
+            auto other = internalReal ? boundary.external : boundary.internal;
             boundary.connectionScope->addDiag(diag::WrealConnectionType,
                                               boundary.expression->sourceRange)
                 << other->netType.name;
@@ -485,14 +498,19 @@ bool isCollapsedWrealPort(const PortSymbol& port) {
     return connections && connections->ports.contains(&port);
 }
 
-bool isUndrivenWrealInput(const PortSymbol& port) {
-    if (port.direction != ArgumentDirection::In || !isWreal(getPortNet(port)))
+bool isUndrivenWrealPort(const PortSymbol& port) {
+    if (port.direction != ArgumentDirection::In && port.direction != ArgumentDirection::InOut)
+        return false;
+
+    auto net = getPortNet(port);
+    if (!net || (!isWreal(net) && !getCollapsedWrealType(*net)))
         return false;
 
     auto scope = port.getParentScope();
     auto instance = scope->asSymbol().as<InstanceBodySymbol>().parentInstance;
     auto connection = instance ? instance->getPortConnection(port) : nullptr;
-    return !connection || !connection->getExpression();
+    auto expr = connection ? connection->getExpression() : nullptr;
+    return !expr || expr->bad();
 }
 
 const NetType* getCollapsedWrealType(const NetSymbol& net) {
@@ -524,6 +542,11 @@ void checkCollapsedWrealDrivers(const Compilation& compilation,
         flat_hash_map<const NetSymbol*, SmallVector<DriverSite, 2>> drivers;
         for (auto net : group) {
             auto& sites = drivers[net];
+            auto& type = net->getType();
+            auto width = type.getSelectableWidth();
+            if (type.isError() || width == 0)
+                continue;
+
             auto tracked = tracker.getDrivers(*net);
             auto addDriver = [&](DriverBounds bounds, SourceRange range, bool digital) {
                 if (!overlapsRealRange(*connections, *net, bounds))
@@ -557,8 +580,7 @@ void checkCollapsedWrealDrivers(const Compilation& compilation,
             // The tracker records a declaration initializer when another driver appears.
             if (tracked.empty()) {
                 if (auto init = net->getInitializer()) {
-                    auto bounds = realNetDriverBounds(*net,
-                                                      {0, net->getType().getSelectableWidth() - 1});
+                    auto bounds = realNetDriverBounds(*net, {0, width - 1});
                     addDriver(bounds, init->sourceRange,
                               !isRealValue(*init->unwrapImplicitConversions().type));
                 }

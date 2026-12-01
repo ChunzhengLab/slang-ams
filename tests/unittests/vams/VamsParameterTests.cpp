@@ -311,3 +311,39 @@ TEST_CASE("VAMS system parameter overrides must be finite") {
     };
     checkCounterexamples("module leaf; endmodule", cases);
 }
+
+TEST_CASE("VAMS range diagnostics describe every permitted interval") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module top;
+    parameter real p = 3.0 from [0.0:2.0] from (4.0:6.0] exclude 1.0;
+    parameter real q = 1.0 from [0.0:2.0] from (4.0:6.0] exclude 1.0;
+endmodule
+)"));
+    auto& diagnostics = compilation.getAllDiagnostics();
+    REQUIRE(diagnostics.size() == 2);
+    CHECK(diagnostics[0].code == diag::VamsParameterOutOfRange);
+    CHECK(diagnostics[0].notes.size() == 2);
+    CHECK(std::get<std::string>(diagnostics[0].args.back()) == "from [0.0:2.0] or from (4.0:6.0]");
+    CHECK(diagnostics[1].code == diag::VamsParameterOutOfRange);
+    CHECK(diagnostics[1].notes.size() == 1);
+    CHECK(std::get<std::string>(diagnostics[1].args.back()) == "exclude 1.0");
+}
+
+TEST_CASE("VAMS pre-evaluated system parameter overrides can lack defparam syntax") {
+    HierarchyOverrideNode node;
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams("module top; endmodule"));
+    auto& root = compilation.getRoot();
+    auto& definition = root.find<InstanceSymbol>("top").getDefinition();
+
+    node.namedParamOverrides["$angle"].cv = real_t(45.0);
+    auto& instance = InstanceSymbol::createDefault(compilation, definition, &node);
+    instance.setParent(root);
+
+    auto value = vams::getSystemParameterOverride(instance.body, "$angle");
+    REQUIRE(value);
+    REQUIRE(value->getConstant());
+    CHECK(value->getConstant()->real() == 45.0);
+    CHECK(value->sourceRange.start() == instance.location);
+}

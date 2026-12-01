@@ -72,7 +72,7 @@ void DriverTracker::add(AnalysisContext& context, DriverAlloc& driverAlloc,
     if (dir == ArgumentDirection::Ref)
         return;
 
-    if (vams::isCollapsedWrealPort(symbol) || vams::isUndrivenWrealInput(symbol))
+    if (vams::isCollapsedWrealPort(symbol) || vams::isUndrivenWrealPort(symbol))
         return;
 
     if (dir == ArgumentDirection::In) {
