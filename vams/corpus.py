@@ -47,6 +47,16 @@ def error_lines(output):
     return [line for line in output.splitlines() if ": error: " in line]
 
 
+def crash_message(proc):
+    """What slang said when it crashed, or None if it did not crash."""
+    if proc.returncode < 0:
+        return f"killed by signal {-proc.returncode}"
+    for line in (proc.stdout + proc.stderr).splitlines():
+        if line.startswith("internal compiler error"):
+            return line
+    return None
+
+
 def error_category(line):
     # Collapse quoted names so that errors of the same kind are counted together.
     message = line.split(": error: ", 1)[1]
@@ -66,6 +76,11 @@ def main():
     )
     parser.add_argument(
         "-q", "--quiet", action="store_true", help="only print the summary"
+    )
+    parser.add_argument(
+        "--all-errors",
+        action="store_true",
+        help="list every error of a failing model, not only the first three",
     )
     parser.add_argument(
         "--suffix",
@@ -105,6 +120,7 @@ def main():
 
     models = list(find_models(args.corpus, suffixes, set(args.exclude)))
     failures = 0
+    crashes = 0
     categories = Counter()
     for model in models:
         proc = subprocess.run(
@@ -130,10 +146,17 @@ def main():
                 print(f"ok    {name}")
             continue
 
+        # A crash is always a bug in slang, whatever else is wrong with the model,
+        # so it is reported as such rather than as an ordinary failure.
         failures += 1
+        crash = crash_message(proc)
+        if crash:
+            crashes += 1
+            categories[crash] += 1
         if not args.quiet:
-            print(f"FAIL  {name}")
-            for line in errors[:3]:
+            print(f"{'CRASH' if crash else 'FAIL '} {name}")
+            shown = errors if args.all_errors else errors[:3]
+            for line in ([crash] if crash else []) + shown:
                 print("        " + line.replace(str(args.corpus) + "/", ""))
 
     if args.elaborate and categories:
@@ -142,7 +165,10 @@ def main():
             print(f"  {count:4}  {category[:120]}")
 
     verb = "elaborate" if args.elaborate else "parse"
-    print(f"--- {len(models) - failures} of {len(models)} models {verb} cleanly")
+    crashed = f", {crashes} crashed" if crashes else ""
+    print(
+        f"--- {len(models) - failures} of {len(models)} models {verb} cleanly{crashed}"
+    )
     sys.exit(1 if failures else 0)
 
 
