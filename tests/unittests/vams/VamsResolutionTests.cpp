@@ -53,6 +53,7 @@ TEST_CASE("VAMS discipline resolution across ports") {
     // The directive covers the modules that follow it in the text [10.2].
     compilation.addSyntaxTree(
         parseVams(fmt::format("`default_discipline ddiscrete\n{}\n{}", declarations, R"(
+connectrules rules; connect d2a; endconnectrules
 module top;
     wire mixed, analog_only, digital_only;
     digital_out d(mixed);
@@ -88,7 +89,7 @@ endmodule
     CHECK(&segment("top.a1.in") != &segment("top.a2.in"));
     CHECK(segment("top.analog_only").discipline->name == "electrical");
 
-    // Signals that never reach the continuous domain are left out.
+    // Signals without any declared discipline are left out.
     CHECK(!resolution.findSegment("top.digital_only"));
     CHECK(!resolution.findSegment("top.d2.out"));
 
@@ -98,6 +99,8 @@ endmodule
     CHECK(insertions[0].port->name == "out");
     CHECK(&resolution.getSegments()[insertions[0].upper] == &mixed);
     CHECK(&resolution.getSegments()[insertions[0].lower] == &reg);
+    REQUIRE(insertions[0].rule);
+    CHECK(insertions[0].rule->module->name == "d2a");
 }
 
 TEST_CASE("VAMS discipline resolution leaves digital designs alone") {
@@ -547,4 +550,90 @@ module top; electrical n, m; drv d(n); snk s(n); res q(n); unused z(m); endmodul
     std::vector<DiagCode> expected{diag::UnusedPort, diag::UnusedButSetNet};
     std::ranges::sort(expected);
     CHECK(codes == expected);
+}
+
+TEST_CASE("VAMS connect statements select by discipline") {
+    // One connect module may bridge several discrete disciplines through
+    // statements that override its ports [7.8.6]; a port takes the statement of
+    // its own disciplines, also when the standard header comes in once on its
+    // own and once more through the design's include, as with a prelude.
+    auto header = (fs::path(findTestDir()) / "../disciplines.vams").string();
+    Bag options;
+    PreprocessorOptions pp;
+    pp.keywordMapping = {{".../*.vams", KeywordVersion::vams_2023}};
+    pp.additionalIncludePaths = {fs::path(header).parent_path()};
+    options.set(pp);
+
+    Compilation compilation;
+    compilation.addSyntaxTree(
+        SyntaxTree::fromFile(header, SyntaxTree::getDefaultSourceManager(), options).value());
+    compilation.addSyntaxTree(SyntaxTree::fromText(R"(
+`begin_keywords "VAMS-2023"
+`include "disciplines.vams"
+discipline d12; domain discrete; enddiscipline
+discipline d18; domain discrete; enddiscipline
+connectmodule e2l(el, cm); input el; output cm; reg cm; electrical el; ddiscrete cm; endmodule
+connectrules rules;
+    connect e2l input electrical, output d12;
+    connect e2l input electrical, output d18;
+endconnectrules
+module dig12(in); input in; d12 in; endmodule
+module dig18(in); input in; d18 in; endmodule
+module ana(out); output out; electrical out; analog V(out) <+ 1; endmodule
+module top; wire n12, n18; dig12 a(n12); ana s12(n12); dig18 b(n18); ana s18(n18); endmodule
+`end_keywords
+)",
+                                                   options));
+    NO_COMPILATION_ERRORS;
+
+    auto insertions = compilation.getVamsState().getResolution(compilation).getInsertions();
+    REQUIRE(insertions.size() == 2);
+    for (auto& insertion : insertions) {
+        REQUIRE(insertion.rule);
+        auto expected = insertion.instancePath == "top.a" ? "d12"sv : "d18"sv;
+        CHECK(insertion.rule->discretePort->discipline->name == expected);
+    }
+}
+
+TEST_CASE("VAMS connect statement counterexamples") {
+    const Counterexample cases[] = {
+        {"a port matches one and only one connect statement [7.8.4]",
+         "module dig(in); input in; ddiscrete in; endmodule\n"
+         "connectrules r; connect a2d; connect a2d; endconnectrules\n"
+         "module top; wire n; dig d(n); analog_out a(n); endmodule",
+         {diag::AmbiguousConnectModule}},
+    };
+    checkCounterexamples(declarations, cases);
+
+    // Domains meet only through a connect statement [3.11], also in a design
+    // without any connect rules: an error by default in the driver.
+    CHECK(allCodes("module dig(in); input in; ddiscrete in; endmodule\n"
+                   "module top; wire n; dig d(n); analog_out a(n); endmodule") ==
+          std::vector<DiagCode>{diag::NoConnectModule});
+}
+
+TEST_CASE("VAMS resolveto applies to purely discrete signals") {
+    // Discrete disciplines meeting on a signal resolve through resolveto [7.7.2];
+    // when several statements apply, the first does, with a warning [7.7.2.1].
+    auto source = R"(
+discipline d1; domain discrete; enddiscipline
+discipline d2; domain discrete; enddiscipline
+connectrules cr;
+    connect d1, d2 resolveto d2;
+    connect d1, d2 resolveto d1;
+endconnectrules
+module s1(p); inout p; d1 p; endmodule
+module s2(p); inout p; d2 p; endmodule
+module top; wire w; s1 u1(w); s2 u2(w); endmodule
+)";
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(source));
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::AmbiguousResolveTo);
+
+    auto segment = compilation.getVamsState().getResolution(compilation).findSegment("top.w");
+    REQUIRE(segment);
+    CHECK(segment->discipline->name == "d2");
+    CHECK(segment->source == DisciplineSource::Resolved);
 }

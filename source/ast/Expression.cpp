@@ -16,6 +16,7 @@
 #include "slang/ast/types/Type.h"
 #include "slang/diagnostics/ExpressionsDiags.h"
 #include "slang/diagnostics/LookupDiags.h"
+#include "slang/diagnostics/VamsDiags.h"
 #include "slang/syntax/AllSyntax.h"
 #include "slang/syntax/SyntaxVisitor.h"
 
@@ -826,6 +827,12 @@ Expression& Expression::create(Compilation& compilation, const ExpressionSyntax&
     Expression* result;
     switch (syntax.kind) {
         case SyntaxKind::BadExpression:
+            result = &badExpr(compilation, nullptr);
+            break;
+        case SyntaxKind::EmptyIdentifierName:
+            // Only a Verilog-AMS nodeset has null elements, and it skips them
+            // [VAMS 3.6.3.2].
+            context.addDiag(diag::NullPatternElement, syntax.sourceRange());
             result = &badExpr(compilation, nullptr);
             break;
         case SyntaxKind::NullLiteralExpression:

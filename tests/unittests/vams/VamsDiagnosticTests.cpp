@@ -8,6 +8,8 @@
 
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/EvalContext.h"
+#include "slang/ast/symbols/InstanceSymbols.h"
+#include "slang/ast/symbols/VariableSymbols.h"
 
 using namespace slang::ast;
 
@@ -105,8 +107,59 @@ TEST_CASE("VAMS net and branch rules") {
         {"a port branch names a port [3.12.1]",
          "module m; electrical n; branch (<n>) pb; endmodule",
          {diag::PortBranchNotAPort}},
+        {"only a continuous net has a nodeset [3.6.3.2]",
+         "discipline ddiscrete; domain discrete; enddiscipline\n"
+         "module m; ddiscrete d = 1; endmodule",
+         {diag::DiscreteNodeset}},
+        {"a nodeset is constant [3.6.3.2]",
+         "module m; real x; electrical n = x; endmodule",
+         {diag::ConstEvalNonConstVariable}},
+        {"a bus nodeset has a value or null for each bit at most [3.6.3.2]",
+         "module m; electrical [0:1] b = '{1.0, 2.0, 3.0}; endmodule",
+         {diag::NodesetTooManyValues}},
+        {"null elements belong to nodesets [3.6.3.2]",
+         "module m; real r[0:2] = '{1.0, , 2.0}; endmodule",
+         {diag::NullPatternElement}},
+        {"a string does not contain NUL [3.3]",
+         "module m; parameter string s = \"a\\0b\"; endmodule",
+         {diag::VamsStringNul}},
+        {"a continuous input port connects to signals, not expressions [6.2.2]",
+         "module sub(p); input p; electrical p; endmodule\n"
+         "module m; electrical a, b; sub s1(a + b); sub s2(1'b0); endmodule",
+         {diag::ContinuousPortExpression, diag::ContinuousPortExpression}},
     };
     checkCounterexamples(declarations, cases);
+}
+
+TEST_CASE("VAMS nodesets and signal connections") {
+    // A nodeset is an initial guess for the analog solver, not a driver; a bus's
+    // may leave bits null [3.6.3.2]. Continuous input ports connect to nets,
+    // variables, selects and concatenations of them [6.2.2].
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, R"(
+module sub(p); input p; electrical p; endmodule
+module bus4(b); input [3:0] b; electrical [3:0] b; endmodule
+module leaf; wire w; endmodule
+module m(p);
+    inout p;
+    electrical p = 1.0;
+    electrical a = 5.0, c;
+    electrical [0:4] bus = '{2.3, 4.5, , 6.0};
+    electrical [7:0] w;
+    reg r;
+    wire [1:0] x;
+    leaf l();
+    electrical l.w = 250.0;
+    sub s1(a); sub s2(w[3]); sub s3(r);
+    bus4 b1(w[7:4]); bus4 b2({a, c, x});
+endmodule
+)")));
+    NO_COMPILATION_ERRORS;
+
+    // The nodeset gives the net no initializer, and so no driver.
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("m").body;
+    CHECK(!m.find<NetSymbol>("a").getInitializer());
+    CHECK(!m.find<NetSymbol>("bus").getInitializer());
 }
 
 TEST_CASE("VAMS access function and contribution rules") {

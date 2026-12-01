@@ -1969,6 +1969,7 @@ const Expression* PortConnection::getExpression() const {
             else {
                 expr = &Expression::bindArgument(*type, direction, {}, *exprSyntax, context);
             }
+            vams::checkPortConnection(port.as_if<PortSymbol>(), *expr, context);
             return expr;
         }
 

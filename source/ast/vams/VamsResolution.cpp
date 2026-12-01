@@ -28,6 +28,12 @@ namespace vams {
 
 namespace {
 
+// A discipline is known by its name, which has global scope [3.13.1], also when a
+// header declares it again in another compilation unit.
+bool isSameDiscipline(const DisciplineSymbol& a, const DisciplineSymbol& b) {
+    return a.name == b.name;
+}
+
 // The `default_discipline directives in force, by qualifier; the empty qualifier
 // applies to every discrete signal [10.2]. An empty discipline name means none.
 using DefaultDisciplines = flat_hash_map<std::string_view, std::string_view>;
@@ -152,7 +158,7 @@ public:
         applyOutOfContextDeclarations();
 
         for (size_t i = 0; i < nodes.size(); i++) {
-            if (!nodes[i].hasParent && reachesContinuous(i)) {
+            if (!nodes[i].hasParent && reachesDeclaredDiscipline(i)) {
                 resolve(i);
                 if (mode == ResolutionMode::Detailed)
                     resolveDown(i);
@@ -389,19 +395,23 @@ private:
             node.domain = discipline.getDomain().value_or(DisciplineDomain::Discrete);
             node.source = DisciplineSource::Declared;
             node.outOfContext = true;
+
+            auto net = node.symbol->as_if<NetSymbol>();
+            if (auto initializer = declaration.syntax->initializer; initializer && net)
+                checkNodeset(*declaration.scope, *net, discipline, *initializer->expr);
         }
     }
 
-    // Whether the signal below a segment has a declared continuous segment;
-    // purely discrete signals are not resolved.
-    bool reachesContinuous(size_t index) const {
+    // Whether the signal below a segment has a segment with a declared discipline,
+    // continuous or discrete: discrete disciplines meeting on a signal are resolved
+    // too, by resolveto statements [7.7.2]. Signals of SystemVerilog code, which
+    // declare no disciplines, are not resolved.
+    bool reachesDeclaredDiscipline(size_t index) const {
         auto& node = nodes[index];
-        if (node.source == DisciplineSource::Declared &&
-            node.domain == DisciplineDomain::Continuous) {
+        if (node.source == DisciplineSource::Declared)
             return true;
-        }
         return std::ranges::any_of(node.children, [&](size_t port) {
-            return reachesContinuous(ports[port].lower);
+            return reachesDeclaredDiscipline(ports[port].lower);
         });
     }
 
@@ -444,7 +454,9 @@ private:
         for (auto port : node.children) {
             auto& child = nodes[ports[port].lower];
             if (child.discipline && child.domain == node.domain &&
-                std::ranges::find(candidates, child.discipline) == candidates.end()) {
+                std::ranges::none_of(candidates, [&](auto d) {
+                    return isSameDiscipline(*d, *child.discipline);
+                })) {
                 candidates.push_back(child.discipline);
             }
         }
@@ -494,7 +506,8 @@ private:
                                                 std::span<const DisciplineSymbol* const> set) {
         auto covers = [&](const ConnectResolutionRule& rule) {
             return std::ranges::all_of(set, [&](auto d) {
-                return std::ranges::find(rule.disciplines, d) != rule.disciplines.end();
+                return std::ranges::any_of(rule.disciplines,
+                                           [&](auto r) { return isSameDiscipline(*r, *d); });
             });
         };
 
@@ -519,9 +532,7 @@ private:
 
     // The connect statement whose connect module bridges a mixed port [7.8.1].
     // Data flows into the instance through an input port and out through an
-    // output port; an inout port needs a bidirectional module. Missing rules
-    // are reported only when the design has connect rules at all: otherwise they
-    // presumably come from the tool.
+    // output port; an inout port needs a bidirectional module.
     const ConnectInsertionRule* selectConnectModule(const Port& port, const NetSegment& upper,
                                                     const NetSegment& lower) {
         using enum ArgumentDirection;
@@ -538,18 +549,43 @@ private:
         else if (direction == Out)
             wanted = &continuous == &lower ? In : Out;
 
-        for (auto rule : insertionRules) {
-            if (rule->module && rule->continuousPort->direction == wanted &&
-                rule->continuousPort->discipline->isCompatibleWith(*continuous.discipline) &&
-                rule->discretePort->discipline->isCompatibleWith(*discrete.discipline)) {
-                return rule;
+        // A connect statement matches when its port disciplines are those of the
+        // two segments [7.6], as when one connect module bridges ddiscrete_1v2 and
+        // another statement of it ddiscrete_1v8 [7.8.6]; failing that, compatible
+        // ones. The port shall match one and only one statement [7.8.4].
+        for (bool exact : {true, false}) {
+            auto matches = [exact](const DisciplineSymbol& rule, const DisciplineSymbol& net) {
+                return exact ? isSameDiscipline(rule, net) : rule.isCompatibleWith(net);
+            };
+
+            const ConnectInsertionRule* selected = nullptr;
+            for (auto rule : insertionRules) {
+                if (!rule->module || rule->continuousPort->direction != wanted ||
+                    !matches(*rule->continuousPort->discipline, *continuous.discipline) ||
+                    !matches(*rule->discretePort->discipline, *discrete.discipline)) {
+                    continue;
+                }
+
+                if (!selected) {
+                    selected = rule;
+                    continue;
+                }
+
+                port.scope->addDiag(diag::AmbiguousConnectModule, port.connection->sourceRange)
+                    << port.port->name << selected->module->name << rule->module->name;
+                break;
             }
+
+            if (selected)
+                return selected;
         }
 
-        if (!insertionRules.empty()) {
-            port.scope->addDiag(diag::NoConnectModule, port.connection->sourceRange)
-                << port.port->name << continuous.discipline->name << discrete.discipline->name;
-        }
+        // It is an error to connect different domains without a connect statement
+        // between their disciplines [3.11], also in a design with no connect rules
+        // at all, which may rely on rules its tools provide; hence the warning
+        // option, which is an error by default.
+        port.scope->addDiag(diag::NoConnectModule, port.connection->sourceRange)
+            << port.port->name << continuous.discipline->name << discrete.discipline->name;
         return nullptr;
     }
 

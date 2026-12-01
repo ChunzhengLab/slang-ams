@@ -540,6 +540,15 @@ StreamExpressionSyntax& Parser::parseStreamExpression() {
 AssignmentPatternExpressionSyntax& Parser::parseAssignmentPatternExpression(DataTypeSyntax* type) {
     auto openBrace = expect(TokenKind::ApostropheOpenBrace);
 
+    // A Verilog-AMS nodeset array may leave elements null, as in '{2.3, , 6.0}
+    // [VAMS 3.6.3.2]; the binder accepts them only there.
+    const bool allowNull = LexerFacts::isVamsKeywordVersion(getPP().getCurrentKeywordVersion());
+    auto parseElement = [this, allowNull]() -> ExpressionSyntax* {
+        if (allowNull && (peek(TokenKind::Comma) || peek(TokenKind::CloseBrace)))
+            return &factory.emptyIdentifierName(placeholderToken());
+        return &parseExpression();
+    };
+
     // we either have an expression here, or the default keyword for a pattern key
     ExpressionSyntax* firstExpr;
     if (peek(TokenKind::DefaultKeyword)) {
@@ -555,7 +564,7 @@ AssignmentPatternExpressionSyntax& Parser::parseAssignmentPatternExpression(Data
         return factory.assignmentPatternExpression(type, *pattern);
     }
     else {
-        firstExpr = &parseExpression();
+        firstExpr = parseElement();
     }
 
     Token closeBrace;
@@ -597,7 +606,8 @@ AssignmentPatternExpressionSyntax& Parser::parseAssignmentPatternExpression(Data
 
             parseList<isPossibleExpressionOrComma, isEndOfBracedList>(
                 buffer, TokenKind::CloseBrace, TokenKind::Comma, closeBrace, RequireItems::True,
-                diag::ExpectedExpression, [this] { return &parseExpression(); });
+                diag::ExpectedExpression, parseElement,
+                allowNull ? AllowEmpty::True : AllowEmpty::False);
             pattern = &factory.simpleAssignmentPattern(openBrace, {alloc, buffer}, closeBrace);
             break;
         case TokenKind::CloseBrace:

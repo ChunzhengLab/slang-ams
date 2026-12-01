@@ -165,6 +165,19 @@ bool addDisciplineNets(const Scope& scope, const syntax::DataDeclarationSyntax& 
                        const Symbol* symbol, SmallVectorBase<const NetSymbol*>& results);
 bool mergeNetDeclaration(const Scope& scope, const Symbol& symbol);
 
+/// Whether an element of an assignment pattern is null, as in the nodeset
+/// '{2.3, 4.5, , 6.0} of an analog bus [3.6.3.2].
+bool isNullPatternElement(const syntax::ExpressionSyntax& syntax);
+
+/// Checks the nodeset a discipline declaration gives a net [3.6.3.2].
+void checkNodeset(const Scope& scope, const NetSymbol& net, const DisciplineSymbol& discipline,
+                  const syntax::ExpressionSyntax& nodeset);
+
+/// Checks that a continuous-domain input port connects to a signal rather than to
+/// an expression [6.2.2].
+void checkPortConnection(const PortSymbol* port, const Expression& actual,
+                         const ASTContext& context);
+
 /// Gives a port declared with a type, like `output reg o;`, the discipline of a
 /// separate discipline declaration of the same name [6.5.2.2].
 void applyPortDiscipline(const Scope& scope, const Symbol& symbol,

@@ -161,6 +161,8 @@ module sink(p);
     electrical p;
     analog V(p) <+ 0.0;
 endmodule
+connectmodule r2e(r, e); input r; output e; wreal discrete_signal r; electrical e; endmodule
+connectrules rules; connect r2e; endconnectrules
 module top;
     wreal discrete_signal p;
     sink s(p);

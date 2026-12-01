@@ -13,6 +13,7 @@
 #include "slang/diagnostics/LexerDiags.h"
 #include "slang/diagnostics/NumericDiags.h"
 #include "slang/diagnostics/PreprocessorDiags.h"
+#include "slang/diagnostics/VamsDiags.h"
 #include "slang/syntax/SyntaxKind.h"
 #include "slang/text/CharInfo.h"
 #include "slang/text/SourceManager.h"
@@ -788,6 +789,8 @@ Token Lexer::lexStringLiteral() {
                             }
                         }
                     }
+                    if (charCode == 0 && vamsMode)
+                        addDiag(diag::VamsStringNul, offset);
                     stringBuffer.push_back((char)charCode);
                     break;
                 case 'x':
@@ -803,6 +806,8 @@ Token Lexer::lexStringLiteral() {
                             advance();
                             charCode = (charCode * 16) + getHexDigitValue(c);
                         }
+                        if (charCode == 0 && vamsMode)
+                            addDiag(diag::VamsStringNul, offset);
                         stringBuffer.push_back((char)charCode);
                     }
                     break;

@@ -1350,6 +1350,7 @@ error ScaleFactorInDelay "scale factors are not allowed in digital delays"
 error ExpectedParamSetItem "expected a declaration, parameter assignment, or statement in paramset"
 error ExpectedConnectRulesItem "expected a connect statement"
 warning nonstandard-line-continuation NonstandardLineContinuation "line continuation outside of a macro definition is not standard Verilog-AMS"
+error VamsStringNul "a Verilog-AMS string cannot contain a NUL character"
 error InvalidVamsParameterRange "invalid Verilog-AMS parameter value range"
 error VamsParameterOutOfRange "parameter '{}' has value {}, which violates {}"
 error InvalidVamsParameterAlias "aliasparam target '{}' is not an overridable parameter of this module"
@@ -1401,6 +1402,11 @@ error IncompatibleConnectOverride "'{}' is not compatible with '{}', the discipl
 error ExcludedDisciplines "'{}' connects disciplines '{}' and '{}', which a resolveto exclude rule keeps apart"
 warning ambiguous-resolveto AmbiguousResolveTo "several resolveto rules apply equally to '{}'; the first one is used"
 warning missing-connect-module NoConnectModule "no connect rule bridges port '{}' between disciplines '{}' and '{}'"
+error AmbiguousConnectModule "port '{}' matches the connect statements of both '{}' and '{}', but must match only one"
+error ContinuousPortExpression "continuous-domain input port '{}' can connect only to a net or variable, not to an expression"
+error DiscreteNodeset "net '{}' has the discrete discipline '{}', so it cannot have a nodeset value"
+error NodesetTooManyValues "nodeset of '{}' has {} values, but the bus has only {} bits"
+error NullPatternElement "a null element is allowed only in the nodeset of an analog bus"
 error OutOfContextNetNotFound "no net '{}' for this out-of-context discipline declaration"
 error IncompatibleOutOfContextDiscipline "'{}' is declared with discipline '{}', which '{}' is not compatible with"
 error IncompatiblePortDisciplines "port '{}' connects incompatible disciplines '{}' and '{}'"
@@ -1478,7 +1484,8 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   tautological-negation-compare nonstandard-instance-array-query
                   missing-global-clocking qualified-pure-virtual-call const-reassign
                   automatic-class-property nonprocedural-assign undef-vams-macro
-                  vams-port-direction vams-port-range vams-paramset-reassignment }
+                  vams-port-direction vams-port-range vams-paramset-reassignment
+                  missing-connect-module }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1523,7 +1530,7 @@ group tautological-compare = { tautological-self-compare tautological-range-comp
 // Following are per-compat-mode baseline severity overrides, applied by the driver based
 // on the selected --compat mode. Syntax is: compat <mode> <severity> = { <warning-option>... }
 
-compat Default error = { duplicate-definition bad-procedural-force unknown-sys-name
+compat Default error = { duplicate-definition bad-procedural-force unknown-sys-name missing-connect-module
                          nonstandard-hierarchical-cross nonstandard-string-concat nonstandard-inside
                          mixed-var-assigns multiple-cont-assigns multiple-always-assigns
                          misplaced-trailing-separator initializer-required string-int-concat index-oob

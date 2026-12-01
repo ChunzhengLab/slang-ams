@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "VamsElaboration.h"
 
+#include <filesystem>
 #include <fmt/format.h>
 #include <limits>
 
@@ -18,8 +19,11 @@
 #include "slang/ast/Scope.h"
 #include "slang/ast/Statement.h"
 #include "slang/ast/expressions/CallExpression.h"
+#include "slang/ast/expressions/ConversionExpression.h"
 #include "slang/ast/expressions/LiteralExpressions.h"
 #include "slang/ast/expressions/MiscExpressions.h"
+#include "slang/ast/expressions/OperatorExpressions.h"
+#include "slang/ast/expressions/SelectExpressions.h"
 #include "slang/ast/statements/MiscStatements.h"
 #include "slang/ast/symbols/BlockSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
@@ -212,10 +216,18 @@ bool isSameDeclaration(const Compilation& compilation, const Symbol& first, cons
     if (!sourceManager)
         return false;
 
+    // The same place in the same file, which different include paths may name
+    // differently, as `disciplines.vams` and `include/../disciplines.vams`.
     auto a = sourceManager->getFullyOriginalLoc(first.location);
     auto b = sourceManager->getFullyOriginalLoc(second.location);
-    return a.offset() == b.offset() &&
-           sourceManager->getFullPath(a.buffer()) == sourceManager->getFullPath(b.buffer());
+    if (a.offset() != b.offset())
+        return false;
+
+    auto& pathA = sourceManager->getFullPath(a.buffer());
+    auto& pathB = sourceManager->getFullPath(b.buffer());
+    std::error_code ec;
+    return pathA == pathB ||
+           (!pathA.empty() && !pathB.empty() && std::filesystem::equivalent(pathA, pathB, ec));
 }
 
 bool isAnalogFunction(const SyntaxNode& function) {
@@ -436,8 +448,69 @@ void diagnose(const BranchSymbol& symbol) {
     symbol.getTerminals();
 }
 
+bool isNullPatternElement(const ExpressionSyntax& syntax) {
+    return syntax.kind == SyntaxKind::EmptyIdentifierName;
+}
+
+void checkNodeset(const Scope& scope, const NetSymbol& net, const DisciplineSymbol& discipline,
+                  const ExpressionSyntax& nodeset) {
+    // Only a continuous net has a nodeset; it is constant, and for a bus it is an
+    // array whose null elements leave those bits without one [3.6.3.2].
+    if (discipline.getDomain() != DisciplineDomain::Continuous) {
+        scope.addDiag(diag::DiscreteNodeset, nodeset.sourceRange()) << net.name << discipline.name;
+        return;
+    }
+
+    ASTContext context(scope, LookupLocation::max);
+    auto check = [&](const ExpressionSyntax& value) {
+        auto& expr = Expression::bindRValue(scope.getCompilation().getRealType(), value,
+                                            value.sourceRange(), context);
+        if (!expr.bad())
+            context.eval(expr);
+    };
+
+    auto pattern = nodeset.as_if<AssignmentPatternExpressionSyntax>();
+    auto elements = pattern ? pattern->pattern->as_if<SimpleAssignmentPatternSyntax>() : nullptr;
+    if (!elements) {
+        check(nodeset);
+        return;
+    }
+
+    auto& type = net.getType();
+    if (type.isIntegral() && elements->items.size() > type.getBitWidth()) {
+        scope.addDiag(diag::NodesetTooManyValues, nodeset.sourceRange())
+            << net.name << elements->items.size() << type.getBitWidth();
+    }
+    for (auto element : elements->items) {
+        if (!isNullPatternElement(*element))
+            check(*element);
+    }
+}
+
+namespace {
+
+// The initializer of a net discipline declaration is the net's nodeset, an
+// initial guess for the analog solver rather than a driver [3.6.3.2].
+void diagnoseNodeset(const NetSymbol& net) {
+    auto typeSyntax = net.getDeclaredType()->getTypeSyntax();
+    auto declaration = typeSyntax && typeSyntax->parent
+                           ? typeSyntax->parent->as_if<DataDeclarationSyntax>()
+                           : nullptr;
+    if (!declaration || !net.discipline)
+        return;
+
+    for (auto declarator : declaration->declarators) {
+        if (declarator->name.valueText() == net.name && declarator->initializer)
+            checkNodeset(*net.getParentScope(), net, *net.discipline,
+                         *declarator->initializer->expr);
+    }
+}
+
+} // namespace
+
 void diagnose(const NetSymbol& net) {
     diagnoseWreal(net);
+    diagnoseNodeset(net);
     if (net.isGround && !net.name.empty() &&
         (!net.discipline || net.discipline->getDomain() != DisciplineDomain::Continuous)) {
         net.getParentScope()->addDiag(diag::GroundWithoutContinuousDiscipline, net.location)
@@ -499,7 +572,12 @@ bool addDisciplineNets(const Scope& scope, const DataDeclarationSyntax& syntax,
     for (auto decl : syntax.declarators) {
         auto net = comp.emplace<NetSymbol>(decl->name.valueText(), decl->name.location(),
                                            comp.getWireNetType());
-        net->setFromDeclarator(*decl);
+
+        // The initializer is a nodeset, an initial guess for the analog solver,
+        // not a driver of the net; see diagnoseNodeset [3.6.3.2].
+        net->setSyntax(*decl);
+        if (!decl->dimensions.empty())
+            net->getDeclaredType()->setDimensionSyntax(decl->dimensions);
         net->setAttributes(scope, syntax.attributes);
         setDiscipline(*net, type);
         results.push_back(net);
@@ -565,6 +643,47 @@ bool isTypedPortDiscipline(const NetSymbol& net) {
 }
 
 } // namespace
+
+namespace {
+
+// A reference to a signal: a net or variable, a select of one, or a
+// concatenation of such references, as converted to the port's type.
+bool isSignalReference(const Expression& expr) {
+    switch (expr.kind) {
+        case ExpressionKind::Conversion: {
+            auto& conversion = expr.as<ConversionExpression>();
+            return conversion.isImplicit() && isSignalReference(conversion.operand());
+        }
+        case ExpressionKind::NamedValue:
+        case ExpressionKind::HierarchicalValue:
+            return true;
+        case ExpressionKind::ElementSelect:
+            return isSignalReference(expr.as<ElementSelectExpression>().value());
+        case ExpressionKind::RangeSelect:
+            return isSignalReference(expr.as<RangeSelectExpression>().value());
+        case ExpressionKind::MemberAccess:
+            return isSignalReference(expr.as<MemberAccessExpression>().value());
+        case ExpressionKind::Concatenation:
+            return std::ranges::all_of(expr.as<ConcatenationExpression>().operands(),
+                                       [](auto operand) { return isSignalReference(*operand); });
+        default:
+            return false;
+    }
+}
+
+} // namespace
+
+void checkPortConnection(const PortSymbol* port, const Expression& actual,
+                         const ASTContext& context) {
+    // An expression can supply the value of an input port only if it is a
+    // digital port [6.2.2]; a continuous one connects to signals.
+    if (!port || actual.bad() || port->direction != ArgumentDirection::In)
+        return;
+
+    auto net = port->internalSymbol ? port->internalSymbol->as_if<NetSymbol>() : nullptr;
+    if (net && getNetDomain(*net) == DisciplineDomain::Continuous && !isSignalReference(actual))
+        context.addDiag(diag::ContinuousPortExpression, actual.sourceRange) << port->name;
+}
 
 void applyPortDiscipline(const Scope& scope, const Symbol& symbol, const PortHeaderSyntax& header) {
     // `output reg o; ddiscrete o;` and `input wire i; electrical i;` declare one
