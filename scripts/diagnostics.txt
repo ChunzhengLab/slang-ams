@@ -1392,6 +1392,7 @@ error BranchTerminalWithoutDiscipline "branch terminal '{}' has no discipline"
 error IncompatibleBranchTerminals "branch terminals have incompatible disciplines '{}' and '{}'"
 error PortBranchNotAPort "'{}' is not a port of the enclosing module"
 warning vams-port-direction VamsPortWithoutDirection "port '{}' has no direction declaration, which the LRM requires; it is taken as inout"
+warning vams-port-range VamsPortRangeOmitted "discipline declaration of vector port '{}' has no range, though the LRM requires the two declarations' ranges to be identical; the port's range is used"
 error NotAConnectModule "'{}' is not a connect module"
 error InvalidConnectModule "connect module '{}' needs exactly two ports, one with a continuous and one with a discrete discipline"
 error InvalidConnectDirections "the continuous and discrete ports of a connect module must be input and output, output and input, or both inout"
@@ -1473,7 +1474,8 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   tautological-range-compare tautological-bitwise-compare tautological-overlap-compare
                   tautological-negation-compare nonstandard-instance-array-query
                   missing-global-clocking qualified-pure-virtual-call const-reassign
-                  automatic-class-property nonprocedural-assign undef-vams-macro }
+                  automatic-class-property nonprocedural-assign undef-vams-macro
+                  vams-port-direction vams-port-range }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const

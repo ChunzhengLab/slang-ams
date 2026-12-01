@@ -10,6 +10,7 @@
 #include "slang/ast/types/Type.h"
 #include "slang/ast/vams/VamsCompilation.h"
 #include "slang/ast/vams/VamsResolution.h"
+#include "slang/diagnostics/DiagnosticEngine.h"
 
 using namespace slang::ast;
 using namespace slang::ast::vams;
@@ -276,8 +277,9 @@ TEST_CASE("VAMS connect rules may name connect modules from elsewhere") {
 }
 
 TEST_CASE("VAMS ports with a discipline but no direction") {
-    // The LRM requires a direction [6.5.2.2], but its own examples omit it for
-    // nets with a discipline, as real models do; such a port is inout.
+    // The LRM requires a direction [6.5.2.2], but its own examples in 7.8.6 omit
+    // it for nets with a discipline; such a port is inout, with a warning that is
+    // on by default.
     Compilation compilation;
     compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, R"(
 module probe(p, q); electrical p; wire q; endmodule
@@ -406,19 +408,35 @@ module sv_top; mixed_top m(); endmodule
 }
 
 TEST_CASE("VAMS discipline declarations without a range on vector ports") {
-    // The discipline goes to the whole port, which gives the net its shape.
+    // The discipline goes to the whole port, which gives the net its shape; the
+    // LRM wants identical ranges in both declarations [6.5.2.2], so it warns.
     Compilation compilation;
     compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, R"(
-module m(trim, bus);
+module m(trim, bus, same);
     input signed [3:0] trim; ddiscrete trim;
     inout [2:0] bus; electrical bus;
+    inout [1:0] same; electrical [1:0] same;
 endmodule
 )")));
-    NO_COMPILATION_ERRORS;
+
+    auto codes = std::vector<DiagCode>();
+    for (auto& diag : compilation.getAllDiagnostics())
+        codes.push_back(diag.code);
+    CHECK(codes == std::vector<DiagCode>{diag::VamsPortRangeOmitted, diag::VamsPortRangeOmitted});
 
     auto& body = compilation.getRoot().lookupName<InstanceSymbol>("m").body;
     auto& trim = body.find<NetSymbol>("trim").getType();
     CHECK(trim.getBitWidth() == 4);
     CHECK(trim.isSigned());
     CHECK(body.find<NetSymbol>("bus").getType().getFixedRange() == ConstantRange(2, 0));
+}
+
+TEST_CASE("VAMS port relaxations warn by default") {
+    // Both relaxations accept code the LRM rejects, so neither may be silent.
+    DiagnosticEngine engine(SyntaxTree::getDefaultSourceManager());
+    auto group = engine.findDiagGroup("default");
+    REQUIRE(group);
+    auto diags = group->getDiags();
+    CHECK(std::ranges::find(diags, diag::VamsPortWithoutDirection) != diags.end());
+    CHECK(std::ranges::find(diags, diag::VamsPortRangeOmitted) != diags.end());
 }

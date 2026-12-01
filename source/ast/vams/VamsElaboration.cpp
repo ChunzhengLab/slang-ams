@@ -585,7 +585,9 @@ const Type* resolveNetType(const Symbol& symbol, const ASTContext& context,
     }
     else if (auto portDimensions = findPortDimensions(*net)) {
         // `input [3:0] a; electrical a;` gives the discipline to the whole port,
-        // as tools do: the port declaration gives the net its shape [6.5.2].
+        // as tools do: the port declaration gives the net its shape. The LRM
+        // wants the ranges spelled out in both declarations [6.5.2.2].
+        context.addDiag(diag::VamsPortRangeOmitted, net->location) << net->name;
         for (size_t i = portDimensions->size(); i > 0; i--) {
             auto& syntax = *(*portDimensions)[i - 1];
             auto dim = context.evalPackedDimension(syntax);

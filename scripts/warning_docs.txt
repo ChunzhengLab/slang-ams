@@ -2408,6 +2408,29 @@ The directive has no effect on these macros.
 `undef __VAMS_ENABLE__
 ```
 
+-Wvams-port-direction
+Issued for a port of a Verilog-AMS module that has a discipline but no direction
+declaration. The LRM requires one for every port, but its own examples and some
+tools omit it; the port is taken as inout.
+```
+`include "disciplines.vams"
+module m(p);
+    electrical p;
+endmodule
+```
+
+-Wvams-port-range
+Issued for a discipline declaration without a range of a port that is declared
+as a vector. The LRM requires the two declarations to have identical ranges; the
+discipline goes to the whole port, whose range gives the net its shape.
+```
+`include "disciplines.vams"
+module m(a);
+    input [3:0] a;
+    electrical a;
+endmodule
+```
+
 -Wheader-guard
 Issued when a source file starts with an `ifndef that looks like a header guard
 but the immediately following `define uses a different macro name, possibly due
