@@ -55,6 +55,10 @@ struct SLANG_EXPORT ParserMetadata {
     /// Whether the source declares a Verilog-AMS real net or port.
     bool hasWrealNets = false;
 
+    /// Whether the parser saw a design element in Verilog-AMS source text, that is,
+    /// under a Verilog-AMS keyword version.
+    bool hasVamsSource = false;
+
     /// Constructs a new set of parser metadata by walking the provided syntax tree.
     static ParserMetadata fromSyntax(const syntax::SyntaxNode& root);
 

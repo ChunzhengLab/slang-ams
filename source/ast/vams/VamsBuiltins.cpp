@@ -504,16 +504,11 @@ private:
 } // namespace
 
 const SystemSubroutine* findSystemName(std::string_view name, const ASTContext& context) {
-    auto state = context.getCompilation().getVamsStateIfPresent();
-    if (!context.flags.has(ASTFlags::Analog) && !(state && state->hasGlobals())) {
-        if (state && state->hasParamsets()) {
-            if (auto function = findDistributionFunction(name))
-                return function;
-        }
-        auto instance = context.scope->getContainingInstance();
-        if (!instance || !isConnectModule(instance->getDefinition()))
-            return nullptr;
-    }
+    // The Verilog-AMS system functions exist in designs with Verilog-AMS source,
+    // also in their digital code, as for a wreal model without any discipline. A
+    // SystemVerilog design keeps its unknown-name diagnostics for these names.
+    if (!hasVamsSource(context.getCompilation()))
+        return nullptr;
     return findBuiltin(name, context);
 }
 

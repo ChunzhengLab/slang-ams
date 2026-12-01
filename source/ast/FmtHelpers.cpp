@@ -14,6 +14,7 @@
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
+#include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/SysFuncsDiags.h"
 #include "slang/parsing/Lexer.h"
 #include "slang/util/String.h"
@@ -70,6 +71,7 @@ static bool checkArgType(TContext& context, const Expression& arg, char spec,
         case 'e':
         case 'f':
         case 'g':
+        case 'r':
         case 't':
             if (type.isNumeric())
                 return true;
@@ -123,6 +125,13 @@ static bool checkFormatString(const ASTContext& context, const StringLiteral& ar
                     return;
                 default:
                     break;
+            }
+
+            // %r, engineering notation, belongs to Verilog-AMS [VAMS 9.4.3, 9.4.7].
+            if (charToLower(spec) == 'r' && !vams::hasVamsSource(context.getCompilation())) {
+                context.addDiag(diag::UnknownFormatSpecifier, getRange(offset, len)) << spec;
+                ok = false;
+                return;
             }
 
             if (argIt == argEnd) {

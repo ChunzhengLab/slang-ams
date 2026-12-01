@@ -5,6 +5,7 @@
 
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
+#include "slang/ast/symbols/ParameterSymbols.h"
 #include "slang/ast/vams/VamsAccess.h"
 #include "slang/ast/vams/VamsCompilation.h"
 
@@ -145,11 +146,48 @@ TEST_CASE("VAMS behavioral interaction counterexamples") {
 }
 
 TEST_CASE("VAMS system functions stay unknown to SystemVerilog designs") {
-    // Without any Verilog-AMS declaration, SystemVerilog keeps its own behavior.
+    // Without any Verilog-AMS source, SystemVerilog keeps its own behavior.
     Compilation compilation;
     compilation.addSyntaxTree(
         SyntaxTree::fromText("module m; real t; initial t = $abstime; endmodule"));
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::UnknownSystemName);
+}
+
+TEST_CASE("VAMS system functions in the digital code of a wreal model") {
+    // $abstime is available in digital code [9.1, Table 9-7], also in a model
+    // that declares no discipline or nature, such as a wreal model.
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module rnm(out, clk);
+    output out; wreal out;
+    input clk;
+    real t;
+    always @(posedge clk) t = $abstime;
+    assign out = t;
+endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("VAMS %r formats reals in engineering notation") {
+    // The scale factors of 2.6.2 [9.4.3]; SystemVerilog has no %r.
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module m;
+    localparam string s = $sformatf("%r|%r|%r|%r|%r|%.2r|%r|%8r|%-8r|",
+        1.5e-9, 4.7e3, -2.2e-6, 0.0, 1000.0, 12345.678, 3.0e20, 1.0e6, 2.0);
+endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+    auto& s = compilation.getRoot().lookupName<ParameterSymbol>("m.s");
+    CHECK(s.getValue().str() == "1.5n|4.7k|-2.2u|0|1k|12k|3.000000e+20|      1M|2       |");
+
+    Compilation sv;
+    sv.addSyntaxTree(
+        SyntaxTree::fromText("module m; real x; initial $display(\"%r\", x); endmodule"));
+    auto& diags = sv.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::UnknownFormatSpecifier);
 }

@@ -119,6 +119,7 @@ bool parse(std::string_view str, function_ref<void(std::string_view)> onText,
             case 'e':
             case 'f':
             case 'g':
+            case 'r':
                 widthAllowed = true;
                 floatAllowed = true;
                 break;
@@ -246,6 +247,52 @@ static void formatFloat(std::string& result, double value, char specifier,
     result.resize(cur + sz + 1);
     snprintf(result.data() + cur, sz + 1, fmt.data(), value);
     result.pop_back();
+}
+
+// The Verilog-AMS engineering notation of %r: a mantissa in [1, 1000) followed by
+// the scale factor of its power of 1000 [VAMS 2.6.2, 9.4.3], or exponential
+// notation for magnitudes beyond the range of the scale factors.
+static void formatEngineering(std::string& result, double value, const FormatOptions& options) {
+    static constexpr std::string_view factors = "afpnum kMGT";
+    static constexpr int unity = 6;
+
+    int group = 0;
+    double scaled = value;
+    if (value != 0 && std::isfinite(value)) {
+        group = int(std::floor(std::log10(std::abs(value)) / 3));
+        scaled = value / std::pow(1000.0, group);
+
+        // log10 can be off by an ulp at exact powers of 1000.
+        if (std::abs(scaled) >= 1000) {
+            group++;
+            scaled /= 1000;
+        }
+        else if (std::abs(scaled) < 1) {
+            group--;
+            scaled *= 1000;
+        }
+    }
+
+    FormatOptions mantissa;
+    mantissa.precision = options.precision;
+
+    std::string text;
+    if (group < -unity || group > int(factors.size()) - 1 - unity) {
+        formatFloat(text, value, 'e', mantissa);
+    }
+    else {
+        formatFloat(text, scaled, 'g', mantissa);
+        if (group)
+            text.push_back(factors[size_t(group + unity)]);
+    }
+
+    size_t padding = options.width && *options.width > text.size() ? *options.width - text.size()
+                                                                   : 0;
+    if (!options.leftJustify)
+        result.append(padding, ' ');
+    result += text;
+    if (options.leftJustify)
+        result.append(padding, ' ');
 }
 
 static void formatChar(std::string& result, const SVInt& value) {
@@ -631,6 +678,9 @@ void formatArg(std::string& result, const ConstantValue& arg, const Type& type, 
         case 'f':
         case 'g':
             formatFloat(result, arg.convertToReal().real(), specifier, options);
+            return;
+        case 'r':
+            formatEngineering(result, arg.convertToReal().real(), options);
             return;
         case 't': {
             auto timeOptions = options;

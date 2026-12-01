@@ -101,6 +101,11 @@ std::vector<const InstanceSymbol*> CompilationState::resolveWrealConnections(
     return std::move(wrealConnections->cachedInstances);
 }
 
+bool hasVamsSource(const Compilation& compilation) {
+    auto state = compilation.getVamsStateIfPresent();
+    return state && state->hasVamsSource();
+}
+
 } // namespace vams
 
 } // namespace slang::ast

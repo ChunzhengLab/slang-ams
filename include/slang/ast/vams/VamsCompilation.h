@@ -76,6 +76,13 @@ public:
     /// [7.4.4]. It takes effect only before the resolution is first computed.
     void setResolutionMode(ResolutionMode mode) { resolutionMode = mode; }
 
+    /// Records that an input text declares a design element in Verilog-AMS source.
+    void noteVamsSource() { anyVamsSource = true; }
+
+    /// True if the design has any Verilog-AMS source; its system functions, such
+    /// as $abstime, exist only then, also in digital code [9.1].
+    bool hasVamsSource() const { return anyVamsSource; }
+
     /// Records that an input text declares at least one wreal net or port.
     void noteWrealNets() { anyWrealNets = true; }
 
@@ -97,6 +104,10 @@ private:
     ResolutionMode resolutionMode = ResolutionMode::Basic;
     std::unique_ptr<WrealConnections> wrealConnections;
     bool anyWrealNets = false;
+    bool anyVamsSource = false;
 };
+
+/// True if the compilation has any Verilog-AMS source; see CompilationState::hasVamsSource.
+SLANG_EXPORT bool hasVamsSource(const Compilation& compilation);
 
 } // namespace slang::ast::vams

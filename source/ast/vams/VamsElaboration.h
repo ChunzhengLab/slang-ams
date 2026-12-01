@@ -159,6 +159,11 @@ void setDiscipline(NetSymbol& net, DisciplineType type);
 bool addDisciplineNets(const Scope& scope, const syntax::DataDeclarationSyntax& syntax,
                        const Symbol* symbol, SmallVectorBase<const NetSymbol*>& results);
 bool mergeNetDeclaration(const Scope& scope, const Symbol& symbol);
+
+/// Gives a port declared with a type, like `output reg o;`, the discipline of a
+/// separate discipline declaration of the same name [6.5.2.2].
+void applyPortDiscipline(const Scope& scope, const Symbol& symbol,
+                         const syntax::PortHeaderSyntax& header);
 const Type* resolveNetType(const Symbol& symbol, const ASTContext& context,
                            const syntax::SyntaxList<syntax::VariableDimensionSyntax>* dimensions);
 /// True if a separate port direction declaration applies to a wreal net.

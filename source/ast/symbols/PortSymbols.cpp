@@ -677,6 +677,9 @@ private:
                 SLANG_UNREACHABLE;
         }
 
+        if (info.internalSymbol)
+            vams::applyPortDiscipline(scope, *info.internalSymbol, header);
+
         const bool isNet = info.internalSymbol && info.internalSymbol->kind == SymbolKind::Net;
         if (info.direction == ArgumentDirection::Ref && isNet)
             scope.addDiag(diag::RefPortMustBeVariable, declLoc) << name;

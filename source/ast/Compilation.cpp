@@ -270,6 +270,8 @@ void Compilation::addSyntaxTree(std::shared_ptr<SyntaxTree> tree) {
 
     if (tree->getMetadata().hasWrealNets)
         getVamsState().noteWrealNets();
+    if (tree->getMetadata().hasVamsSource)
+        getVamsState().noteVamsSource();
     for (auto& [n, meta] : tree->getMetadata().nodeMeta) {
         SyntaxMetadata result;
         result.tree = tree.get();

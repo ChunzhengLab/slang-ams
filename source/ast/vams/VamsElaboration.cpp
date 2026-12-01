@@ -472,6 +472,107 @@ bool addDisciplineNets(const Scope& scope, const DataDeclarationSyntax& syntax,
     return true;
 }
 
+namespace {
+
+const ModuleDeclarationSyntax* findModuleSyntax(const SyntaxNode* node) {
+    while (node && node->kind != SyntaxKind::ModuleDeclaration)
+        node = node->parent;
+    return node ? &node->as<ModuleDeclarationSyntax>() : nullptr;
+}
+
+// The non-ANSI port declaration of the given name in the given module, if any.
+const PortDeclarationSyntax* findPortDeclaration(const ModuleDeclarationSyntax& module,
+                                                 std::string_view name) {
+    for (auto member : module.members) {
+        if (auto port = member->as_if<PortDeclarationSyntax>()) {
+            for (auto declarator : port->declarators) {
+                if (declarator->name.valueText() == name)
+                    return port;
+            }
+        }
+    }
+    return nullptr;
+}
+
+// Whether a port declaration like `output reg o` or `input wire i` creates the
+// port's variable or net itself, rather than naming one declared in the body.
+bool declaresPortType(const PortHeaderSyntax& header) {
+    if (auto variable = header.as_if<VariablePortHeaderSyntax>())
+        return variable->varKeyword || variable->dataType->kind != SyntaxKind::ImplicitType;
+    return header.kind == SyntaxKind::NetPortHeader;
+}
+
+bool hasPackedDimensions(const PortHeaderSyntax& header) {
+    const DataTypeSyntax* type = nullptr;
+    if (auto variable = header.as_if<VariablePortHeaderSyntax>())
+        type = variable->dataType;
+    else if (auto net = header.as_if<NetPortHeaderSyntax>())
+        type = net->dataType;
+
+    if (auto integer = type ? type->as_if<IntegerTypeSyntax>() : nullptr)
+        return !integer->dimensions.empty();
+    if (auto implicit = type ? type->as_if<ImplicitTypeSyntax>() : nullptr)
+        return !implicit->dimensions.empty();
+    return false;
+}
+
+// Whether the given net comes from a discipline declaration, like `ddiscrete o;`,
+// of a port whose declaration creates the port's own variable or net, like
+// `output reg o;`. The discipline then goes to that symbol; see applyPortDiscipline.
+bool isTypedPortDiscipline(const NetSymbol& net) {
+    auto declaration = net.getSyntax() ? net.getSyntax()->parent : nullptr;
+    if (!net.discipline || !declaration || declaration->kind != SyntaxKind::DataDeclaration)
+        return false;
+
+    auto module = findModuleSyntax(declaration);
+    auto port = module ? findPortDeclaration(*module, net.name) : nullptr;
+    return port && declaresPortType(*port->header);
+}
+
+} // namespace
+
+void applyPortDiscipline(const Scope& scope, const Symbol& symbol, const PortHeaderSyntax& header) {
+    // `output reg o; ddiscrete o;` and `input wire i; electrical i;` declare one
+    // port, as the separate declarations `output o; reg o; ddiscrete o;` do [6.5.2.2].
+    auto module = declaresPortType(header) ? findModuleSyntax(&header) : nullptr;
+    if (!module)
+        return;
+
+    auto& state = scope.getCompilation().getVamsState();
+    auto net = symbol.as_if<NetSymbol>();
+    auto variable = symbol.as_if<VariableSymbol>();
+    for (auto member : module->members) {
+        auto data = member->as_if<DataDeclarationSyntax>();
+        auto discipline = data ? findDiscipline(scope, *data->type).discipline : nullptr;
+        if (!discipline)
+            continue;
+
+        for (auto declarator : data->declarators) {
+            if (declarator->name.valueText() != symbol.name)
+                continue;
+
+            auto location = declarator->name.location();
+            if (net ? net->discipline != nullptr
+                    : variable && state.getDiscipline(*variable) != nullptr) {
+                auto& diag = scope.addDiag(diag::RedeclaredNetDiscipline, location) << symbol.name;
+                diag.addNote(diag::NotePreviousDefinition, symbol.location);
+                continue;
+            }
+
+            if (net)
+                const_cast<NetSymbol*>(net)->discipline = discipline;
+            else if (variable)
+                state.setDiscipline(*variable, *discipline);
+
+            auto named = data->type->as_if<NamedTypeSyntax>();
+            if (named && named->name->kind != SyntaxKind::IdentifierSelectName &&
+                hasPackedDimensions(header)) {
+                scope.addDiag(diag::VamsPortRangeOmitted, location) << symbol.name;
+            }
+        }
+    }
+}
+
 bool mergeNetDeclaration(const Scope& scope, const Symbol& symbol) {
     auto net = symbol.as_if<NetSymbol>();
     if (!net || net->name.empty())
@@ -480,7 +581,7 @@ bool mergeNetDeclaration(const Scope& scope, const Symbol& symbol) {
     auto& names = scope.getUnelaboratedNameMap();
     auto it = names.find(net->name);
     if (it == names.end())
-        return false;
+        return isTypedPortDiscipline(*net);
 
     // A discipline declaration on its own, like `ddiscrete r;`, gives a variable
     // declared elsewhere its discipline [3.6]; `wire ddiscrete r;` declares a net.
@@ -537,25 +638,13 @@ std::optional<std::span<const VariableDimensionSyntax* const>> findPortDimension
     if (!declaration || declaration->kind != SyntaxKind::DataDeclaration)
         return std::nullopt;
 
-    auto module = declaration->parent;
-    while (module && module->kind != SyntaxKind::ModuleDeclaration)
-        module = module->parent;
-    if (!module)
+    auto module = findModuleSyntax(declaration);
+    auto port = module ? findPortDeclaration(*module, net.name) : nullptr;
+    auto header = port ? port->header->as_if<VariablePortHeaderSyntax>() : nullptr;
+    auto implicit = header ? header->dataType->as_if<ImplicitTypeSyntax>() : nullptr;
+    if (!implicit || implicit->dimensions.empty())
         return std::nullopt;
-
-    for (auto member : module->as<ModuleDeclarationSyntax>().members) {
-        auto port = member->as_if<PortDeclarationSyntax>();
-        auto header = port ? port->header->as_if<VariablePortHeaderSyntax>() : nullptr;
-        auto implicit = header ? header->dataType->as_if<ImplicitTypeSyntax>() : nullptr;
-        if (!implicit || implicit->dimensions.empty())
-            continue;
-
-        for (auto portDeclarator : port->declarators) {
-            if (portDeclarator->name.valueText() == net.name)
-                return std::span<const VariableDimensionSyntax* const>(implicit->dimensions);
-        }
-    }
-    return std::nullopt;
+    return std::span<const VariableDimensionSyntax* const>(implicit->dimensions);
 }
 
 const Type* resolveNetType(const Symbol& symbol, const ASTContext& context,
@@ -571,9 +660,16 @@ const Type* resolveNetType(const Symbol& symbol, const ASTContext& context,
     // Code reaches a continuous net only through access functions [3.13.3], and
     // digital code sees any net as discrete, so the data type only gives the net
     // its shape: a logic scalar or vector, whatever the domain.
+    // A port declaration like `input wire [3:0] i;` gives the net its type, and a
+    // separate `electrical i;` only its discipline.
+    auto typeSyntax = net->getDeclaredType()->getTypeSyntax();
+    auto named = typeSyntax ? typeSyntax->as_if<NamedTypeSyntax>() : nullptr;
+    if (!named)
+        return nullptr;
+
     auto& comp = context.getCompilation();
     const Type* type = &comp.getLogicType();
-    auto& name = *net->getDeclaredType()->getTypeSyntax()->as<NamedTypeSyntax>().name;
+    auto& name = *named->name;
     if (auto select = name.as_if<IdentifierSelectNameSyntax>()) {
         for (size_t i = select->selectors.size(); i > 0; i--) {
             auto& syntax = *select->selectors[i - 1];

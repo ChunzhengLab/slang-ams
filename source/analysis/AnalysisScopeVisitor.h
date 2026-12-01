@@ -11,6 +11,7 @@
 #include "slang/analysis/ValueDriver.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/EvalContext.h"
+#include "slang/ast/vams/VamsSymbols.h"
 #include "slang/diagnostics/AnalysisDiags.h"
 #include "slang/diagnostics/GeneralDiags.h"
 #include "slang/util/TypeTraits.h"
@@ -524,6 +525,15 @@ private:
             // complicated is going on so don't try to diagnose warnings.
             if (portRef->getNextBackreference())
                 return;
+
+            // Contributions, which are not drivers, give a Verilog-AMS net in the
+            // continuous domain its value, whatever the port's direction [5.6.1].
+            if (auto net = symbol.as_if<NetSymbol>();
+                net && ast::vams::getNetDomain(*net) == DisciplineDomain::Continuous) {
+                if (!rvalue && !lvalue)
+                    addUnusedDiag(symbol, diag::UnusedPort);
+                return;
+            }
 
             // Otherwise check and warn about the port being unused.
             switch (portRef->port->direction) {

@@ -3,6 +3,7 @@
 
 #include "VamsTest.h"
 
+#include "slang/analysis/AnalysisManager.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
@@ -431,6 +432,55 @@ endmodule
     CHECK(body.find<NetSymbol>("bus").getType().getFixedRange() == ConstantRange(2, 0));
 }
 
+TEST_CASE("VAMS ports declared with a type and a separate discipline") {
+    // `output reg o; ddiscrete o;` is one port, as `output o; reg o; ddiscrete o;`
+    // is [6.5.2.2]: the discipline goes to the variable or net of the port.
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, R"(
+module m(o, i, b, v);
+    output reg o; ddiscrete o;
+    input wire i; electrical i;
+    inout wire [2:0] b; electrical [2:0] b;
+    output reg [3:0] v; ddiscrete v;
+    always #1 o = 1;
+endmodule
+)")));
+
+    auto codes = std::vector<DiagCode>();
+    for (auto& diag : compilation.getAllDiagnostics())
+        codes.push_back(diag.code);
+    CHECK(codes == std::vector<DiagCode>{diag::VamsPortRangeOmitted});
+
+    auto& body = compilation.getRoot().lookupName<InstanceSymbol>("m").body;
+    auto discipline = [&](std::string_view name) {
+        auto symbol = body.find(name);
+        REQUIRE(symbol);
+        auto value = symbol->as_if<ValueSymbol>();
+        return value && vams::getDiscipline(*value) ? vams::getDiscipline(*value)->name : ""sv;
+    };
+    CHECK(body.find("o")->kind == SymbolKind::Variable);
+    CHECK(discipline("o") == "ddiscrete");
+    CHECK(discipline("i") == "electrical");
+    CHECK(discipline("b") == "electrical");
+    CHECK(body.find<NetSymbol>("b").getType().getFixedRange() == ConstantRange(2, 0));
+    CHECK(body.find("v")->as<VariableSymbol>().getType().getBitWidth() == 4);
+
+    const Counterexample cases[] = {
+        {"a port has one discipline declaration [3.6]",
+         "module m(o); output reg o; ddiscrete o; ddiscrete o; endmodule",
+         {diag::RedeclaredNetDiscipline}},
+    };
+    checkCounterexamples(declarations, cases);
+
+    // A port declared in the module header is not declared again [6.2].
+    Compilation ansi;
+    ansi.addSyntaxTree(parseVams(
+        fmt::format("{}\n{}", declarations, "module m(output reg o); ddiscrete o; endmodule")));
+    auto& diags = ansi.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::Redefinition);
+}
+
 TEST_CASE("VAMS port relaxations warn by default") {
     // Both relaxations accept code the LRM rejects, so neither may be silent.
     DiagnosticEngine engine(SyntaxTree::getDefaultSourceManager());
@@ -439,4 +489,62 @@ TEST_CASE("VAMS port relaxations warn by default") {
     auto diags = group->getDiags();
     CHECK(std::ranges::find(diags, diag::VamsPortWithoutDirection) != diags.end());
     CHECK(std::ranges::find(diags, diag::VamsPortRangeOmitted) != diags.end());
+}
+
+TEST_CASE("VAMS user-defined nettypes connected to a continuous port") {
+    // Only discipline resolution judges the connection [7.4, F.2.1]: the type of a
+    // continuous port is just its shape, so the nettype's type rule stays out.
+    Compilation compilation;
+    compilation.addSyntaxTree(SyntaxTree::fromText(R"(
+package p;
+    function automatic real s(input real d[]); return d[0]; endfunction
+    nettype real vnet with s;
+endpackage
+module tb; import p::*; vnet a; real v = 1.0; assign a = v; res r(.p(a)); endmodule
+)"));
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, R"(
+module res(p); inout p; electrical p; analog I(p) <+ V(p) / 1k; endmodule
+)")));
+
+    std::vector<DiagCode> errors;
+    for (auto& diag : compilation.getAllDiagnostics()) {
+        if (diag.isError())
+            errors.push_back(diag.code);
+    }
+    CHECK(errors == std::vector<DiagCode>{diag::UnresolvedMixedSignal});
+
+    compilation.freeze();
+    analysis::AnalysisManager analysis;
+    analysis.analyze(compilation);
+    CHECK(analysis.getDiagnostics().empty());
+}
+
+TEST_CASE("VAMS continuous nets are exempt from driver and port direction checks") {
+    // Contributions, not drivers, give a continuous net its value, and port
+    // directions mean nothing to it [5.6.1]: no port coercion, no undriven port.
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+nature Voltage; units = "V"; access = V; abstol = 1u; endnature
+nature Current; units = "A"; access = I; abstol = 1p; endnature
+discipline electrical; potential Voltage; flow Current; enddiscipline
+module res(p); inout p; electrical p; analog I(p) <+ V(p) / 1k; endmodule
+module drv(o); output o; electrical o; analog V(o) <+ 1.0; endmodule
+module snk(i); input i; electrical i; analog I(i) <+ V(i) / 1k; endmodule
+module unused(u); output u; electrical u; endmodule
+module top; electrical n, m; drv d(n); snk s(n); res q(n); unused z(m); endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+
+    compilation.freeze();
+    analysis::AnalysisOptions options;
+    options.flags |= analysis::AnalysisFlags::CheckUnused;
+    analysis::AnalysisManager analysis(options);
+    analysis.analyze(compilation);
+    std::vector<DiagCode> codes;
+    for (auto& diag : analysis.getDiagnostics())
+        codes.push_back(diag.code);
+    std::ranges::sort(codes);
+    std::vector<DiagCode> expected{diag::UnusedPort, diag::UnusedButSetNet};
+    std::ranges::sort(expected);
+    CHECK(codes == expected);
 }

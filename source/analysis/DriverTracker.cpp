@@ -245,6 +245,13 @@ std::optional<InstanceDriverState> DriverTracker::getInstanceState(
 static bool handleOverlap(AnalysisContext& context, const ValueSymbol& symbol,
                           const ValueDriver* first, const ValueDriver* second, bool isNet,
                           bool isUWire, bool isSingleDriverUDNT, const NetType* netType) {
+    // Contributions, not drivers, give a Verilog-AMS net in the continuous domain
+    // its value, and port directions mean nothing to it [5.6.1].
+    if (auto net = symbol.as_if<NetSymbol>();
+        net && vams::getNetDomain(*net) == DisciplineDomain::Continuous) {
+        return true;
+    }
+
     // The default handling case for mixed vs multiple assignments is below.
     // First check for more specialized cases here:
     // 1. If this is a non-uwire net for an input or output port
@@ -770,6 +777,12 @@ void DriverTracker::checkNetCollapsing(AnalysisContext& context, const PortConne
     }
 
     auto requireMatching = [&](const NetType& udnt) {
+        // The type of a Verilog-AMS port in the continuous domain only gives its
+        // shape; discipline resolution checks what it connects to [7.4].
+        auto internalNet = port.internalSymbol ? port.internalSymbol->as_if<NetSymbol>() : nullptr;
+        if (internalNet && vams::getNetDomain(*internalNet) == DisciplineDomain::Continuous)
+            return;
+
         // Types are more restricted; they must match instead of just being
         // assignment compatible. Also direction must be input or output.
         // We need to do this dance to get at the type of the connection prior
