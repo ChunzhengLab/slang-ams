@@ -654,6 +654,13 @@ private:
 } // namespace
 
 const SystemSubroutine* findSystemName(std::string_view name, const ASTContext& context) {
+    // Synopsys VCS AMS system tasks/functions are available in pure SV/Verilog
+    // as well as Verilog-AMS when --compat synopsys-ams is enabled.
+    if (context.getCompilation().hasSynopsysAmsCompat()) {
+        if (auto snps = findSynopsysSystemName(name))
+            return snps;
+    }
+
     // The Verilog-AMS system functions exist in designs with Verilog-AMS source,
     // also in their digital code, as for a wreal model without any discipline. A
     // SystemVerilog design keeps its unknown-name diagnostics for these names.

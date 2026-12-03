@@ -40,6 +40,10 @@ const PackageSymbol& createStdPackage(Compilation&);
 
 } // namespace slang::ast::builtins
 
+namespace slang::ast::vams {
+const PackageSymbol& createSynopsysMsvPackage(Compilation&);
+}
+
 namespace slang::ast {
 
 struct Compilation::ConstantCallCache {
@@ -199,6 +203,12 @@ Compilation::Compilation(const Bag& options, const SourceLibrary* defaultLib) :
     stdPkg = &builtins::createStdPackage(*this);
     packageMap.emplace(stdPkg->name, stdPkg);
 
+    // Register Synopsys VCS predefined nettype package when --compat synopsys-ams is enabled.
+    if (hasSynopsysAmsCompat()) {
+        snpsMsvPkg = &vams::createSynopsysMsvPackage(*this);
+        packageMap.emplace(snpsMsvPkg->name, snpsMsvPkg);
+    }
+
     // Register the built-in gate types.
     builtins::registerGateTypes(*this);
 
@@ -271,7 +281,7 @@ void Compilation::addSyntaxTree(std::shared_ptr<SyntaxTree> tree) {
     if (tree->getMetadata().hasWrealNets)
         getVamsState().noteWrealNets();
     if (tree->getMetadata().hasVamsSource)
-        getVamsState().noteVamsSource();
+        getVamsState().noteVamsUnit(*unit);
     for (auto& [n, meta] : tree->getMetadata().nodeMeta) {
         SyntaxMetadata result;
         result.tree = tree.get();
@@ -1079,13 +1089,19 @@ const PackageSymbol& Compilation::createPackage(const Scope& scope,
     auto [it, inserted] = packageMap.emplace(package.name, &package);
     if (!inserted && !package.name.empty() &&
         scope.asSymbol().kind == SymbolKind::CompilationUnit) {
-        auto& diag = scope.addDiag(diag::DuplicateDefinition, package.location);
-        diag << package.name;
-        diag.addNote(diag::NotePreviousDefinition, it->second->location);
-
-        // The last definition encountered wins [33.3.1.1].
-        if (it->second != stdPkg)
+        if (snpsMsvPkg && it->second == snpsMsvPkg) {
+            // Allow user-provided snps_msv_nettype_pkg to supersede the built-in one.
             it->second = &package;
+        }
+        else {
+            auto& diag = scope.addDiag(diag::DuplicateDefinition, package.location);
+            diag << package.name;
+            diag.addNote(diag::NotePreviousDefinition, it->second->location);
+
+            // The last definition encountered wins [33.3.1.1].
+            if (it->second != stdPkg)
+                it->second = &package;
+        }
     }
 
     checkElemTimeScale(package.timeScale, syntax.header->name.range());

@@ -24,10 +24,11 @@ namespace slang::ast {
 
 using namespace syntax;
 
-NetType::NetType(NetKind netKind, std::string_view name, const Type& dataType) :
-    Symbol(SymbolKind::NetType, name, SourceLocation()), declaredType(*this), netKind(netKind) {
+NetType::NetType(NetKind netKind, std::string_view name, const Type& dataType,
+                 const SubroutineSymbol* resolver) :
+    Symbol(SymbolKind::NetType, name, SourceLocation()), declaredType(*this), netKind(netKind),
+    resolver(resolver), aliasTarget(nullptr) {
     declaredType.setType(dataType);
-    resolver = nullptr;
 }
 
 NetType::NetType(std::string_view name, SourceLocation location) :

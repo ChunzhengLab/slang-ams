@@ -151,7 +151,7 @@ const Type& resolveWrealType(const NetSymbol& net, const ASTContext& context,
 }
 
 void diagnoseWreal(const NetSymbol& net) {
-    if (vams::isWreal(net) && !net.name.empty() &&
+    if ((vams::isWreal(net) || vams::isSynopsysWrealVariant(net.netType)) && !net.name.empty() &&
         getNetDomain(net) == DisciplineDomain::Continuous) {
         net.getParentScope()->addDiag(diag::WrealContinuousDiscipline, net.location) << net.name;
     }
@@ -166,15 +166,21 @@ const Type& checkWrealPort(const PortSymbol* port, const Type& expected, const E
     auto external = getNet(actual.getSymbolReference());
     const bool internalWreal = isWreal(internal);
     const bool externalWreal = isWreal(external);
-    if (!internalWreal && !externalWreal)
+    if (!internalWreal && !externalWreal) {
+        if (auto conv = checkSynopsysConverterPort(port, expected, actual, context))
+            return *conv;
         return expected;
+    }
 
     auto& realType = internalWreal ? expected : *actual.type;
     auto& otherType = internalWreal ? *actual.type : expected;
     auto otherNet = internalWreal ? external : internal;
     const bool wireOrTri = otherNet && isWireOrTri(*otherNet);
+    const bool synopsysWrealVariant = context.getCompilation().hasSynopsysAmsCompat() && otherNet &&
+                                      isSynopsysWrealVariant(otherNet->netType);
 
-    if (otherNet ? !(isWreal(otherNet) || wireOrTri) : !isRealValue(otherType)) {
+    if (otherNet ? !(isWreal(otherNet) || wireOrTri || synopsysWrealVariant)
+                 : !isRealValue(otherType)) {
         auto& diag = context.addDiag(diag::WrealConnectionType, actual.sourceRange);
         if (otherNet)
             diag << otherNet->netType.name;
@@ -184,7 +190,8 @@ const Type& checkWrealPort(const PortSymbol* port, const Type& expected, const E
     else if (!haveSameShape(realType, otherType)) {
         context.addDiag(diag::WrealConnectionShape, actual.sourceRange) << expected << *actual.type;
     }
-    else if (internal && external && (wireOrTri || port->direction != ArgumentDirection::In) &&
+    else if (internal && external && !synopsysWrealVariant &&
+             (wireOrTri || port->direction != ArgumentDirection::In) &&
              (!getAliasBounds(*external, &actual, *context.scope) ||
               !getAliasBounds(*internal, port->getInternalExpr(), *port->getParentScope()))) {
         context.addDiag(diag::WrealConnectionStaticSelection, actual.sourceRange);
@@ -277,6 +284,14 @@ struct PortAliases : ASTVisitor<PortAliases, VisitFlags::Symbols> {
             auto external = getNet(expr->getSymbolReference());
             if (!internal || !external || getNetDomain(*internal) != DisciplineDomain::Discrete ||
                 getNetDomain(*external) != DisciplineDomain::Discrete) {
+                continue;
+            }
+
+            // Under --compat synopsys-ams, wreal/wire <-> wreal* connects via a predefined
+            // converter module rather than collapsing into a single-driver real net.
+            if (instance.body.getCompilation().hasSynopsysAmsCompat() &&
+                ((canCollapse(*internal) && isSynopsysWrealVariant(external->netType)) ||
+                 (canCollapse(*external) && isSynopsysWrealVariant(internal->netType)))) {
                 continue;
             }
 
@@ -564,6 +579,26 @@ void checkCollapsedWrealDrivers(const Compilation& compilation,
                 auto& owner = *driver->containingSymbol;
                 bool digital = owner.kind == SymbolKind::PrimitiveInstance ||
                                driver->flags.has(analysis::DriverFlags::OutputPort);
+                if (digital && driver->flags.has(analysis::DriverFlags::OutputPort) &&
+                    compilation.hasSynopsysAmsCompat()) {
+                    if (auto inst = owner.as_if<InstanceSymbol>()) {
+                        for (auto conn : inst->getPortConnections()) {
+                            auto port = conn->port.as_if<PortSymbol>();
+                            auto expr = conn->getExpression();
+                            if (!port || !expr || port->direction != ArgumentDirection::Out)
+                                continue;
+                            auto lhs = expr->kind == ExpressionKind::Assignment
+                                           ? &expr->as<AssignmentExpression>().left()
+                                           : expr;
+                            if (lhs->sourceRange == driver->getSourceRange()) {
+                                auto pNet = getPortNet(*port);
+                                if (pNet && isSynopsysWrealVariant(pNet->netType))
+                                    digital = false;
+                                break;
+                            }
+                        }
+                    }
+                }
                 if (auto continuous = owner.as_if<ContinuousAssignSymbol>()) {
                     auto assignment = continuous->getAssignment().as_if<AssignmentExpression>();
                     digital = assignment &&

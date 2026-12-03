@@ -75,7 +75,8 @@ public:
         UserDefined
     } netKind;
 
-    NetType(NetKind netKind, std::string_view name, const Type& dataType);
+    NetType(NetKind netKind, std::string_view name, const Type& dataType,
+            const SubroutineSymbol* resolver = nullptr);
     NetType(std::string_view name, SourceLocation location);
 
     /// Gets the data type for nets of this particular net type.

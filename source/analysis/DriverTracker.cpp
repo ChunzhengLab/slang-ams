@@ -786,6 +786,12 @@ void DriverTracker::checkNetCollapsing(AnalysisContext& context, const PortConne
         }
     }
 
+    // Under --compat synopsys-ams, VCS predefined converters bridge logic and
+    // predefined nettypes (including concatenated logic wires and wreal* pairs)
+    // across ports without requiring matching nettypes.
+    if (vams::isSynopsysConverterConnection(port, *expr))
+        return;
+
     auto requireMatching = [&](const NetType& udnt) {
         // The type of a Verilog-AMS port in the continuous domain only gives its
         // shape; discipline resolution checks what it connects to [7.4].

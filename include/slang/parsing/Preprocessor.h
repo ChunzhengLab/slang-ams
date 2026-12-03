@@ -77,6 +77,9 @@ struct SLANG_EXPORT PreprocessorOptions {
     /// module/program/package/class inside an include file with protected code has the
     /// end of scope token inside the protected code.
     bool allowMissingProtectedScopeEnd = false;
+
+    /// If true, predefine Synopsys VCS AMS macros (`VCS`, `wrealXState`, `wrealZState`).
+    bool enableSynopsysAmsMacros = false;
 };
 
 /// Preprocessor - Interface between lexer and parser
@@ -352,6 +355,7 @@ private:
     void createBuiltInMacro(std::string_view name, int value, std::string_view valueStr = {},
                             bool builtIn = true);
     void syncVamsMacros(KeywordVersion version);
+    void defineSynopsysAmsMacros();
     Token getLastConsumed() const { return lastConsumed; }
 
     static bool isSameMacro(const syntax::DefineDirectiveSyntax& left,

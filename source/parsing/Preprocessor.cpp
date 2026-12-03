@@ -300,6 +300,9 @@ void Preprocessor::undefineAll() {
         predefine(predef, options.predefineSource);
     }
 
+    if (options.enableSynopsysAmsMacros)
+        defineSynopsysAmsMacros();
+
     for (const std::string& undef : options.undefines)
         undefine(undef);
 }

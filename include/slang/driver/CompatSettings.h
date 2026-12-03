@@ -17,7 +17,10 @@ class DiagnosticEngine;
 
 namespace slang::ast {
 enum class CompilationFlags;
+namespace vams {
+enum class VendorCompat : uint8_t;
 }
+} // namespace slang::ast
 
 namespace slang::analysis {
 enum class AnalysisFlags;
@@ -25,7 +28,7 @@ enum class AnalysisFlags;
 
 namespace slang::driver {
 
-#define COMPAT(x) x(Default) x(Vcs) x(All)
+#define COMPAT(x) x(Default) x(Vcs) x(SynopsysAms) x(All)
 SLANG_ENUM(CompatMode, COMPAT)
 #undef COMPAT
 
@@ -41,6 +44,9 @@ public:
 
     /// Gets the analysis flags implied by the current compat mode.
     std::span<const analysis::AnalysisFlags> getAnalysisFlags() const;
+
+    /// Gets the Verilog-AMS vendor compatibility mode implied by the current compat mode.
+    ast::vams::VendorCompat getVamsCompat() const;
 
     /// Configures the given diagnostic engine appropriately for the
     /// current compat mode.

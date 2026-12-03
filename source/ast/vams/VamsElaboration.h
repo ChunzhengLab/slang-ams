@@ -48,6 +48,7 @@ class NetSymbol;
 class NetType;
 class ParameterSymbol;
 class ParameterBuilder;
+class PackageSymbol;
 class ParamsetSymbol;
 class InstanceBodySymbol;
 class InstanceSymbol;
@@ -100,6 +101,10 @@ void noteVariableAssignment(const ValueSymbol& symbol, const ASTContext& context
 /// Records a hierarchical variable reference for checking after elaboration [6.7.1].
 void noteHierarchicalVariable(const HierarchicalValueExpression& expr, const ASTContext& context);
 
+/// Exempts a hierarchical reference inside a Synopsys analog-read builtin ($snps_get_areal/aint)
+/// from the LRM 6.7.1 hierarchical analog variable error.
+void exemptHierarchicalAnalogUse(const Expression& expr, const ASTContext& context);
+
 /// Checks variable domains after elaborating every referenced instance.
 void checkVariableDomains(Compilation& compilation);
 
@@ -126,6 +131,37 @@ const SystemSubroutine* findBuiltin(std::string_view name, const ASTContext& con
 /// SystemVerilog doesn't know [9]. Compilations without Verilog-AMS
 /// declarations keep SystemVerilog's behavior.
 const SystemSubroutine* findSystemName(std::string_view name, const ASTContext& context);
+
+/// Finds Synopsys VCS AMS system tasks/functions ($snps_*) and digital event
+/// functions (snps_above/cross/absdelta) when --compat synopsys-ams is active.
+const SystemSubroutine* findSynopsysSystemName(std::string_view name);
+const SystemSubroutine* findSynopsysEventBuiltin(std::string_view name);
+
+/// True if argument @a index of @a subroutine names a net/SPICE target without
+/// performing a digital logic read (used to exempt continuous nets in DigitalNetChecks
+/// while keeping runtime string expressions evaluated by dataflow analysis).
+bool isSynopsysNetArg(const SystemSubroutine& subroutine, size_t index);
+
+/// Builds the predefined Synopsys VCS snps_msv_nettype_pkg package.
+const PackageSymbol& createSynopsysMsvPackage(Compilation& compilation);
+
+/// Resolves bare Synopsys wreal* variants (wreal1driver..wrealsum) in Verilog-AMS
+/// compilation units when --compat synopsys-ams is active.
+const NetType* findSynopsysWrealNetType(const Scope& scope, std::string_view name);
+
+/// True if netType is one of the 6 Synopsys wreal resolution nettypes.
+bool isSynopsysWrealVariant(const NetType& netType);
+
+/// True if netType has a predefined Synopsys logic converter (VCS UG Ch. 33).
+bool isSynopsysConverterNetType(const NetType& netType);
+
+/// True if this port connection is bridged by a predefined Synopsys converter module.
+bool isSynopsysConverterConnection(const PortSymbol& port, const Expression& expr);
+
+/// Returns the connection target type if a predefined Synopsys converter applies,
+/// or nullptr otherwise.
+const Type* checkSynopsysConverterPort(const PortSymbol* port, const Type& expected,
+                                       const Expression& actual, const ASTContext& context);
 
 /// Whether two natures or disciplines from different compilation units are the
 /// same declaration, from a header that each unit includes. Such repeats are

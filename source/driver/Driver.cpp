@@ -1221,6 +1221,12 @@ void Driver::addParseOptions(Bag& bag) const {
         ppoptions.ignoreDirectives.emplace(d);
     if (options.allowMissingProtectedScopeEnd.has_value())
         ppoptions.allowMissingProtectedScopeEnd = *options.allowMissingProtectedScopeEnd;
+    if (options.compat.has_value()) {
+        CompatSettings compatSettings;
+        compatSettings.setMode(*options.compat);
+        ppoptions.enableSynopsysAmsMacros = compatSettings.getVamsCompat() ==
+                                            ast::vams::VendorCompat::Synopsys;
+    }
 
     LexerOptions loptions;
     loptions.languageVersion = languageVersion;
@@ -1295,6 +1301,12 @@ void Driver::addCompilationOptions(Bag& bag) const {
 
     if (options.timeScale.has_value())
         coptions.defaultTimeScale = TimeScale::fromString(*options.timeScale);
+
+    if (options.compat.has_value()) {
+        CompatSettings compatSettings;
+        compatSettings.setMode(*options.compat);
+        coptions.vamsCompat = compatSettings.getVamsCompat();
+    }
 
     bag.set(coptions);
 }

@@ -34,6 +34,43 @@ void Preprocessor::syncVamsMacros(KeywordVersion version) {
     }
 }
 
+void Preprocessor::defineSynopsysAmsMacros() {
+    // VCS User Guide (Predefined Macros; Ch. 33 Real Number Modeling):
+    // VCS predefines `VCS`, `wrealXState`, and `wrealZState`.
+    // Define as ordinary macros (builtIn = false) only when not already set by -D,
+    // so command-line -D/-U and source `undef work normally.
+    if (!macros.contains("VCS"sv))
+        createBuiltInMacro("VCS"sv, 1, "1"sv, /* builtIn */ false);
+
+    auto defineRealSentinel = [&](std::string_view name, std::string_view literalText,
+                                  double magnitude) {
+        if (macros.contains(name))
+            return;
+
+        const auto NL = SourceLocation::NoLocation;
+        Token directive(alloc, TokenKind::Directive, {}, "`define"sv, NL,
+                        SyntaxKind::DefineDirective);
+        Token nameTok(alloc, TokenKind::Identifier, {}, name, NL);
+
+        SmallVector<Token> body;
+        body.push_back(Token(alloc, TokenKind::OpenParenthesis, {}, "("sv, NL));
+        body.push_back(Token(alloc, TokenKind::Minus, {}, "-"sv, NL));
+        body.push_back(Token(alloc, TokenKind::RealLiteral, {}, literalText, NL, magnitude,
+                             /* outOfRange */ false, std::nullopt));
+        body.push_back(Token(alloc, TokenKind::CloseParenthesis, {}, ")"sv, NL));
+
+        MacroDef def;
+        def.syntax = alloc.emplace<DefineDirectiveSyntax>(directive, nameTok, nullptr,
+                                                          syntax::TokenList(alloc, body));
+        def.builtIn = false;
+        macros[name] = def;
+    };
+
+    // Match the sentinel values used by snps_msv_nettype_pkg::realX and realZ.
+    defineRealSentinel("wrealXState"sv, "1.0e308"sv, 1.0e308);
+    defineRealSentinel("wrealZState"sv, "1.0e307"sv, 1.0e307);
+}
+
 Trivia Preprocessor::handleDefaultDisciplineDirective(Token directive) {
     // `default_discipline [discipline_identifier [qualifier]] [10.2]
     Token discipline, qualifier;

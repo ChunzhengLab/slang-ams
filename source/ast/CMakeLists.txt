@@ -61,6 +61,8 @@ target_sources(
           vams/VamsParamsets.cpp
           vams/VamsResolution.cpp
           vams/VamsSymbols.cpp
+          vams/VamsSynopsysBuiltins.cpp
+          vams/VamsSynopsysPackages.cpp
           vams/VamsWreal.cpp
           ASTContext.cpp
           ASTDiagMap.cpp

@@ -59,6 +59,7 @@ add_executable(
   vams/VamsParamsetTests.cpp
   vams/VamsParsingTests.cpp
   vams/VamsResolutionTests.cpp
+  vams/VamsSynopsysTests.cpp
   vams/VamsWrealTests.cpp
   vams/VamsConformanceTests.cpp
   util/CommandLineTests.cpp

@@ -30,7 +30,15 @@ namespace slang::ast {
 
 namespace vams {
 class CompilationState;
-}
+
+/// Vendor-specific Verilog-AMS compatibility dialect.
+enum class VendorCompat : uint8_t {
+    /// Strict Accellera Verilog-AMS LRM mode (default).
+    None,
+    /// Synopsys VCS AMS compatibility extensions (--compat synopsys-ams).
+    Synopsys,
+};
+} // namespace vams
 
 class AttributeSymbol;
 class ASTContext;
@@ -248,6 +256,9 @@ struct SLANG_EXPORT CompilationOptions {
     /// A list of library names, in the order in which they should be searched
     /// when binding cells to instances.
     std::vector<std::string> defaultLiblist;
+
+    /// Vendor-specific Verilog-AMS compatibility mode.
+    vams::VendorCompat vamsCompat = vams::VendorCompat::None;
 };
 
 /// Information about how a bind directive applies to some definition
@@ -353,6 +364,12 @@ public:
 
     /// Gets the language version set in the compilation options.
     LanguageVersion languageVersion() const { return getOptions().languageVersion; }
+
+    /// Gets the Verilog-AMS vendor compatibility mode set in the compilation options.
+    vams::VendorCompat getVamsCompat() const { return options.vamsCompat; }
+
+    /// Returns true if Synopsys VCS AMS compatibility mode is enabled.
+    bool hasSynopsysAmsCompat() const { return options.vamsCompat == vams::VendorCompat::Synopsys; }
 
     /// Gets the source manager associated with the compilation. If no syntax trees have
     /// been added to the design this method will return nullptr.
@@ -553,6 +570,10 @@ public:
 
     /// Gets the built-in 'std' package.
     const PackageSymbol& getStdPackage() const { return *stdPkg; }
+
+    /// Gets the built-in Synopsys 'snps_msv_nettype_pkg' package when
+    /// --compat synopsys-ams is enabled, or nullptr otherwise.
+    const PackageSymbol* getSynopsysMsvPackage() const { return snpsMsvPkg; }
 
     /// Gets a list of all packages in the design.
     std::vector<const PackageSymbol*> getPackages() const;
@@ -1231,6 +1252,9 @@ private:
 
     // The built-in std package.
     const PackageSymbol* stdPkg = nullptr;
+
+    // The built-in Synopsys MSV nettype package (only under --compat synopsys-ams).
+    const PackageSymbol* snpsMsvPkg = nullptr;
 
     // The default library.
     std::unique_ptr<SourceLibrary> defaultLibMem;

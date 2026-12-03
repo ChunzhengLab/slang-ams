@@ -390,6 +390,16 @@ Expression* bindMissingCall(const NameSyntax& name, const InvocationExpressionSy
                                                     invocation->sourceRange(), context);
         }
     }
+
+    // Synopsys VCS digital event functions (snps_above, snps_cross, snps_absdelta)
+    // have no '$' prefix; user declarations take precedence because bindMissingCall
+    // runs only when ordinary lookup fails.
+    if (context.getCompilation().hasSynopsysAmsCompat()) {
+        if (auto snps = findSynopsysEventBuiltin(identifier)) {
+            return &CallExpression::fromVamsBuiltin(*snps, invocation->arguments,
+                                                    invocation->sourceRange(), context);
+        }
+    }
     return nullptr;
 }
 

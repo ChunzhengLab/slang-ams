@@ -11,7 +11,10 @@
 #include "slang/ast/ASTContext.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
+#include "slang/ast/Lookup.h"
 #include "slang/ast/SystemSubroutine.h"
+#include "slang/ast/expressions/ConversionExpression.h"
+#include "slang/ast/expressions/SelectExpressions.h"
 #include "slang/ast/symbols/MemberSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/ast/vams/VamsAccess.h"
@@ -52,6 +55,25 @@ bool isMonitoredEvent(const syntax::ExpressionSyntax& syntax) {
     return false;
 }
 
+bool isSynopsysDigitalEventSyntax(const syntax::ExpressionSyntax& syntax,
+                                  const ASTContext& context) {
+    using namespace syntax;
+    if (!context.getCompilation().hasSynopsysAmsCompat())
+        return false;
+    if (auto paren = syntax.as_if<ParenthesizedExpressionSyntax>())
+        return isSynopsysDigitalEventSyntax(*paren->expression, context);
+    if (auto call = syntax.as_if<InvocationExpressionSyntax>()) {
+        if (auto name = call->left->as_if<IdentifierNameSyntax>()) {
+            auto text = name->identifier.valueText();
+            if ((text == "snps_above"sv || text == "snps_cross"sv || text == "snps_absdelta"sv) &&
+                !Lookup::unqualified(*context.scope, text)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 const NetSymbol* getNet(const Expression& expr) {
     auto symbol = expr.getSymbolReference();
     return symbol ? symbol->as_if<NetSymbol>() : nullptr;
@@ -69,7 +91,8 @@ bool isDiscreteLogicNet(const Expression& expr) {
 
 bool isMonitoredEvent(const Expression& expr) {
     auto call = expr.as_if<CallExpression>();
-    return expr.type->isEvent() && call && call->isSystemCall();
+    return expr.type->isEvent() && call && call->isSystemCall() &&
+           !call->getSubroutineName().starts_with("snps_"sv);
 }
 
 struct DigitalNetChecks
@@ -80,6 +103,22 @@ struct DigitalNetChecks
 
     void handle(const BranchAccessExpression&) {}
     void handle(const NatureAttributeExpression&) {}
+
+    void handle(const CallExpression& call) {
+        auto info = std::get_if<CallExpression::SystemCallInfo>(&call.subroutine);
+        if (!info) {
+            visitDefault(call);
+            return;
+        }
+        size_t index = 0;
+        for (auto arg : call.arguments()) {
+            if (!info->subroutine->isArgUnevaluated(index) &&
+                !isSynopsysNetArg(*info->subroutine, index)) {
+                arg->visit(*this);
+            }
+            index++;
+        }
+    }
 
     void handle(const SignalEventControl& event) {
         // The event binder has already checked monitored arguments as analog.
@@ -122,8 +161,11 @@ public:
         }
         size_t index = 0;
         for (auto arg : call.arguments()) {
-            if (!info->subroutine->isArgUnevaluated(index++))
+            if (!info->subroutine->isArgUnevaluated(index) &&
+                !isSynopsysNetArg(*info->subroutine, index)) {
                 arg->visit(*this);
+            }
+            index++;
         }
     }
 
@@ -302,6 +344,47 @@ void noteHierarchicalVariable(const HierarchicalValueExpression& expr, const AST
         comp.noteHierarchicalAssignment(expr.ref);
 }
 
+void exemptHierarchicalAnalogUse(const Expression& expr, const ASTContext& context) {
+    const Expression* cur = &expr;
+    while (cur) {
+        switch (cur->kind) {
+            case ExpressionKind::ElementSelect:
+                cur = &cur->as<ElementSelectExpression>().value();
+                continue;
+            case ExpressionKind::RangeSelect:
+                cur = &cur->as<RangeSelectExpression>().value();
+                continue;
+            case ExpressionKind::MemberAccess:
+                cur = &cur->as<MemberAccessExpression>().value();
+                continue;
+            case ExpressionKind::Conversion:
+                cur = &cur->as<ConversionExpression>().operand();
+                continue;
+            default:
+                break;
+        }
+        break;
+    }
+
+    auto hier = cur ? cur->as_if<HierarchicalValueExpression>() : nullptr;
+    if (!hier)
+        return;
+    auto variable = hier->symbol.as_if<VariableSymbol>();
+    if (!variable)
+        return;
+    auto& comp = context.getCompilation();
+    if (!comp.getVamsStateIfPresent())
+        return;
+    auto& state = comp.getVamsState();
+    auto it = state.variableDomains.find(variable);
+    if (it == state.variableDomains.end())
+        return;
+    auto& uses = it->second.hierarchicalUses;
+    std::erase_if(uses, [&](const CompilationState::VariableUse& use) {
+        return use.scope == context.scope && use.range == hier->sourceRange;
+    });
+}
+
 void checkVariableDomains(Compilation& compilation) {
     auto state = compilation.getVamsStateIfPresent();
     if (!state)
@@ -344,8 +427,10 @@ void checkContinuousExpression(const Expression& expr, const Scope& scope) {
 
 ASTContext signalEventContext(const syntax::ExpressionSyntax& syntax, const ASTContext& context) {
     auto eventContext = context;
-    if (eventContext.flags.has(ASTFlags::Analog) && !isMonitoredEvent(syntax))
+    if (eventContext.flags.has(ASTFlags::Analog) && !isMonitoredEvent(syntax) &&
+        !isSynopsysDigitalEventSyntax(syntax, context)) {
         eventContext.flags &= ~ASTFlags::Analog;
+    }
     return eventContext;
 }
 

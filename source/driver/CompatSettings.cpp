@@ -61,6 +61,7 @@ static constexpr AnalysisFlags allAnalysisFlags[] = {
 std::span<const CompilationFlags> CompatSettings::getCompilationFlags() const {
     switch (mode) {
         case CompatMode::Default:
+        case CompatMode::SynopsysAms:
             return {};
         case CompatMode::Vcs:
             return vcsCompFlags;
@@ -73,11 +74,24 @@ std::span<const CompilationFlags> CompatSettings::getCompilationFlags() const {
 std::span<const AnalysisFlags> CompatSettings::getAnalysisFlags() const {
     switch (mode) {
         case CompatMode::Default:
+        case CompatMode::SynopsysAms:
             return {};
         case CompatMode::Vcs:
             return vcsAnalysisFlags;
         case CompatMode::All:
             return allAnalysisFlags;
+    }
+    SLANG_UNREACHABLE;
+}
+
+vams::VendorCompat CompatSettings::getVamsCompat() const {
+    switch (mode) {
+        case CompatMode::SynopsysAms:
+            return vams::VendorCompat::Synopsys;
+        case CompatMode::Default:
+        case CompatMode::Vcs:
+        case CompatMode::All:
+            return vams::VendorCompat::None;
     }
     SLANG_UNREACHABLE;
 }
