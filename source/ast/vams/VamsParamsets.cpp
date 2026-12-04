@@ -750,6 +750,48 @@ void declareParamset(Scope& scope, const ParamSetDeclarationSyntax& syntax) {
     comp.getVamsState().addParamset(*symbol);
 }
 
+namespace {
+
+// Checks the paramset's own parameters and variables once with their defaults,
+// as for an instance that overrides nothing, so that a paramset no instance
+// selects is checked too. Parameters without a default are reported by
+// diagnose and left out.
+void checkDefaults(const ParamsetSymbol& symbol) {
+    // Like the instances, which skip a paramset of a module that
+    // --ignore-unknown-modules leaves out.
+    auto& comp = symbol.getCompilation();
+    if (comp.hasFlag(CompilationFlags::IgnoreUnknownModules)) {
+        SmallSet<const ParamsetSymbol*, 8> targets;
+        if (!hasAvailableTarget(symbol, targets))
+            return;
+    }
+
+    auto& syntax = getDeclaration(symbol);
+    auto& lexicalScope = *symbol.getParentScope();
+    SmallVector<ParameterBuilder::Decl> declarations;
+    getParameterDeclarations(syntax, lexicalScope, declarations);
+    SmallVector<ParameterBuilder::Decl> withDefaults;
+    for (auto& decl : declarations) {
+        if (decl.hasSyntax && decl.valueDecl && decl.valueDecl->initializer)
+            withDefaults.push_back(decl);
+    }
+
+    auto scope = comp.emplace<ParamsetSymbol>(comp, symbol.name, symbol.location, &symbol);
+    scope->setParent(lexicalScope);
+    scope->setSyntax(syntax);
+    ParameterBuilder builder(lexicalScope, symbol.name, withDefaults);
+    for (auto& parameter : withDefaults)
+        builder.createParam(parameter, *scope, symbol.location);
+    addLocalMembers(*scope);
+
+    for (auto& parameter : scope->membersOfType<ParameterSymbol>())
+        parameter.getValue();
+    for (auto& variable : scope->membersOfType<VariableSymbol>())
+        variable.getInitializer();
+}
+
+} // namespace
+
 void diagnose(const ParamsetSymbol& symbol) {
     if (symbol.declaration)
         return;
@@ -797,6 +839,7 @@ void diagnose(const ParamsetSymbol& symbol) {
     else if (!hasStatement)
         symbol.addDiag(diag::ParamsetWithoutStatement, symbol.location) << symbol.name;
     ParamsetAssignmentWalker(symbol, nullptr).walkItems(getDeclaration(symbol).items);
+    checkDefaults(symbol);
 
     auto name = getDeclaration(symbol).moduleName;
     if (name.valueText().empty())

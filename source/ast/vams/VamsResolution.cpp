@@ -609,6 +609,13 @@ private:
         return reaches[index] == Reach::Yes;
     }
 
+    // Only a net can be continuous: a variable is digital [3.6], and so is a
+    // real net [3.7].
+    static bool canBeContinuous(const Node& node) {
+        auto net = node.symbol->as_if<NetSymbol>();
+        return net && !isWreal(*net) && !getCollapsedWrealType(*net);
+    }
+
     bool isUsedDigitally(const Node& node) {
         auto net = node.symbol->as_if<NetSymbol>();
         if (!net)
@@ -638,10 +645,7 @@ private:
 
         // A net used by digital behavioral code is discrete, and so is one whose
         // children are all discrete; any other is continuous [F.2.1 4a].
-        // Only a net can be continuous; a variable is digital [3.6].
-        auto net = node.symbol->as_if<NetSymbol>();
-        const bool isRealNet = net && (isWreal(*net) || getCollapsedWrealType(*net));
-        node.domain = net && anyContinuousChild && !isRealNet && !isUsedDigitally(node)
+        node.domain = anyContinuousChild && canBeContinuous(node) && !isUsedDigitally(node)
                           ? DisciplineDomain::Continuous
                           : DisciplineDomain::Discrete;
 
@@ -850,7 +854,7 @@ private:
             const bool continuousParent = std::ranges::any_of(parents[index], [&](size_t p) {
                 return nodes[p].domain == DisciplineDomain::Continuous;
             });
-            if (continuousParent && !isUsedDigitally(node)) {
+            if (continuousParent && canBeContinuous(node) && !isUsedDigitally(node)) {
                 node.domain = DisciplineDomain::Continuous;
                 node.discipline = nullptr;
             }
@@ -868,14 +872,23 @@ private:
                 }
             }
 
+            // Several disciplines resolve only through a resolveto statement;
+            // otherwise the discipline is unknown [F.2.2 step 5b].
             if (candidates.size() > 1) {
-                if (auto rule = findResolution(node, candidates); rule && rule->result) {
-                    node.discipline = rule->result;
-                    node.source = DisciplineSource::Resolved;
-                    continue;
+                node.source = DisciplineSource::Unknown;
+                if (auto rule = findResolution(node, candidates)) {
+                    if (rule->result) {
+                        node.discipline = rule->result;
+                        node.source = DisciplineSource::Resolved;
+                    }
+                    else {
+                        node.symbol->getParentScope()->addDiag(diag::ExcludedDisciplines,
+                                                               node.symbol->location)
+                            << pathOf(node) << candidates[0]->name << candidates[1]->name;
+                    }
                 }
             }
-            if (!candidates.empty()) {
+            else if (candidates.size() == 1) {
                 node.discipline = candidates[0];
                 node.source = DisciplineSource::Resolved;
             }

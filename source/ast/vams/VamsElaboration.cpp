@@ -469,27 +469,34 @@ namespace {
 
 // Whether an expression that doesn't evaluate is still a constant one because
 // it reads system parameters such as $mfactor, which are parameters whose
-// values come from the instance [6.3.6], and no variables or nets.
-bool readsOnlySystemParameters(const Expression& expr) {
+// values come from the instance [6.3.6]. Everything else in it must be
+// constant: a call without system parameters in its arguments must evaluate,
+// which rules out $abstime and $temperature, and it may not read signals.
+bool readsOnlySystemParameters(const Expression& expr, const ASTContext& context) {
     bool systemParameter = false;
-    bool signal = false;
+    bool other = false;
     expr.visit(makeVisitor(
         [&](auto& visitor, const CallExpression& call) {
             if (call.isSystemCall() &&
                 LexerFacts::isVamsSystemParameter(call.getSubroutineName())) {
                 systemParameter = true;
             }
-            else {
+            else if (call.isSystemCall() && !call.arguments().empty()) {
                 visitor.visitDefault(call);
+            }
+            else {
+                other |= !context.tryEval(call);
             }
         },
         [&](auto&, const NamedValueExpression& value) {
             auto kind = value.symbol.kind;
-            signal |= kind != SymbolKind::Parameter && kind != SymbolKind::EnumValue &&
-                      kind != SymbolKind::Specparam;
+            other |= kind != SymbolKind::Parameter && kind != SymbolKind::EnumValue &&
+                     kind != SymbolKind::Specparam;
         },
-        [&](auto&, const HierarchicalValueExpression&) { signal = true; }));
-    return systemParameter && !signal;
+        [&](auto&, const HierarchicalValueExpression&) { other = true; },
+        [&](auto&, const ArbitrarySymbolExpression&) { other = true; },
+        [&](auto&, const BranchAccessExpression&) { other = true; }));
+    return systemParameter && !other;
 }
 
 } // namespace
@@ -503,7 +510,8 @@ void checkVariableInitializer(const Symbol& symbol, const Expression& initialize
 
     ASTContext constContext = context;
     constContext.flags |= ASTFlags::NonProcedural;
-    if (!constContext.tryEval(initializer) && !readsOnlySystemParameters(initializer)) {
+    if (!constContext.tryEval(initializer) &&
+        !readsOnlySystemParameters(initializer, constContext)) {
         context.addDiag(diag::VamsNonConstantInitializer, initializer.sourceRange) << symbol.name;
     }
 }

@@ -992,8 +992,10 @@ bool isOutputVariable(const VariableSymbol& variable) {
     // A generate block is part of the module's scope, unlike a procedural block,
     // whose variables are block-level ones [3.2.1].
     auto outer = scope;
-    while (outer->asSymbol().kind == SymbolKind::GenerateBlock)
+    while (outer->asSymbol().kind == SymbolKind::GenerateBlock ||
+           outer->asSymbol().kind == SymbolKind::GenerateBlockArray) {
         outer = outer->asSymbol().getParentScope();
+    }
     auto kind = outer->asSymbol().kind;
     if ((kind != SymbolKind::InstanceBody && kind != SymbolKind::Paramset) ||
         !isInVamsSource(*scope)) {

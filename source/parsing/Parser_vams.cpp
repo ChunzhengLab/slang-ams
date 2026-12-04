@@ -431,6 +431,10 @@ ParamSetDeclarationSyntax& Parser::parseParamSetDeclaration(AttrList attributes)
     pp.pushDesignElementStack();
     inParamset = true;
 
+    // Only Verilog-AMS has paramsets, so the source is Verilog-AMS even when
+    // all its modules are SystemVerilog ones.
+    meta.hasVamsSource = true;
+
     auto keyword = consume();
     auto name = expect(TokenKind::Identifier);
     auto moduleName = expect(TokenKind::Identifier);

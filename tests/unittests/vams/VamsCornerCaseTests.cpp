@@ -761,3 +761,226 @@ endmodule
     REQUIRE(seg->discipline != nullptr);
     CHECK(seg->discipline->name == "elec_res");
 }
+
+// =============================================================================
+// Section 5: Shared instance bodies, resolution, and declarations
+// =============================================================================
+
+TEST_CASE("Port branch through a vector port alias does not hang") {
+    auto comp = compileVams(R"(
+module sub(p);
+    inout [1:0] p; electrical [1:0] p;
+    analog begin V(p[0]) <+ 1.0; V(p[1]) <+ 2.0; end
+endmodule
+module top;
+    electrical [1:0] a, pa;
+    integer st; real r;
+    sub u(a);
+    analog initial st = $analog_port_alias(pa, "u.p[0]");
+    analog r = I(<pa[0]>);
+endmodule
+)");
+    CHECK(!hasDiag(comp->getAllDiagnostics(), diag::VamsSelfBranch));
+}
+
+TEST_CASE("Hierarchical drives into instances sharing a body") {
+    auto compSiblings = compileVams(R"(
+module child(p);
+    inout p; electrical p, x;
+    branch (x) b;
+    analog I(p) <+ V(x);
+endmodule
+module top;
+    electrical a, b;
+    child c1(a); child c2(b);
+    analog begin
+        V(a) <+ 0; V(b) <+ 0;
+        V(c1.x) <+ 1.0;
+        V(c2.b) <+ 2.0;
+    end
+endmodule
+)");
+    auto diags = compSiblings->getAllDiagnostics();
+    CHECK(!hasDiag(diags, diag::VamsFloatingNode));
+    CHECK(!hasDiag(diags, diag::VamsUnusedBranch));
+
+    auto compArray = compileVams(R"(
+module child(p);
+    inout p; electrical p, x;
+    analog I(p) <+ V(x);
+endmodule
+module top;
+    electrical a;
+    child c[0:1](a);
+    analog begin
+        V(a) <+ 0;
+        V(c[0].x) <+ 1.0;
+        V(c[1].x) <+ 2.0;
+    end
+endmodule
+)");
+    CHECK(!hasDiag(compArray->getAllDiagnostics(), diag::VamsFloatingNode));
+
+    auto compAlias = compileVams(R"(
+module child(p);
+    inout p; electrical p, x;
+    analog I(p) <+ V(x);
+endmodule
+module top;
+    electrical a, b, n;
+    integer st;
+    child c1(a); child c2(b);
+    analog initial st = $analog_node_alias(n, "top.c2.x");
+    analog begin
+        V(a) <+ 0; V(b) <+ 0; V(n) <+ 0;
+        V(c1.x) <+ 1.0;
+    end
+endmodule
+)");
+    CHECK(!hasDiag(compAlias->getAllDiagnostics(), diag::VamsFloatingNode));
+}
+
+TEST_CASE("Undriven nodes in other instances of a shared body") {
+    auto compNested = compileVams(R"(
+module leaf(p);
+    inout p; electrical p, x;
+    analog I(p) <+ V(x);
+endmodule
+module mid(p);
+    inout p; electrical p;
+    leaf l(p);
+endmodule
+module top;
+    electrical a, b;
+    mid m1(a); mid m2(b);
+    analog begin
+        V(a) <+ 0; V(b) <+ 0;
+        V(m1.l.x) <+ 1.0;
+    end
+endmodule
+)");
+    CHECK(hasDiag(compNested->getAllDiagnostics(), diag::VamsFloatingNode));
+
+    for (auto target : {"V(c1.b) <+ 1.0;", "V(top.c1.branch(x)) <+ 1.0;"}) {
+        auto comp = compileVams(fmt::format(R"(
+module child(p);
+    inout p; electrical p, x;
+    branch (x) b;
+    analog I(p) <+ V(x);
+endmodule
+module top;
+    electrical a, b;
+    child c1(a); child c2(b);
+    analog begin
+        V(a) <+ 0; V(b) <+ 0;
+        {}
+    end
+endmodule
+)",
+                                            target));
+        CHECK(hasDiag(comp->getAllDiagnostics(), diag::VamsFloatingNode));
+    }
+}
+
+TEST_CASE("Detailed resolution keeps variables and real nets discrete") {
+    CompilationOptions options;
+    options.amsDetailedResolution = true;
+    for (auto port : {"output reg p; initial p = 1'b0;", "input p; wreal p;"}) {
+        auto comp = compileVams(fmt::format(R"(
+module sub(p);
+    {}
+endmodule
+module top;
+    electrical e;
+    analog V(e) <+ 1.0;
+    sub u(e);
+endmodule
+)",
+                                            port),
+                                true, options);
+        comp->getAllDiagnostics();
+        auto segment = comp->getVamsState().getResolution(*comp).findSegment("top.u.p");
+        REQUIRE(segment);
+        CHECK(segment->domain == DisciplineDomain::Discrete);
+    }
+}
+
+TEST_CASE("Detailed resolution of several parent disciplines") {
+    CompilationOptions options;
+    options.amsDetailedResolution = true;
+    constexpr std::string_view design = R"(
+discipline elec1; potential Voltage; flow Current; domain continuous; enddiscipline
+discipline elec2; potential Voltage; flow Current; domain continuous; enddiscipline
+{}
+module sub(input [1:0] p); wire x; assign x = 1'b0; endmodule
+module top;
+    elec1 a; elec2 b;
+    analog begin V(a) <+ 1.0; V(b) <+ 2.0; end
+    sub u({{a, b}});
+endmodule
+)";
+
+    auto compExclude =
+        compileVams(fmt::format(design, "connectrules cr; connect elec1, elec2 resolveto exclude; "
+                                        "endconnectrules"),
+                    true, options);
+    CHECK(hasDiag(compExclude->getAllDiagnostics(), diag::ExcludedDisciplines));
+
+    auto compNoRule = compileVams(fmt::format(design, ""), true, options);
+    compNoRule->getAllDiagnostics();
+    auto segment = compNoRule->getVamsState().getResolution(*compNoRule).findSegment("top.u.p");
+    REQUIRE(segment);
+    CHECK(segment->discipline == nullptr);
+    CHECK(segment->source == DisciplineSource::Unknown);
+}
+
+TEST_CASE("System parameters don't make other initializers constant") {
+    auto comp = compileVams(R"(
+module top(p);
+    inout p; electrical p;
+    real a = $mfactor + $abstime;
+    real b = $mfactor + $temperature;
+    real c = $mfactor + I(<p>);
+    real d = $sqrt($mfactor) * 2.0;
+    analog V(p) <+ 1.0;
+endmodule
+)");
+    CHECK(countDiag(comp->getAllDiagnostics(), diag::VamsNonConstantInitializer) == 3);
+}
+
+TEST_CASE("A paramset makes its source Verilog-AMS") {
+    auto tree = SyntaxTree::fromText(R"(
+`begin_keywords "1800-2017"
+module m; parameter real r = 1.0; endmodule
+`end_keywords
+`begin_keywords "VAMS-2023"
+paramset ps m;
+    real x = 1.0;
+    real y = x;
+    parameter real p = "abc";
+    .r = 2.0;
+endparamset
+`end_keywords
+`begin_keywords "1800-2017"
+module top; ps u(); endmodule
+`end_keywords
+)");
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    auto diags = compilation.getAllDiagnostics();
+    CHECK(hasDiag(diags, diag::VamsNonConstantInitializer));
+    CHECK(hasDiag(diags, diag::VamsParameterStringConversion));
+}
+
+TEST_CASE("Output variable in a for-generate block is used") {
+    auto comp = compileVams(R"(
+module top;
+    genvar i;
+    for (i = 0; i < 2; i = i + 1) begin : g
+        (* desc = "output" *) real x;
+    end
+endmodule
+)");
+    auto diags = analyzeUnused(*comp);
+    CHECK(!hasDiag(diags, diag::UnusedVariable));
+}
