@@ -1463,6 +1463,7 @@ error InvalidVamsSystemParameterValue "value for hierarchical system parameter '
 warning vams-paramset-reassignment VamsParamsetReassignment "paramset assigns '{}' more than once on the same path"
 error DuplicateAnalogArgumentDirection "direction for analog function argument '{}' is already declared"
 error SnpsArgumentNegative "argument to '{}' must be nonnegative"
+warning snps-unresolved-node SnpsUnresolvedNode "'{}' is not in the Verilog view of the design; it is taken to name a node of a SPICE view"
 error SnpsCrossDirection "snps_cross direction must be -1, 0, or 1"
 
 group default = { real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
@@ -1497,7 +1498,7 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   missing-global-clocking qualified-pure-virtual-call const-reassign
                   automatic-class-property nonprocedural-assign undef-vams-macro
                   vams-port-direction vams-port-range vams-paramset-reassignment
-                  missing-connect-module ambiguous-resolveto }
+                  missing-connect-module ambiguous-resolveto snps-unresolved-node }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1567,23 +1568,17 @@ compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name 
 compat Vcs ignored = { explicit-static implicit-conv finish-num nonstandard-sys-func nonstandard-foreach
                        foreach-call-expr nonstandard-dist nested-comment automatic-class-property }
 
-compat SynopsysAms error = { duplicate-definition bad-procedural-force unknown-sys-name missing-connect-module
-                             nonstandard-hierarchical-cross nonstandard-string-concat nonstandard-inside
-                             mixed-var-assigns multiple-cont-assigns multiple-always-assigns
-                             misplaced-trailing-separator initializer-required string-int-concat index-oob
-                             range-oob range-width-oob implicit-port-type-mismatch split-distweight-op
-                             dpi-pure-task specify-condition-expr foreach-call-expr
-                             dynamic-non-procedural qualifiers-on-out-of-block member-impl-not-found
-                             package-import-in-class nonstandard-bare-assoc-pattern literal-leading-underscore
-                             ref-arg-automatic range-select-reversed nonstandard-constraint-block format-empty-arg
-                             format-too-many-args clockvar-target-assign cross-ident-in-binsof
-                             ref-arg-in-fork-join cannot-index-scalar string-in-constraint
-                             virtual-arg-name-mismatch virtual-visibility-mismatch undefined-param-override
-                             redefinition redefinition-different-type nonstandard-instance-array-query
-                             missing-global-clocking qualified-pure-virtual-call
-                             automatic-class-property nonprocedural-assign }
+// Synopsys VCS AMS users run VCS, so their SystemVerilog relies on the same
+// leniencies as --compat vcs; the AMS part adds its own.
+compat SynopsysAms error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
+                             nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
+                             multiple-always-assigns misplaced-trailing-separator initializer-required
+                             string-int-concat nonstandard-instance-array-query missing-global-clocking
+                             nonprocedural-assign missing-connect-module }
 
-compat SynopsysAms ignored = { real-case-eq }
+compat SynopsysAms ignored = { explicit-static implicit-conv finish-num nonstandard-sys-func nonstandard-foreach
+                               foreach-call-expr nonstandard-dist nested-comment automatic-class-property
+                               real-case-eq }
 
 compat All ignored = { explicit-static implicit-conv finish-num nonstandard-sys-func nonstandard-foreach
                        foreach-call-expr nonstandard-dist nested-comment automatic-class-property

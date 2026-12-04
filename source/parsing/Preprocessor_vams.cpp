@@ -42,8 +42,10 @@ void Preprocessor::defineSynopsysAmsMacros() {
     if (!macros.contains("VCS"sv))
         createBuiltInMacro("VCS"sv, 1, "1"sv, /* builtIn */ false);
 
-    auto defineRealSentinel = [&](std::string_view name, std::string_view literalText,
-                                  double magnitude) {
+    // `wrealXState and `wrealZState stand for snps_msv_nettype_pkg::realX and realZ
+    // (VCS UG Ch. 33), so the AST keeps a reference to the X or Z state rather than
+    // a bare number; the package alone holds the front end's placeholder values.
+    auto defineRealState = [&](std::string_view name, std::string_view member) {
         if (macros.contains(name))
             return;
 
@@ -53,11 +55,9 @@ void Preprocessor::defineSynopsysAmsMacros() {
         Token nameTok(alloc, TokenKind::Identifier, {}, name, NL);
 
         SmallVector<Token> body;
-        body.push_back(Token(alloc, TokenKind::OpenParenthesis, {}, "("sv, NL));
-        body.push_back(Token(alloc, TokenKind::Minus, {}, "-"sv, NL));
-        body.push_back(Token(alloc, TokenKind::RealLiteral, {}, literalText, NL, magnitude,
-                             /* outOfRange */ false, std::nullopt));
-        body.push_back(Token(alloc, TokenKind::CloseParenthesis, {}, ")"sv, NL));
+        body.push_back(Token(alloc, TokenKind::Identifier, {}, "snps_msv_nettype_pkg"sv, NL));
+        body.push_back(Token(alloc, TokenKind::DoubleColon, {}, "::"sv, NL));
+        body.push_back(Token(alloc, TokenKind::Identifier, {}, member, NL));
 
         MacroDef def;
         def.syntax = alloc.emplace<DefineDirectiveSyntax>(directive, nameTok, nullptr,
@@ -66,9 +66,8 @@ void Preprocessor::defineSynopsysAmsMacros() {
         macros[name] = def;
     };
 
-    // Match the sentinel values used by snps_msv_nettype_pkg::realX and realZ.
-    defineRealSentinel("wrealXState"sv, "1.0e308"sv, 1.0e308);
-    defineRealSentinel("wrealZState"sv, "1.0e307"sv, 1.0e307);
+    defineRealState("wrealXState"sv, "realX"sv);
+    defineRealState("wrealZState"sv, "realZ"sv);
 }
 
 Trivia Preprocessor::handleDefaultDisciplineDirective(Token directive) {

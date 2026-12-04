@@ -282,6 +282,10 @@ public:
         /// Preset compatibility modes for setting other options in one easy step.
         std::optional<CompatMode> compat;
 
+        /// How wreal nets resolve their drivers under --compat synopsys-ams, as
+        /// VCS's -wreal option chooses.
+        std::optional<std::string> wreal;
+
         /// Indicates which set of (min:typ:max) expressions is valid for this compilation.
         std::optional<ast::MinTypMax> minTypMax;
 

@@ -379,6 +379,17 @@ private:
 
             auto& node = nodes[it->second];
             auto& discipline = *declaration.discipline;
+
+            // A real net has a discrete discipline [3.7], however it gets one.
+            auto target = node.symbol->as_if<NetSymbol>();
+            if (target && discipline.getDomain() == DisciplineDomain::Continuous &&
+                (isWreal(*target) || isSynopsysWrealVariant(target->netType))) {
+                declaration.scope->addDiag(diag::WrealContinuousDiscipline,
+                                           nameSyntax.sourceRange())
+                    << name;
+                continue;
+            }
+
             if (node.outOfContext) {
                 declaration.scope->addDiag(diag::RedeclaredNetDiscipline, nameSyntax.sourceRange())
                     << name;

@@ -138,8 +138,6 @@ public:
                 std::string_view simpleName = SyntaxFacts::getSimpleTypeName(*header.dataType);
                 if (!simpleName.empty()) {
                     auto found = Lookup::unqualified(scope, simpleName, LookupFlags::Type);
-                    if (!found)
-                        found = vams::findSynopsysWrealNetType(scope, simpleName);
                     if (found && found->kind == SymbolKind::NetType) {
                         return add(decl, getDirection(header.direction), nullptr,
                                    &found->as<NetType>(), syntax.attributes);
@@ -592,8 +590,6 @@ private:
                     if (!varHeader.varKeyword) {
                         auto typeName = SyntaxFacts::getSimpleTypeName(*varHeader.dataType);
                         auto result = Lookup::unqualified(scope, typeName, LookupFlags::Type);
-                        if (!result)
-                            result = vams::findSynopsysWrealNetType(scope, typeName);
                         if (result && result->kind == SymbolKind::NetType) {
                             auto net = comp.emplace<NetSymbol>(name, declLoc,
                                                                result->as<NetType>());

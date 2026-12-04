@@ -105,6 +105,42 @@ bool isNetOrPortTarget(const Expression& expr) {
     }
 }
 
+// The symbol that the longest resolvable prefix of a dotted path names, or nullptr
+// if not even its root resolves.
+const Symbol* findPathPrefix(const NameSyntax& name, const ASTContext& context) {
+    LookupResult result;
+    Lookup::name(name, context, LookupFlags::None, result);
+    if (result.found && !result.hasError())
+        return result.found;
+
+    auto scoped = name.as_if<ScopedNameSyntax>();
+    if (scoped && scoped->separator.kind == TokenKind::Dot)
+        return findPathPrefix(*scoped->left, context);
+    return nullptr;
+}
+
+// A dotted path that doesn't resolve in the Verilog view may still name a node
+// of a SPICE view, which the front end can't see. It is taken as one silently
+// below snps_sptop, VCS's name for a SPICE top level, or below an instance of an
+// unknown module, such as a SPICE subcircuit; otherwise, as below a known
+// instance that a configuration may have replaced by a SPICE view, with a
+// warning, so that typos stay visible. A path into a value, such as a member of
+// a net, is bound as usual, which reports it.
+const Expression& bindUnresolvedPath(const ASTContext& context, const ExpressionSyntax& syntax,
+                                     const NameSyntax& path, std::string_view root) {
+    auto prefix = findPathPrefix(path, context);
+    if (prefix && prefix->kind != SymbolKind::UninstantiatedDef && !prefix->isScope() &&
+        prefix->kind != SymbolKind::Instance) {
+        return Expression::bind(syntax, context);
+    }
+
+    const bool silent = prefix ? prefix->kind == SymbolKind::UninstantiatedDef
+                               : root == "snps_sptop"sv;
+    if (!silent)
+        context.addDiag(diag::SnpsUnresolvedNode, syntax.sourceRange()) << formatSyntaxText(syntax);
+    return makeSpicePathPlaceholder(context.getCompilation(), syntax);
+}
+
 // Binds a SPICE node/port target for $snps_get_volt, $snps_force_volt, etc.
 // Accepts:
 //   1. A string expression (string variable, literal, concat, etc.);
@@ -113,7 +149,6 @@ bool isNetOrPortTarget(const Expression& expr) {
 //      snps_sptop.\x1_[2] .in) where intermediate SPICE subcircuits are absent
 //      from the Verilog symbol table.
 const Expression& bindSpiceTarget(const ASTContext& context, const ExpressionSyntax& syntax) {
-    auto& comp = context.getCompilation();
     std::string_view rootIdent;
     bool isRooted = false;
     const bool dotted = isDottedPathNode(syntax, rootIdent, isRooted);
@@ -134,7 +169,7 @@ const Expression& bindSpiceTarget(const ASTContext& context, const ExpressionSyn
             return Expression::bind(syntax, context);
 
         if (dotted && !isBlockedByLocal())
-            return makeSpicePathPlaceholder(comp, syntax);
+            return bindUnresolvedPath(context, syntax, syntax.as<NameSyntax>(), rootIdent);
     }
     else if (dotted) {
         // Element-selected dotted path such as `top.i1.spcell.bus[0]`.
@@ -146,9 +181,9 @@ const Expression& bindSpiceTarget(const ASTContext& context, const ExpressionSyn
             Lookup::name(base->as<NameSyntax>(), context, LookupFlags::None, result);
             if (result.found && !result.hasError())
                 return Expression::bind(syntax, context);
+            if (!isBlockedByLocal())
+                return bindUnresolvedPath(context, syntax, base->as<NameSyntax>(), rootIdent);
         }
-        if (!isBlockedByLocal())
-            return makeSpicePathPlaceholder(comp, syntax);
     }
 
     return Expression::bind(syntax, context);

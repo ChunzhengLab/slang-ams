@@ -31,7 +31,9 @@ namespace {
 
 const auto NL = SourceLocation::NoLocation;
 
-// Sentinel values shared with `wrealXState` / `wrealZState` predefined macros.
+// The front end's placeholder values for the real X and Z states, which a
+// simulator represents its own way; `wrealXState and `wrealZState name these
+// constants rather than repeating the values.
 constexpr double SynopsysRealX = -1.0e308;
 constexpr double SynopsysRealZ = -1.0e307;
 
@@ -284,24 +286,22 @@ const PackageSymbol& createSynopsysMsvPackage(Compilation& comp) {
     return *pkg;
 }
 
-const NetType* findSynopsysWrealNetType(const Scope& scope, std::string_view name) {
-    auto& comp = scope.getCompilation();
-    if (!comp.hasSynopsysAmsCompat() || !isWrealVariantName(name))
+const SubroutineSymbol* findSynopsysWrealResolver(const Compilation& comp,
+                                                  std::string_view option) {
+    // VCS UG Ch. 33, Table 75: each -wreal value corresponds to a wreal nettype.
+    static constexpr std::pair<std::string_view, std::string_view> functions[] = {
+        {"res_def"sv, "wreal_rf_def"sv}, {"4state"sv, "wreal_rf_4state"sv},
+        {"res_avg"sv, "wreal_rf_avg"sv}, {"res_max"sv, "wreal_rf_max"sv},
+        {"res_min"sv, "wreal_rf_min"sv}, {"res_sum"sv, "wreal_rf_sum"sv}};
+
+    auto pkg = comp.getSynopsysMsvPackage();
+    auto it = std::ranges::find(functions, option,
+                                &std::pair<std::string_view, std::string_view>::first);
+    if (!pkg || it == std::end(functions))
         return nullptr;
 
-    // Only expose bare wreal* variants without import in Verilog-AMS compilation units
-    // (where SV `import` is not part of the language). SV files import snps_msv_nettype_pkg.
-    auto state = comp.getVamsStateIfPresent();
-    if (!state || !state->isVamsUnit(scope.getCompilationUnit()))
-        return nullptr;
-
-    // Respect user-provided snps_msv_nettype_pkg overrides in packageMap.
-    auto pkg = comp.getPackage("snps_msv_nettype_pkg"sv);
-    if (!pkg)
-        return nullptr;
-
-    auto sym = pkg->find(name);
-    return sym && sym->kind == SymbolKind::NetType ? &sym->as<NetType>() : nullptr;
+    auto symbol = pkg->find(it->second);
+    return symbol ? symbol->as_if<SubroutineSymbol>() : nullptr;
 }
 
 bool isSynopsysWrealVariant(const NetType& netType) {

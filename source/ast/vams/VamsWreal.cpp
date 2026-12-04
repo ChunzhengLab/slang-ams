@@ -622,6 +622,11 @@ void checkCollapsedWrealDrivers(const Compilation& compilation,
             }
         }
 
+        // A wreal with a resolution function, as VCS's -wreal option gives it,
+        // may have several drivers.
+        if (compilation.getNetType(parsing::TokenKind::WRealKeyword).getResolutionFunction())
+            continue;
+
         bool reported = false;
         for (auto net : group) {
             for (auto& driver : drivers.at(net)) {

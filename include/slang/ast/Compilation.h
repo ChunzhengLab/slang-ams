@@ -259,6 +259,11 @@ struct SLANG_EXPORT CompilationOptions {
 
     /// Vendor-specific Verilog-AMS compatibility mode.
     vams::VendorCompat vamsCompat = vams::VendorCompat::None;
+
+    /// Under Synopsys compatibility, how every wreal net resolves its drivers, as
+    /// VCS's -wreal option chooses: res_def, 4state, res_avg, res_max, res_min or
+    /// res_sum. Empty leaves wreal without a resolver, single-driven [VAMS 3.7].
+    std::string wrealResolution;
 };
 
 /// Information about how a bind directive applies to some definition

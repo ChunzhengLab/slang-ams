@@ -2408,6 +2408,16 @@ The directive has no effect on these macros.
 `undef __VAMS_ENABLE__
 ```
 
+-Wsnps-unresolved-node
+Issued under --compat synopsys-ams for a hierarchical path given to a $snps_*
+function that the Verilog view of the design doesn't contain, below an instance
+that a configuration may have replaced by a SPICE view. The path is taken to
+name a node of that view; a typo shows up here.
+```
+module leaf; wire n1; endmodule
+module top; leaf i1(); real v; initial v = $snps_get_volt(top.i1.nX); endmodule
+```
+
 -Wambiguous-resolveto
 Issued when several resolveto connect statements apply equally to the
 disciplines meeting on a signal. The LRM requires a warning; the first

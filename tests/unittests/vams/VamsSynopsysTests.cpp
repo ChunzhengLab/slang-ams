@@ -87,9 +87,21 @@ std::vector<DiagCode> synopsysVamsErrors(std::string_view source, bool withAnaly
     return runErrors(compilation, withAnalysis);
 }
 
+/// Errors of a design with SystemVerilog and Verilog-AMS parts. Only the
+/// SystemVerilog part can import snps_msv_nettype_pkg, since Verilog-AMS has no
+/// import; its wreal resolves as --wreal says.
+std::vector<DiagCode> synopsysMixedErrors(std::string_view sv, std::string_view vams,
+                                          bool withAnalysis = false) {
+    auto bag = synopsysBag();
+    Compilation compilation(bag);
+    compilation.addSyntaxTree(parseSvWithBag(sv, bag));
+    compilation.addSyntaxTree(parseVamsWithBag(vams, bag));
+    return runErrors(compilation, withAnalysis);
+}
+
 } // namespace
 
-TEST_CASE("--compat synopsys-ams driver wiring and predefined macros") {
+TEST_CASE("VAMS Synopsys --compat synopsys-ams driver wiring and predefined macros") {
     using namespace slang::driver;
 
     Driver driver;
@@ -99,11 +111,28 @@ TEST_CASE("--compat synopsys-ams driver wiring and predefined macros") {
     REQUIRE(driver.processOptions(false));
     REQUIRE(driver.options.compat == CompatMode::SynopsysAms);
 
-    CompatSettings settings;
+    // VCS AMS users run VCS: the mode includes the leniencies of --compat vcs.
+    CompatSettings settings, vcs;
     settings.setMode(CompatMode::SynopsysAms);
+    vcs.setMode(CompatMode::Vcs);
     CHECK(settings.getVamsCompat() == vams::VendorCompat::Synopsys);
-    CHECK(settings.getCompilationFlags().empty());
-    CHECK(settings.getAnalysisFlags().empty());
+    CHECK(std::ranges::equal(settings.getCompilationFlags(), vcs.getCompilationFlags()));
+    CHECK(std::ranges::equal(settings.getAnalysisFlags(), vcs.getAnalysisFlags()));
+
+    // --wreal chooses how wreal nets resolve, as VCS's -wreal option does, only
+    // under synopsys-ams; init_val_z only concerns simulation.
+    auto wrealOption = [](std::vector<const char*> args) -> std::optional<std::string> {
+        Driver d;
+        d.addStandardArgs();
+        args.insert(args.begin(), "slang");
+        if (!d.parseCommandLine(int(args.size()), args.data()) || !d.processOptions(false))
+            return std::nullopt;
+        return d.createOptionBag().getOrDefault<CompilationOptions>().wrealResolution;
+    };
+    CHECK(wrealOption({"--compat", "synopsys-ams", "--wreal", "res_sum"}) == "res_sum");
+    CHECK(wrealOption({"--compat", "synopsys-ams", "--wreal", "init_val_z"}) == "");
+    CHECK(!wrealOption({"--compat", "synopsys-ams", "--wreal", "bogus"}));
+    CHECK(!wrealOption({"--wreal", "res_sum"}));
 
     auto bag = driver.createOptionBag();
     CHECK(bag.getOrDefault<CompilationOptions>().vamsCompat == vams::VendorCompat::Synopsys);
@@ -245,7 +274,7 @@ endmodule
     }
 }
 
-TEST_CASE("$snps_* SPICE access, force, and VPI tasks in pure SV") {
+TEST_CASE("VAMS Synopsys $snps_* SPICE access, force, and VPI tasks in pure SV") {
     constexpr std::string_view svSource = R"(
 module sub(input wire a);
     wire inner_w;
@@ -307,7 +336,8 @@ endmodule
     }
 }
 
-TEST_CASE("$snps_get_areal/aint, $snps_get_dreal/dint, and $snps_get_driver_strength") {
+TEST_CASE(
+    "VAMS Synopsys $snps_get_areal/aint, $snps_get_dreal/dint, and $snps_get_driver_strength") {
     constexpr std::string_view vaModule = R"(
 module va_blk(p, q);
     inout p, q;
@@ -426,7 +456,7 @@ endmodule
     }
 }
 
-TEST_CASE("snps_above, snps_cross, and snps_absdelta digital event functions") {
+TEST_CASE("VAMS Synopsys snps_above, snps_cross, and snps_absdelta digital event functions") {
     constexpr std::string_view svEvents = R"(
 module top;
     reg en = 1'b1;
@@ -479,7 +509,7 @@ endmodule
     }
 }
 
-TEST_CASE("$snps_* and snps_* counterexamples") {
+TEST_CASE("VAMS Synopsys $snps_* and snps_* counterexamples") {
     constexpr std::string_view decls = R"(
 module sub;
     wire w;
@@ -648,7 +678,8 @@ endmodule
                          [](std::string_view src) { return synopsysVamsErrors(src); });
 }
 
-TEST_CASE("snps_msv_nettype_pkg predefined nettypes, structs, resolvers, and driver rules") {
+TEST_CASE("VAMS Synopsys snps_msv_nettype_pkg predefined nettypes, structs, resolvers, and driver "
+          "rules") {
     // Absent in Default mode.
     {
         Compilation defComp;
@@ -747,8 +778,11 @@ endmodule
               .empty());
 }
 
-TEST_CASE("bare wreal* variants in Verilog-AMS files without import") {
-    constexpr std::string_view vamsSrc = R"(
+TEST_CASE("VAMS Synopsys wreal* variants need the package import in Verilog-AMS too") {
+    // VCS UG Ch. 33: "It is mandatory to import the snps_msv_nettype_pkg package".
+    // Verilog-AMS has no import, so its code uses plain wreal, which -wreal resolves.
+    constexpr std::string_view svSrc = R"(
+import snps_msv_nettype_pkg::*;
 module child(input wreal4state a, output wrealavg b, inout wrealsum c);
     assign b = a + c;
 endmodule
@@ -768,7 +802,6 @@ module top;
     wrealsum wsum;
     wreal4state #1 delayed_w;
     wreal4state vec [3:0];
-    ddiscrete w4;
 
     assign delayed_w = 1.0;
     assign w1 = 1.0;
@@ -784,15 +817,18 @@ module top;
 endmodule
 )";
 
-    CHECK(synopsysVamsErrors(fmt::format("{}\n{}", vamsDisciplines, vamsSrc), true).empty());
+    CHECK(synopsysSvErrors(svSrc, true).empty());
+
+    // Verilog-AMS code can't name them.
+    CHECK(!synopsysVamsErrors(
+               fmt::format("{}\n{}", vamsDisciplines, "module top; wreal4state x; endmodule"))
+               .empty());
 
     // Giving a wreal4state net a continuous discipline must still be rejected.
-    CHECK(synopsysVamsErrors(fmt::format("{}\n{}", vamsDisciplines, R"(
-module top;
-    wreal4state x;
-    electrical x;
-endmodule
-)")) == std::vector{diag::WrealContinuousDiscipline});
+    CHECK(synopsysMixedErrors(
+              "import snps_msv_nettype_pkg::*; module top; wreal4state x; endmodule",
+              fmt::format("{}\nmodule oomr; electrical top.x; endmodule", vamsDisciplines)) ==
+          std::vector{diag::WrealContinuousDiscipline});
 
     // In SV (not VAMS), bare wreal4state without `import snps_msv_nettype_pkg::*;` is still
     // rejected.
@@ -822,7 +858,7 @@ endmodule
             CHECK(code != diag::WrealContinuousDiscipline);
     }
 
-    // User-overridden snps_msv_nettype_pkg is shared consistently with bare VAMS wreal4state.
+    // A user-provided snps_msv_nettype_pkg replaces the built-in one.
     {
         auto bag = synopsysBag();
         Compilation comp(bag);
@@ -837,13 +873,14 @@ module sv_drv(output wreal4state o);
 endmodule
 )",
                                           bag));
-        comp.addSyntaxTree(parseVamsWithBag(R"(
+        comp.addSyntaxTree(parseSvWithBag(R"(
+import snps_msv_nettype_pkg::*;
 module top;
     wreal4state net_a;
     sv_drv u(.o(net_a));
 endmodule
 )",
-                                            bag));
+                                          bag));
         CHECK(runErrors(comp, true).empty());
         auto& top = comp.getRoot().topInstances.front()->body;
         auto& netA = top.find<NetSymbol>("net_a");
@@ -877,7 +914,7 @@ endmodule
     }
 }
 
-TEST_CASE("VCS predefined converter port connections") {
+TEST_CASE("VAMS Synopsys VCS predefined converter port connections") {
     // 1. logic <-> predefined converter nettypes (VCS UG Ch. 33 Table).
     constexpr std::string_view logicConverters = R"(
 import snps_msv_nettype_pkg::*;
@@ -947,11 +984,13 @@ endmodule
     CHECK(synopsysSvErrors(logicConverters, true).empty());
 
     // 2. LRM wreal <-> VCS wreal* variants (including output wreal4state -> wire -> input wreal).
-    constexpr std::string_view wrealInterop = R"(
+    constexpr std::string_view vamsPart = R"(
 module vams_wreal(input wreal a, output wreal b);
     assign b = a;
 endmodule
-
+)";
+    constexpr std::string_view wrealInterop = R"(
+import snps_msv_nettype_pkg::*;
 module vams_w4_src(output wreal4state o);
     assign o = 1.25;
 endmodule
@@ -961,7 +1000,7 @@ module top;
     wrealsum ssum;
     wire bridge;
     wire bridge2;
-    wreal plain, plain2;
+    wire plain, plain2;
 
     assign s4 = 1.0;
     assign s4 = 2.0;
@@ -976,7 +1015,7 @@ module top;
 endmodule
 )";
 
-    CHECK(synopsysVamsErrors(wrealInterop, true).empty());
+    CHECK(synopsysMixedErrors(wrealInterop, vamsPart, true).empty());
 
     // Concatenated logic wires to a wreal* array port pass both elaboration and DriverTracker.
     CHECK(synopsysSvErrors(R"(
@@ -1071,5 +1110,63 @@ module top;
 endmodule
 )"));
         CHECK(runErrors(defComp, true) == std::vector{diag::MismatchedUserDefPortConn});
+    }
+}
+
+TEST_CASE("VAMS Synopsys paths to SPICE nodes") {
+    // A path that the Verilog view lacks may name a node of a SPICE view: below
+    // snps_sptop or an unknown module silently, otherwise with a warning; a path
+    // into a net is an error.
+    auto bag = synopsysBag();
+    CompilationOptions co = bag.getOrDefault<CompilationOptions>();
+    co.flags |= CompilationFlags::IgnoreUnknownModules;
+    bag.set(co);
+
+    auto codes = [&](std::string_view call) {
+        Compilation compilation(bag);
+        compilation.addSyntaxTree(parseSvWithBag(fmt::format(R"(
+module leaf; wire n1; endmodule
+module top; leaf i1(); spice_cell sp(); real v; wire w; initial v = {}; endmodule
+)",
+                                                             call),
+                                                 bag));
+        std::vector<DiagCode> result;
+        for (auto& diag : compilation.getAllDiagnostics())
+            result.push_back(diag.code);
+        return result;
+    };
+
+    CHECK(codes("$snps_get_volt(top.i1.n1)").empty());
+    CHECK(codes("$snps_get_volt(top.sp.inner.n2)").empty());
+    CHECK(codes("$snps_get_volt(top.i1.nX)") == std::vector{diag::SnpsUnresolvedNode});
+    CHECK(codes("$snps_get_port_current(top.i1.bus[0])") == std::vector{diag::SnpsUnresolvedNode});
+    CHECK(codes("$snps_get_volt(nosuch.a.b)") == std::vector{diag::SnpsUnresolvedNode});
+    CHECK(codes("$snps_get_volt(snps_sptop.x1.in)").empty());
+    CHECK(!codes("$snps_get_volt(top.w.x)").empty());
+}
+
+TEST_CASE("VAMS Synopsys --wreal resolves every wreal net") {
+    // VCS's -wreal option gives plain wreal the resolution function of a wreal
+    // nettype (VCS UG Ch. 33, Table 75), so it may have several drivers.
+    auto source = R"(
+module sub(output wreal o); assign o = 1.0; endmodule
+module top; wreal w; assign w = 1.0; assign w = 2.0; sub s(w); endmodule
+)";
+    auto errors = [&](std::string_view resolution) {
+        auto bag = synopsysBag();
+        CompilationOptions co = bag.getOrDefault<CompilationOptions>();
+        co.wrealResolution = std::string(resolution);
+        bag.set(co);
+        Compilation compilation(bag);
+        compilation.addSyntaxTree(parseVamsWithBag(source, bag));
+        return runErrors(compilation, true);
+    };
+
+    auto single = errors("");
+    CHECK(!single.empty());
+    CHECK(std::ranges::all_of(single, [](auto code) { return code == diag::MultipleUDNTDrivers; }));
+    for (auto resolution : {"res_def", "4state", "res_avg", "res_max", "res_min", "res_sum"}) {
+        INFO(resolution);
+        CHECK(errors(resolution).empty());
     }
 }

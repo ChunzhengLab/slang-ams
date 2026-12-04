@@ -145,9 +145,10 @@ bool isSynopsysNetArg(const SystemSubroutine& subroutine, size_t index);
 /// Builds the predefined Synopsys VCS snps_msv_nettype_pkg package.
 const PackageSymbol& createSynopsysMsvPackage(Compilation& compilation);
 
-/// Resolves bare Synopsys wreal* variants (wreal1driver..wrealsum) in Verilog-AMS
-/// compilation units when --compat synopsys-ams is active.
-const NetType* findSynopsysWrealNetType(const Scope& scope, std::string_view name);
+/// The resolution function of snps_msv_nettype_pkg that VCS's -wreal option
+/// names, such as wreal_rf_sum for res_sum, or nullptr for an empty option.
+const SubroutineSymbol* findSynopsysWrealResolver(const Compilation& compilation,
+                                                  std::string_view option);
 
 /// True if netType is one of the 6 Synopsys wreal resolution nettypes.
 bool isSynopsysWrealVariant(const NetType& netType);

@@ -326,6 +326,10 @@ void Driver::addStandardArgs() {
     cmdLine.addEnum<CompatMode, CompatMode_traits>(
         "--compat", options.compat, "Attempt to increase compatibility with the specified tool",
         "<mode>");
+    cmdLine.add("--wreal", options.wreal,
+                "With --compat synopsys-ams, how wreal nets resolve multiple drivers, as VCS's "
+                "-wreal option: res_def, 4state, res_avg, res_max, res_min, res_sum, or init_val_z",
+                "<res_func>");
 
     auto addCompFlag = [&](CompilationFlags flag, std::string_view name, std::string_view desc) {
         auto [it, inserted] = options.compilationFlags.emplace(flag, std::nullopt);
@@ -613,6 +617,19 @@ bool Driver::processOptions(bool checkFiles) {
     CompatSettings compatSettings;
     if (options.compat.has_value())
         compatSettings.setMode(*options.compat);
+
+    if (options.wreal.has_value()) {
+        static constexpr std::string_view values[] = {"res_def", "4state",  "res_avg",   "res_max",
+                                                      "res_min", "res_sum", "init_val_z"};
+        if (std::ranges::find(values, *options.wreal) == std::end(values)) {
+            printError(fmt::format("invalid value for --wreal option: '{}'", *options.wreal));
+            return false;
+        }
+        if (compatSettings.getVamsCompat() != ast::vams::VendorCompat::Synopsys) {
+            printError("--wreal requires --compat synopsys-ams");
+            return false;
+        }
+    }
 
     for (auto flag : compatSettings.getCompilationFlags()) {
         auto& option = options.compilationFlags.at(flag);
@@ -1307,6 +1324,10 @@ void Driver::addCompilationOptions(Bag& bag) const {
         compatSettings.setMode(*options.compat);
         coptions.vamsCompat = compatSettings.getVamsCompat();
     }
+
+    // init_val_z only changes the initial value at simulation time.
+    if (options.wreal.has_value() && *options.wreal != "init_val_z")
+        coptions.wrealResolution = *options.wreal;
 
     bag.set(coptions);
 }

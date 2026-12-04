@@ -42,7 +42,8 @@ const PackageSymbol& createStdPackage(Compilation&);
 
 namespace slang::ast::vams {
 const PackageSymbol& createSynopsysMsvPackage(Compilation&);
-}
+const SubroutineSymbol* findSynopsysWrealResolver(const Compilation&, std::string_view);
+} // namespace slang::ast::vams
 
 namespace slang::ast {
 
@@ -207,6 +208,14 @@ Compilation::Compilation(const Bag& options, const SourceLibrary* defaultLib) :
     if (hasSynopsysAmsCompat()) {
         snpsMsvPkg = &vams::createSynopsysMsvPackage(*this);
         packageMap.emplace(snpsMsvPkg->name, snpsMsvPkg);
+
+        // VCS's -wreal option resolves every wreal net with the function of the
+        // matching nettype of the package (VCS UG Ch. 33, Table 75).
+        if (auto resolver = vams::findSynopsysWrealResolver(*this, this->options.wrealResolution)) {
+            knownNetTypes[TokenKind::WRealKeyword] = std::make_unique<NetType>(
+                NetType::UserDefined, LexerFacts::getTokenKindText(TokenKind::WRealKeyword),
+                getRealType(), resolver);
+        }
     }
 
     // Register the built-in gate types.
@@ -281,7 +290,7 @@ void Compilation::addSyntaxTree(std::shared_ptr<SyntaxTree> tree) {
     if (tree->getMetadata().hasWrealNets)
         getVamsState().noteWrealNets();
     if (tree->getMetadata().hasVamsSource)
-        getVamsState().noteVamsUnit(*unit);
+        getVamsState().noteVamsSource();
     for (auto& [n, meta] : tree->getMetadata().nodeMeta) {
         SyntaxMetadata result;
         result.tree = tree.get();

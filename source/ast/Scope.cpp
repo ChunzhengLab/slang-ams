@@ -1453,8 +1453,6 @@ void Scope::handleDataDeclaration(
     auto& namedType = syntax.type->as<NamedTypeSyntax>();
     std::string_view name = getIdentifierName(namedType);
     auto symbol = Lookup::unqualified(*this, name);
-    if (!symbol)
-        symbol = vams::findSynopsysWrealNetType(*this, name);
 
     // If we find a net type, this is actually one or more net symbols.
     if (symbol && symbol->kind == SymbolKind::NetType) {

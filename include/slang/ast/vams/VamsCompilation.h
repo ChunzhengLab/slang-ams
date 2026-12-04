@@ -87,17 +87,6 @@ public:
     /// Records that an input text declares a design element in Verilog-AMS source.
     void noteVamsSource() { anyVamsSource = true; }
 
-    /// Records that a compilation unit contains Verilog-AMS source.
-    void noteVamsUnit(const CompilationUnitSymbol& unit) {
-        anyVamsSource = true;
-        vamsUnits.insert(&unit);
-    }
-
-    /// True if the given compilation unit contains Verilog-AMS source.
-    bool isVamsUnit(const CompilationUnitSymbol* unit) const {
-        return unit && vamsUnits.contains(unit);
-    }
-
     /// True if the design has any Verilog-AMS source; its system functions, such
     /// as $abstime, exist only then, also in digital code [9.1].
     bool hasVamsSource() const { return anyVamsSource; }
@@ -135,7 +124,6 @@ private:
     std::unique_ptr<DisciplineResolution> resolution;
     ResolutionMode resolutionMode = ResolutionMode::Basic;
     std::unique_ptr<WrealConnections> wrealConnections;
-    flat_hash_set<const CompilationUnitSymbol*> vamsUnits;
     bool anyWrealNets = false;
     bool anyVamsSource = false;
 };
