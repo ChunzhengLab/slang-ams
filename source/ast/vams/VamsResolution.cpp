@@ -8,6 +8,7 @@
 #include "slang/ast/vams/VamsResolution.h"
 
 #include "VamsElaboration.h"
+#include <cmath>
 #include <fmt/format.h>
 #include <numeric>
 #include <ranges>
@@ -94,7 +95,11 @@ private:
                 changed = true;
             }
             else if (directive->kind == SyntaxKind::DefaultDisciplineDirective) {
+                // Without a discipline name, no default applies from here on,
+                // whatever the qualifier of an earlier one [10.2].
                 auto& dd = directive->as<DefaultDisciplineDirectiveSyntax>();
+                if (dd.discipline.valueText().empty())
+                    current.clear();
                 current[dd.qualifier.valueText()] = dd.discipline.valueText();
                 changed = true;
             }
@@ -177,20 +182,38 @@ public:
         findGlobalDefault();
         for (auto top : compilation.getRoot().topInstances) {
             prefixes.emplace_back(top->name);
+            levels.push_back(1);
             expand(*top, prefixes.size() - 1);
         }
         applyOutOfContextDeclarations();
 
+        reaches.assign(nodes.size(), Reach::Unknown);
         for (size_t i = 0; i < nodes.size(); i++) {
-            if (!nodes[i].hasParent && reachesDeclaredDiscipline(i)) {
+            if (!nodes[i].hasParent && reachesDeclaredDiscipline(i))
                 resolve(i);
-                if (mode == ResolutionMode::Detailed)
-                    resolveDown(i);
-            }
         }
+        if (mode == ResolutionMode::Detailed)
+            resolveDown();
         checkNodesetRaces();
 
-        // Only resolved segments are reported, renumbered in order.
+        // Only resolved segments are reported, renumbered in order, each with
+        // whether its signal reaches the continuous domain.
+        std::vector<size_t> signal(nodes.size());
+        std::iota(signal.begin(), signal.end(), size_t(0));
+        auto find = [&](size_t i) {
+            while (signal[i] != i)
+                i = signal[i] = signal[signal[i]];
+            return i;
+        };
+        for (auto& port : ports)
+            signal[find(port.upper)] = find(port.lower);
+
+        flat_hash_set<size_t> mixed;
+        for (size_t i = 0; i < nodes.size(); i++) {
+            if (nodes[i].resolved && nodes[i].domain == DisciplineDomain::Continuous)
+                mixed.insert(find(i));
+        }
+
         std::vector<size_t> renumbered(nodes.size(), SIZE_MAX);
         for (size_t i = 0; i < nodes.size(); i++) {
             auto& node = nodes[i];
@@ -201,6 +224,7 @@ public:
             auto& segment = segments.emplace_back(
                 fmt::format("{}.{}", prefixes[node.prefix], node.symbol->name), node.symbol,
                 node.discipline, node.domain, node.source);
+            segment.continuousSignal = mixed.contains(find(i));
             if (node.nodeset) {
                 segment.nodeset = std::move(node.nodeset);
                 segment.nodesetFrom = prefixes[node.nodesetPrefix];
@@ -265,6 +289,10 @@ private:
         not_null<const Expression*> connection;
         not_null<const Scope*> scope;
         size_t instancePrefix;
+
+        // Whether the port connects the whole upper net, not a select of it or
+        // one operand of a concatenation.
+        bool wholeNet;
     };
 
     using Segments = flat_hash_map<const Symbol*, size_t>;
@@ -276,6 +304,13 @@ private:
     std::vector<Port> ports;
     std::vector<OutOfContext> outOfContext;
     std::vector<std::string> prefixes;
+
+    enum class Reach : uint8_t { Unknown, Yes, No };
+    std::vector<Reach> reaches;
+
+    // The level of each prefix in the module hierarchy, counting instances but
+    // not generate blocks; a top-level module is at level 1 [3.6.3.2].
+    std::vector<size_t> levels;
     DefaultDisciplineScanner defaults;
     flat_hash_map<const InstanceBodySymbol*, DigitalUses> digitalUses;
     std::vector<const ConnectInsertionRule*> insertionRules;
@@ -339,8 +374,9 @@ private:
         return nodes.size() - 1;
     }
 
-    size_t addPrefix(size_t parent, std::string_view name) {
+    size_t addPrefix(size_t parent, std::string_view name, bool isInstance) {
         prefixes.push_back(fmt::format("{}.{}", prefixes[parent], name));
+        levels.push_back(levels[parent] + (isInstance ? 1 : 0));
         return prefixes.size() - 1;
     }
 
@@ -366,10 +402,16 @@ private:
 
                 // A net, a select of one, or each net of a concatenation: a
                 // discipline belongs to a whole net [3.6], so a select joins the
-                // net's segment.
+                // net's segment. An output or inout port binds its connection as
+                // the target of an assignment.
                 SmallVector<std::pair<size_t, const Expression*>> uppers;
                 auto findUppers = [&](auto& self, const Expression& e) -> void {
                     auto& unwrapped = e.unwrapImplicitConversions();
+                    if (auto assign = unwrapped.as_if<AssignmentExpression>();
+                        assign && assign->isLValueArg()) {
+                        self(self, assign->left());
+                        return;
+                    }
                     if (auto concat = unwrapped.as_if<ConcatenationExpression>()) {
                         for (auto operand : concat->operands())
                             self(self, *operand);
@@ -394,10 +436,14 @@ private:
                     lower->second = addNode(*lowerSymbol, *child, childPrefix);
 
                 for (auto [upper, part] : uppers) {
+                    auto& direct = part->unwrapImplicitConversions();
+                    const bool wholeNet = uppers.size() == 1 &&
+                                          (direct.kind == ExpressionKind::NamedValue ||
+                                           direct.kind == ExpressionKind::HierarchicalValue);
                     nodes[upper].children.push_back(ports.size());
                     nodes[lower->second].hasParent = true;
-                    ports.push_back(
-                        {upper, lower->second, port, part, child->getParentScope(), childPrefix});
+                    ports.push_back({upper, lower->second, port, part, child->getParentScope(),
+                                     childPrefix, wholeNet});
                 }
             }
         }
@@ -419,7 +465,7 @@ private:
                     break;
                 case SymbolKind::Instance: {
                     auto& child = member.as<InstanceSymbol>();
-                    children.emplace_back(&child, addPrefix(prefix, instanceName(child)));
+                    children.emplace_back(&child, addPrefix(prefix, instanceName(child), true));
                     break;
                 }
                 case SymbolKind::InstanceArray:
@@ -442,7 +488,8 @@ private:
     void collectBlock(const GenerateBlockSymbol& block, const InstanceSymbol& instance,
                       size_t prefix, Segments& local, Children& children) {
         if (!block.isUninstantiated) {
-            collect(block, instance, addPrefix(prefix, block.getExternalName()), local, children);
+            collect(block, instance, addPrefix(prefix, block.getExternalName(), false), local,
+                    children);
         }
     }
 
@@ -546,13 +593,20 @@ private:
     // continuous or discrete: discrete disciplines meeting on a signal are resolved
     // too, by resolveto statements [7.7.2]. Signals of SystemVerilog code, which
     // declare no disciplines, are not resolved.
-    bool reachesDeclaredDiscipline(size_t index) const {
-        auto& node = nodes[index];
-        if (node.source == DisciplineSource::Declared)
-            return true;
-        return std::ranges::any_of(node.children, [&](size_t port) {
-            return reachesDeclaredDiscipline(ports[port].lower);
-        });
+    // Memoized: concatenations let several ports share a segment below them.
+    bool reachesDeclaredDiscipline(size_t index) {
+        if (reaches[index] == Reach::Unknown) {
+            auto& node = nodes[index];
+            reaches[index] = node.source == DisciplineSource::Declared ||
+                                     std::ranges::any_of(node.children,
+                                                         [&](size_t port) {
+                                                             return reachesDeclaredDiscipline(
+                                                                 ports[port].lower);
+                                                         })
+                                 ? Reach::Yes
+                                 : Reach::No;
+        }
+        return reaches[index] == Reach::Yes;
     }
 
     bool isUsedDigitally(const Node& node) {
@@ -673,7 +727,9 @@ private:
 
     // The connect statement whose connect module bridges a mixed port [7.8.1].
     // Data flows into the instance through an input port and out through an
-    // output port; an inout port needs a bidirectional module.
+    // output port; an inout port needs a bidirectional module, which can also
+    // bridge a port of either other direction [7.6 Example 3] when no module of
+    // that direction matches.
     const ConnectInsertionRule* selectConnectModule(const Port& port, const NetSegment& upper,
                                                     const NetSegment& lower) {
         using enum ArgumentDirection;
@@ -694,49 +750,53 @@ private:
         // two segments [7.6], as when one connect module bridges ddiscrete_1v2 and
         // another statement of it ddiscrete_1v8 [7.8.6]; failing that, compatible
         // ones. The port shall match one and only one statement [7.8.4].
-        for (bool exact : {true, false}) {
-            auto matches = [exact](const DisciplineSymbol& rule, const DisciplineSymbol& net) {
-                return exact ? isSameDiscipline(rule, net) : rule.isCompatibleWith(net);
-            };
+        SmallVector<ArgumentDirection, 2> directions{wanted};
+        if (wanted != InOut)
+            directions.push_back(InOut);
+        for (auto moduleDirection : directions) {
+            for (bool exact : {true, false}) {
+                auto matches = [exact](const DisciplineSymbol& rule, const DisciplineSymbol& net) {
+                    return exact ? isSameDiscipline(rule, net) : rule.isCompatibleWith(net);
+                };
 
-            SmallVector<const ConnectInsertionRule*> candidates;
-            for (auto rule : insertionRules) {
-                if (rule->module && rule->continuousPort->direction == wanted &&
-                    matches(*rule->continuousPort->discipline, *continuous.discipline) &&
-                    matches(*rule->discretePort->discipline, *discrete.discipline)) {
-                    candidates.push_back(rule);
+                SmallVector<const ConnectInsertionRule*> candidates;
+                for (auto rule : insertionRules) {
+                    if (rule->module && rule->continuousPort->direction == moduleDirection &&
+                        matches(*rule->continuousPort->discipline, *continuous.discipline) &&
+                        matches(*rule->discretePort->discipline, *discrete.discipline)) {
+                        candidates.push_back(rule);
+                    }
                 }
-            }
 
-            // VCS also matches the wreal type of the port against the signal's
-            // (VCS UG Ch. 33: "the discipline of the wreal net or port should
-            // also match along with the wreal type").
-            if (compilation.hasSynopsysAmsCompat() && candidates.size() > 1) {
-                auto net = discrete.symbol->as_if<NetSymbol>();
-                const bool wreal = net && isWreal(*net);
-                SmallVector<const ConnectInsertionRule*> sameType;
+                // VCS also matches the wreal type of the port against the signal's,
+                // besides the discipline (VCS UG Ch. 33).
+                if (compilation.hasSynopsysAmsCompat() && candidates.size() > 1) {
+                    auto net = discrete.symbol->as_if<NetSymbol>();
+                    const bool wreal = net && isWreal(*net);
+                    SmallVector<const ConnectInsertionRule*> sameType;
+                    for (auto rule : candidates) {
+                        if (rule->discretePort->wreal == wreal)
+                            sameType.push_back(rule);
+                    }
+                    if (!sameType.empty())
+                        candidates = std::move(sameType);
+                }
+
+                const ConnectInsertionRule* selected = nullptr;
                 for (auto rule : candidates) {
-                    if (rule->discretePort->wreal == wreal)
-                        sameType.push_back(rule);
-                }
-                if (!sameType.empty())
-                    candidates = std::move(sameType);
-            }
+                    if (!selected) {
+                        selected = rule;
+                        continue;
+                    }
 
-            const ConnectInsertionRule* selected = nullptr;
-            for (auto rule : candidates) {
-                if (!selected) {
-                    selected = rule;
-                    continue;
+                    port.scope->addDiag(diag::AmbiguousConnectModule, port.connection->sourceRange)
+                        << port.port->name << selected->module->name << rule->module->name;
+                    break;
                 }
 
-                port.scope->addDiag(diag::AmbiguousConnectModule, port.connection->sourceRange)
-                    << port.port->name << selected->module->name << rule->module->name;
-                break;
+                if (selected)
+                    return selected;
             }
-
-            if (selected)
-                return selected;
         }
 
         // It is an error to connect different domains without a connect statement
@@ -748,35 +808,83 @@ private:
         return nullptr;
     }
 
-    // The top-down pass of the detailed algorithm [F.2.2 step 5]: below a
-    // continuous segment, a segment that no declaration made discrete and that
-    // digital code doesn't use is continuous too, with its parent's discipline
-    // (5a). A segment still without a discipline takes its parent's, if their
-    // domains match, or else the default discipline (5b).
-    void resolveDown(size_t index) {
-        auto& parent = nodes[index];
-        for (auto port : parent.children) {
-            auto& child = nodes[ports[port].lower];
-            const bool undecided = child.source != DisciplineSource::Declared &&
-                                   (!child.discipline ||
-                                    child.domain == DisciplineDomain::Discrete);
-            if (undecided && parent.domain == DisciplineDomain::Continuous &&
-                !isUsedDigitally(child)) {
-                child.domain = DisciplineDomain::Continuous;
-                child.discipline = parent.discipline;
-                child.source = parent.discipline ? DisciplineSource::Resolved
-                                                 : DisciplineSource::Unknown;
+    // The top-down pass of the detailed algorithm [F.2.2 step 5]. Segments go in
+    // an order where each comes after all its parents, which a concatenation can
+    // make several. Below a continuous parent, a segment that no declaration made
+    // discrete and that digital code doesn't use is continuous too (5a). A
+    // segment still without a discipline takes the disciplines of its parents of
+    // its domain, resolved like those of children (5b), or else the default.
+    void resolveDown() {
+        std::vector<SmallVector<size_t, 2>> parents(nodes.size());
+        std::vector<size_t> pending(nodes.size(), 0);
+        for (auto& port : ports) {
+            if (nodes[port.upper].resolved && nodes[port.lower].resolved) {
+                parents[port.lower].push_back(port.upper);
+                pending[port.lower]++;
             }
-            if (undecided && !child.discipline) {
-                if (parent.discipline && parent.domain == child.domain) {
-                    child.discipline = parent.discipline;
-                    child.source = DisciplineSource::Resolved;
-                }
-                else {
-                    applyDefault(child);
+        }
+
+        std::vector<size_t> order;
+        for (size_t i = 0; i < nodes.size(); i++) {
+            if (nodes[i].resolved && pending[i] == 0)
+                order.push_back(i);
+        }
+        for (size_t next = 0; next < order.size(); next++) {
+            for (auto port : nodes[order[next]].children) {
+                auto lower = ports[port].lower;
+                if (nodes[lower].resolved && --pending[lower] == 0)
+                    order.push_back(lower);
+            }
+        }
+
+        for (auto index : order) {
+            if (parents[index].empty())
+                continue;
+
+            auto& node = nodes[index];
+            const bool undecided = node.source != DisciplineSource::Declared &&
+                                   (!node.discipline || node.domain == DisciplineDomain::Discrete);
+            if (!undecided)
+                continue;
+
+            const bool continuousParent = std::ranges::any_of(parents[index], [&](size_t p) {
+                return nodes[p].domain == DisciplineDomain::Continuous;
+            });
+            if (continuousParent && !isUsedDigitally(node)) {
+                node.domain = DisciplineDomain::Continuous;
+                node.discipline = nullptr;
+            }
+            if (node.discipline)
+                continue;
+
+            SmallVector<const DisciplineSymbol*> candidates;
+            for (auto p : parents[index]) {
+                auto& parent = nodes[p];
+                if (parent.discipline && parent.domain == node.domain &&
+                    std::ranges::none_of(candidates, [&](auto d) {
+                        return isSameDiscipline(*d, *parent.discipline);
+                    })) {
+                    candidates.push_back(parent.discipline);
                 }
             }
-            resolveDown(ports[port].lower);
+
+            if (candidates.size() > 1) {
+                if (auto rule = findResolution(node, candidates); rule && rule->result) {
+                    node.discipline = rule->result;
+                    node.source = DisciplineSource::Resolved;
+                    continue;
+                }
+            }
+            if (!candidates.empty()) {
+                node.discipline = candidates[0];
+                node.source = DisciplineSource::Resolved;
+            }
+            else if (node.domain == DisciplineDomain::Continuous) {
+                node.source = DisciplineSource::Unknown;
+            }
+            else {
+                applyDefault(node);
+            }
         }
     }
 
@@ -834,8 +942,9 @@ private:
     // The nets that ports join in the continuous domain form one node, whose
     // nodeset comes from a hierarchical declaration before a net's own, and
     // from the highest such declaration. Conflicting values that remain are a
-    // race [3.6.3.2]. A bus may be joined through selects, so only scalar
-    // nodesets are compared.
+    // race [3.6.3.2]. Only ports that connect a whole net join nodes here, since
+    // a select or a concatenation joins parts of nets; and since buses are joined
+    // bit by bit, only scalar nodesets are compared.
     void checkNodesetRaces() {
         auto isContinuous = [&](size_t i) {
             return nodes[i].resolved && nodes[i].domain == DisciplineDomain::Continuous;
@@ -844,7 +953,7 @@ private:
         std::vector<size_t> parents(nodes.size());
         std::iota(parents.begin(), parents.end(), size_t(0));
         for (auto& port : ports) {
-            if (isContinuous(port.upper) && isContinuous(port.lower))
+            if (port.wholeNet && isContinuous(port.upper) && isContinuous(port.lower))
                 parents[findNode(parents, port.lower)] = findNode(parents, port.upper);
         }
 
@@ -861,7 +970,7 @@ private:
             auto rank = [&](size_t i) {
                 auto& node = nodes[i];
                 if (node.hierarchicalNodeset)
-                    return std::pair{0, depth(node.nodesetPrefix)};
+                    return std::pair{0, levels[node.nodesetPrefix]};
                 return std::pair{1, size_t(0)};
             };
             auto best = rank(*std::ranges::min_element(members, {}, rank));
@@ -884,10 +993,6 @@ private:
                 }
             }
         }
-    }
-
-    size_t depth(size_t prefix) const {
-        return size_t(std::ranges::count(prefixes[prefix], '.')) + 1;
     }
 
     std::string pathOf(const Node& node) const {
@@ -937,8 +1042,11 @@ DisciplineResolution::DisciplineResolution(Compilation& compilation, ResolutionM
     Resolver(compilation, mode).run(segments, insertions);
 
     // Built last: the views point into the segments' own path strings.
-    for (size_t i = 0; i < segments.size(); i++)
+    for (size_t i = 0; i < segments.size(); i++) {
         pathIndex.emplace(segments[i].path, i);
+        if (segments[i].domain == DisciplineDomain::Continuous)
+            continuousSymbols.insert(segments[i].symbol);
+    }
 }
 
 const NetSegment* DisciplineResolution::findSegment(std::string_view path) const {
@@ -948,9 +1056,17 @@ const NetSegment* DisciplineResolution::findSegment(std::string_view path) const
 
 namespace {
 
+// JSON has no infinity or NaN, so those are written as strings.
 void writeNodeset(JsonWriter& writer, const ConstantValue& value) {
-    if (value.isReal())
-        writer.writeValue(double(value.real()));
+    if (value.isReal()) {
+        auto number = double(value.real());
+        if (std::isnan(number))
+            writer.writeValue("nan"sv);
+        else if (std::isinf(number))
+            writer.writeValue(number > 0 ? "inf"sv : "-inf"sv);
+        else
+            writer.writeValue(number);
+    }
     else if (value.isInteger())
         writer.writeValue(value.integer().as<int64_t>().value_or(0));
     else
@@ -976,9 +1092,14 @@ void serializeResolution(Compilation& compilation, JsonWriter& writer) {
     writer.writeProperty("resolution");
     writer.writeValue(toString(resolution.getMode()));
 
+    // A purely discrete signal needs no connect module, and a large digital
+    // design has many, so only mixed signals are written.
     writer.writeProperty("segments");
     writer.startArray();
     for (auto& segment : segments) {
+        if (!segment.continuousSignal)
+            continue;
+
         writer.startObject();
         writer.writeProperty("path");
         writer.writeValue(segment.path);
@@ -1034,10 +1155,9 @@ void serializeResolution(Compilation& compilation, JsonWriter& writer) {
         if (rule) {
             writer.writeProperty("connectRules");
             writer.writeValue(rulesName(*rule));
-            if (auto mode = rule->syntax->mode.valueText(); !mode.empty()) {
-                writer.writeProperty("mode");
-                writer.writeValue(mode);
-            }
+            auto mode = rule->syntax->mode.valueText();
+            writer.writeProperty("mode");
+            writer.writeValue(mode.empty() ? "merged"sv : mode);
         }
         writer.writeProperty("simulatorDefault");
         writer.writeValue(insertion.simulatorDefault);

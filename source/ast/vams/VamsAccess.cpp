@@ -144,6 +144,7 @@ struct AccessTarget {
 
         disciplines[0] = net->discipline;
         auto& comp = context.getCompilation();
+        comp.noteReference(*net);
         const Symbol& operand = port ? static_cast<const Symbol&>(*port) : *portAlias;
         operands.push_back(comp.emplace<ArbitrarySymbolExpression>(
             *context.scope, operand, comp.getVoidType(), nullptr, syntax.sourceRange()));

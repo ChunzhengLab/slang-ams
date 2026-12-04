@@ -292,6 +292,9 @@ void Compilation::addSyntaxTree(std::shared_ptr<SyntaxTree> tree) {
     if (tree->getMetadata().hasVamsSource)
         getVamsState().noteVamsSource();
     for (auto& [n, meta] : tree->getMetadata().nodeMeta) {
+        if (meta.vamsSource)
+            getVamsState().noteVamsElement(*n);
+
         SyntaxMetadata result;
         result.tree = tree.get();
         result.defaultNetType = &getNetType(meta.defaultNetType);

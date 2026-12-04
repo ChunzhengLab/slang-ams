@@ -36,6 +36,7 @@
 #include "slang/ast/vams/VamsSymbols.h"
 #include "slang/diagnostics/LookupDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
+#include "slang/parsing/LexerFacts.h"
 #include "slang/syntax/AllSyntax.h"
 #include "slang/syntax/SyntaxTree.h"
 #include "slang/text/SourceManager.h"
@@ -422,15 +423,27 @@ bool isLeafStatement(SyntaxKind kind) {
 }
 
 bool isInVamsSource(const Scope& scope) {
-    // An analog function's members are made before the function joins its module.
-    if (auto syntax = scope.asSymbol().getSyntax(); syntax && isAnalogFunction(*syntax))
-        return true;
-
-    auto body = scope.getContainingInstance();
-    if (!body)
+    auto state = scope.getCompilation().getVamsStateIfPresent();
+    if (!state || !state->hasVamsSource())
         return false;
-    auto tree = body->getDefinition().syntaxTree;
-    return tree && tree->getMetadata().hasVamsSource;
+
+    // The syntax tells, also for blocks and functions whose members are made
+    // before they join their module. Paramsets and analog functions exist only
+    // in Verilog-AMS; a file can mix modules of both languages.
+    if (scope.asSymbol().kind == SymbolKind::Paramset)
+        return true;
+    for (auto syntax = scope.asSymbol().getSyntax(); syntax; syntax = syntax->parent) {
+        if (syntax->kind == SyntaxKind::ParamSetDeclaration || isAnalogFunction(*syntax))
+            return true;
+        if (ModuleDeclarationSyntax::isKind(syntax->kind))
+            return state->isVamsElement(syntax->as<ModuleDeclarationSyntax>());
+    }
+
+    if (auto body = scope.getContainingInstance()) {
+        if (auto syntax = body->getDefinition().getSyntax())
+            return state->isVamsElement(syntax->as<ModuleDeclarationSyntax>());
+    }
+    return false;
 }
 
 void checkContinuousAssignment(const Expression& expression, const ASTContext& context) {
@@ -452,6 +465,35 @@ void checkContinuousAssignment(const Expression& expression, const ASTContext& c
     check(check, assignment->left());
 }
 
+namespace {
+
+// Whether an expression that doesn't evaluate is still a constant one because
+// it reads system parameters such as $mfactor, which are parameters whose
+// values come from the instance [6.3.6], and no variables or nets.
+bool readsOnlySystemParameters(const Expression& expr) {
+    bool systemParameter = false;
+    bool signal = false;
+    expr.visit(makeVisitor(
+        [&](auto& visitor, const CallExpression& call) {
+            if (call.isSystemCall() &&
+                LexerFacts::isVamsSystemParameter(call.getSubroutineName())) {
+                systemParameter = true;
+            }
+            else {
+                visitor.visitDefault(call);
+            }
+        },
+        [&](auto&, const NamedValueExpression& value) {
+            auto kind = value.symbol.kind;
+            signal |= kind != SymbolKind::Parameter && kind != SymbolKind::EnumValue &&
+                      kind != SymbolKind::Specparam;
+        },
+        [&](auto&, const HierarchicalValueExpression&) { signal = true; }));
+    return systemParameter && !signal;
+}
+
+} // namespace
+
 void checkVariableInitializer(const Symbol& symbol, const Expression& initializer,
                               const ASTContext& context) {
     if (symbol.kind != SymbolKind::Variable || initializer.bad() ||
@@ -461,7 +503,7 @@ void checkVariableInitializer(const Symbol& symbol, const Expression& initialize
 
     ASTContext constContext = context;
     constContext.flags |= ASTFlags::NonProcedural;
-    if (!constContext.tryEval(initializer)) {
+    if (!constContext.tryEval(initializer) && !readsOnlySystemParameters(initializer)) {
         context.addDiag(diag::VamsNonConstantInitializer, initializer.sourceRange) << symbol.name;
     }
 }
@@ -520,45 +562,90 @@ ConstantValue checkNodeset(const Scope& scope, const NetSymbol& net,
         return {};
     }
 
+    auto& comp = scope.getCompilation();
     ASTContext context(scope, LookupLocation::max);
-    auto check = [&](const ExpressionSyntax& value) -> ConstantValue {
-        auto& expr = Expression::bindRValue(scope.getCompilation().getRealType(), value,
-                                            value.sourceRange(), context);
+    auto check = [&](const Type& type, const ExpressionSyntax& value) -> ConstantValue {
+        auto& expr = Expression::bindRValue(type, value, value.sourceRange(), context);
         if (expr.bad())
             return {};
         return context.eval(expr);
     };
 
+    // A scalar takes a real, and a bus an array of them, one per bit; any form
+    // of such an array will do, like '{4{1.5}} or an array parameter.
+    auto& type = net.getType();
+    if (!type.isIntegral() || type.getBitWidth() <= 1)
+        return check(comp.getRealType(), nodeset);
+
+    // A simple pattern can leave elements null, which the array type can't, and
+    // may give fewer values than bits.
     auto pattern = nodeset.as_if<AssignmentPatternExpressionSyntax>();
     auto elements = pattern ? pattern->pattern->as_if<SimpleAssignmentPatternSyntax>() : nullptr;
-    if (!elements)
-        return check(nodeset);
+    if (!elements) {
+        auto width = int32_t(type.getBitWidth());
+        auto& array = FixedSizeUnpackedArrayType::fromDim(comp, context, comp.getRealType(),
+                                                          {0, width - 1}, nodeset.sourceRange());
+        return check(array, nodeset);
+    }
 
-    auto& type = net.getType();
-    if (type.isIntegral() && elements->items.size() > type.getBitWidth()) {
+    if (elements->items.size() > type.getBitWidth()) {
         scope.addDiag(diag::NodesetTooManyValues, nodeset.sourceRange())
             << net.name << elements->items.size() << type.getBitWidth();
     }
 
     std::vector<ConstantValue> values;
     for (auto element : elements->items)
-        values.push_back(isNullPatternElement(*element) ? ConstantValue() : check(*element));
+        values.push_back(isNullPatternElement(*element) ? ConstantValue()
+                                                        : check(comp.getRealType(), *element));
     return values;
 }
+
+namespace {
+
+const ModuleDeclarationSyntax* findModuleSyntax(const SyntaxNode* node) {
+    while (node && node->kind != SyntaxKind::ModuleDeclaration)
+        node = node->parent;
+    return node ? &node->as<ModuleDeclarationSyntax>() : nullptr;
+}
+
+const ExpressionSyntax* findInitializer(const DataDeclarationSyntax& declaration,
+                                        std::string_view name) {
+    for (auto declarator : declaration.declarators) {
+        if (declarator->name.valueText() == name && declarator->initializer)
+            return declarator->initializer->expr;
+    }
+    return nullptr;
+}
+
+} // namespace
 
 const ExpressionSyntax* findNodeset(const NetSymbol& net) {
     // The initializer of a net discipline declaration is the net's nodeset, an
     // initial guess for the analog solver rather than a driver [3.6.3.2].
-    auto typeSyntax = net.getDeclaredType()->getTypeSyntax();
-    auto declaration = typeSyntax && typeSyntax->parent
-                           ? typeSyntax->parent->as_if<DataDeclarationSyntax>()
-                           : nullptr;
-    if (!declaration || !net.discipline)
+    if (!net.discipline)
         return nullptr;
 
-    for (auto declarator : declaration->declarators) {
-        if (declarator->name.valueText() == net.name && declarator->initializer)
-            return declarator->initializer->expr;
+    auto typeSyntax = net.getDeclaredType()->getTypeSyntax();
+    if (auto declaration = typeSyntax && typeSyntax->parent
+                               ? typeSyntax->parent->as_if<DataDeclarationSyntax>()
+                               : nullptr) {
+        return findInitializer(*declaration, net.name);
+    }
+
+    // A port declared with a net type, like `inout wire p;`, takes its
+    // discipline from a separate declaration such as `electrical p = 1.5;`.
+    if (!net.getFirstPortBackref())
+        return nullptr;
+    auto module = findModuleSyntax(net.getSyntax());
+    if (!module)
+        return nullptr;
+    for (auto member : module->members) {
+        auto data = member->as_if<DataDeclarationSyntax>();
+        auto named = data ? data->type->as_if<NamedTypeSyntax>() : nullptr;
+        if (named && named->name->getFirstToken().valueText() == net.discipline->name) {
+            if (auto initializer = findInitializer(*data, net.name))
+                return initializer;
+        }
     }
     return nullptr;
 }
@@ -650,12 +737,6 @@ bool addDisciplineNets(const Scope& scope, const DataDeclarationSyntax& syntax,
 }
 
 namespace {
-
-const ModuleDeclarationSyntax* findModuleSyntax(const SyntaxNode* node) {
-    while (node && node->kind != SyntaxKind::ModuleDeclaration)
-        node = node->parent;
-    return node ? &node->as<ModuleDeclarationSyntax>() : nullptr;
-}
 
 // The non-ANSI port declaration of the given name in the given module, if any.
 const PortDeclarationSyntax* findPortDeclaration(const ModuleDeclarationSyntax& module,

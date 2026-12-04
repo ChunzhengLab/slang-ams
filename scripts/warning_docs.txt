@@ -2460,13 +2460,16 @@ endmodule
 ```
 
 -Wvams-floating-node
-Issued for a continuous net that the code of its module refers to, but whose
-potential nothing determines: no contribution reaches a branch it terminates, it is
-not a port, and no instance port is connected to it. The analog solver has no
-equation for such a node. Nets not referenced at all are left to -Wunused-net. The
-check needs every use of a net, so it skips modules with errors, and the whole
-design when an error lies outside any module. A hierarchical contribution from a
-module with errors may have been lost, so a net it reaches can be reported.
+Issued for a continuous net that is a terminal of some branch, but whose potential
+nothing determines: no contribution goes to a branch it terminates (the equation of
+an indirect contribution only probes its branches), no flow probe makes such a branch
+a short, it is not a port, no instance port is connected to it, and it is not an
+alias of a node that is determined. The analog solver has no equation for such a
+node. A hierarchical contribution determines the net only in the instance it names.
+Nets not referenced at all are left to -Wunused-net. The check needs every use of a
+net, so it skips modules with errors, and the whole design when an error lies outside
+any module. A hierarchical contribution from a module with errors may have been lost,
+so a net it reaches can be reported.
 ```
 module m(p);
     inout p;
@@ -2477,7 +2480,8 @@ endmodule
 
 -Wvams-self-branch
 Issued for a branch whose two terminals are the same net, or the same element of a
-bus, so that its potential is always zero. It is usually a typo for another net.
+bus (also through constant indices like a[0] and a[P] with P = 0), so that its
+potential is always zero. It is usually a typo for another net.
 ```
 module m(p, n);
     inout p, n;
@@ -2487,8 +2491,9 @@ endmodule
 ```
 
 -Wvams-unused-branch
-Issued for a named branch that no access function reaches. Like
--Wvams-floating-node, it skips modules with errors.
+Issued for a named branch that no access function reaches, unless it has an
+unused or maybe_unused attribute. Like -Wvams-floating-node, it skips modules with
+errors.
 ```
 module m(p, n);
     inout p, n;
@@ -2501,8 +2506,9 @@ endmodule
 -Wvams-nodeset-race
 Issued when the nets that ports join into one node carry different nodeset values,
 none of which takes precedence: a hierarchical declaration wins over a net's own,
-and the highest one over the others, but values that tie are a race whose winner
-the LRM leaves unspecified. Only scalar nodesets are compared.
+and the one in the highest instance over the others, but values that tie are a race
+whose winner the LRM leaves unspecified. Only ports that connect whole nets join
+them, and only scalar nodesets are compared.
 ```
 module leaf(p);
     inout p;

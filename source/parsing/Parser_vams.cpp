@@ -442,7 +442,10 @@ ParamSetDeclarationSyntax& Parser::parseParamSetDeclaration(AttrList attributes)
     bool recovering = false;
     while (!peek(TokenKind::EndParamSetKeyword) && !isDescriptionStart(peek().kind)) {
         SyntaxNode* item = nullptr;
-        if (peek(TokenKind::AliasParamKeyword) || isVariableDeclaration()) {
+        uint32_t index = 0;
+        const bool aliasParam = scanAttributes(index) &&
+                                peek(index).kind == TokenKind::AliasParamKeyword;
+        if (aliasParam || isVariableDeclaration()) {
             bool anyLocalModules = false;
             item = parseMember(SyntaxKind::ParamSetDeclaration, anyLocalModules);
         }

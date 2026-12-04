@@ -754,18 +754,40 @@ void diagnose(const ParamsetSymbol& symbol) {
     if (symbol.declaration)
         return;
 
-    // A paramset has at least one declaration and at least one statement
-    // [A.1.9 paramset_declaration].
+    // A paramset has at least one declaration and at least one statement, in
+    // that order. It declares parameters, which have defaults, aliasparams, and
+    // integer and real variables [A.1.9 paramset_declaration].
     bool hasDeclaration = false, hasStatement = false;
     for (auto item : getDeclaration(symbol).items) {
-        if (StatementSyntax::isKind(item->kind))
-            hasStatement = true;
-        else
-            hasDeclaration = true;
+        if (StatementSyntax::isKind(item->kind)) {
+            hasStatement |= item->kind != SyntaxKind::EmptyStatement;
+            continue;
+        }
 
-        if (auto param = item->as_if<ParameterDeclarationStatementSyntax>();
-            param && !isValueParameter(*param)) {
-            symbol.addDiag(diag::InvalidParamsetDeclaration, param->sourceRange());
+        hasDeclaration = true;
+        if (hasStatement)
+            symbol.addDiag(diag::ParamsetDeclarationAfterStatement, item->sourceRange());
+
+        if (auto param = item->as_if<ParameterDeclarationStatementSyntax>()) {
+            if (!isValueParameter(*param)) {
+                symbol.addDiag(diag::InvalidParamsetDeclaration, param->sourceRange());
+            }
+            else if (auto& decl = param->parameter->as<ParameterDeclarationSyntax>();
+                     decl.keyword.kind == TokenKind::ParameterKeyword) {
+                for (auto declarator : decl.declarators) {
+                    if (!declarator->initializer)
+                        symbol.addDiag(diag::VamsParameterNoDefault, declarator->name.range());
+                }
+            }
+        }
+        else if (auto data = item->as_if<DataDeclarationSyntax>()) {
+            if (data->type->kind != SyntaxKind::IntegerType &&
+                data->type->kind != SyntaxKind::RealType) {
+                symbol.addDiag(diag::InvalidParamsetDeclaration, data->type->sourceRange());
+            }
+        }
+        else if (!isParameterAlias(item->kind)) {
+            symbol.addDiag(diag::InvalidParamsetDeclaration, item->sourceRange());
         }
     }
     // Real code writes a paramset without declarations, even an empty one that
@@ -1027,6 +1049,9 @@ void finalizeParamset(const InstanceBodySymbol& module) {
         scope->systemParameters = systemParameters.copy(comp);
 
         for (auto& variable : scope->membersOfType<VariableSymbol>()) {
+            // Nothing else binds the initializer, which must be constant like
+            // that of a module's variable [A.2.1.3].
+            variable.getInitializer();
             if (isOutput(variable))
                 outputs.insert_or_assign(variable.name, ParamsetSymbol::Output{&variable});
             else

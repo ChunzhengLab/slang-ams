@@ -1421,7 +1421,8 @@ error IncompatiblePortDisciplines "port '{}' connects incompatible disciplines '
 error IncompatibleSignalDisciplines "'{}' connects incompatible disciplines '{}' and '{}' through ports"
 error UnresolvedMixedSignal "the discipline of {} segment '{}' cannot be resolved, but the port connects it to the other domain"
 
-error InvalidParamsetDeclaration "paramsets can only declare value parameters"
+error InvalidParamsetDeclaration "paramsets can only declare value parameters, aliasparams, and integer and real variables"
+error ParamsetDeclarationAfterStatement "paramset declarations must come before its statements"
 error VamsNonConstantInitializer "the initializer of variable '{}' must be a constant expression in Verilog-AMS"
 error VamsParameterNoDefault "a Verilog-AMS parameter needs a default value"
 error ParamsetWithoutStatement "paramset '{}' declares parameters but assigns nothing"

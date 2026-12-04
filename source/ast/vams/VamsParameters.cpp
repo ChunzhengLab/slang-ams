@@ -296,15 +296,8 @@ bool checkParameterStringConversion(const Symbol& symbol, const Expression& init
         return true;
 
     auto& scope = *symbol.getParentScope();
-    auto body = scope.getContainingInstance();
-    if (body) {
-        auto tree = body->getDefinition().syntaxTree;
-        if (!tree || !tree->getMetadata().hasVamsSource)
-            return true;
-    }
-    else if (scope.asSymbol().kind != SymbolKind::Paramset) {
+    if (!isInVamsSource(scope))
         return true;
-    }
 
     auto& original = initializer.unwrapImplicitConversions();
     // An unresolved parameter may report itself as an implicit string to suppress

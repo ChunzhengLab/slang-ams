@@ -12,8 +12,11 @@
 #include "slang/ast/expressions/AssertionExpr.h"
 #include "slang/ast/expressions/CallExpression.h"
 #include "slang/ast/expressions/MiscExpressions.h"
+#include "slang/ast/expressions/OperatorExpressions.h"
+#include "slang/ast/expressions/SelectExpressions.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
+#include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/vams/VamsAccess.h"
 #include "slang/ast/vams/VamsCompilation.h"
@@ -26,9 +29,51 @@ namespace slang::ast::vams {
 
 namespace {
 
+// A net as seen from some code: the instance a hierarchical name reaches it
+// through, or nullptr for every instance of the body that declares it.
+using NetRef = std::pair<const InstanceSymbol*, const Symbol*>;
+
+// The base of a select of a net.
+const Expression& selectBase(const Expression& expr) {
+    auto e = &expr.unwrapImplicitConversions();
+    while (true) {
+        if (auto select = e->as_if<ElementSelectExpression>())
+            e = &select->value();
+        else if (auto range = e->as_if<RangeSelectExpression>())
+            e = &range->value();
+        else
+            return *e;
+    }
+}
+
+// The net that an expression names, possibly through a select, and the
+// instance its hierarchical name goes through.
+std::optional<NetRef> netRef(const Expression& expr) {
+    auto& base = selectBase(expr);
+    if (auto named = base.as_if<NamedValueExpression>())
+        return NetRef{nullptr, &named->symbol};
+
+    auto throughPath = [](const HierarchicalReference& ref, const Symbol& symbol) {
+        for (auto& element : std::views::reverse(ref.path)) {
+            if (auto instance = element.symbol->as_if<InstanceSymbol>())
+                return NetRef{instance, &symbol};
+        }
+        return NetRef{nullptr, &symbol};
+    };
+    if (auto hier = base.as_if<HierarchicalValueExpression>())
+        return throughPath(hier->ref, hier->symbol);
+
+    // As in the arguments of $analog_node_alias.
+    if (auto arbitrary = base.as_if<ArbitrarySymbolExpression>();
+        arbitrary && arbitrary->symbol->kind == SymbolKind::Net) {
+        return throughPath(arbitrary->hierRef, *arbitrary->symbol);
+    }
+    return std::nullopt;
+}
+
 // The nets that a branch access reaches: the terminals of a named branch, the
 // net inside a port branch, or the nets it names [5.4].
-void accessNets(const BranchAccessExpression& access, SmallVectorBase<const Symbol*>& nets) {
+void accessNets(const BranchAccessExpression& access, SmallVectorBase<NetRef>& nets) {
     if (access.operands.empty())
         return;
 
@@ -36,31 +81,87 @@ void accessNets(const BranchAccessExpression& access, SmallVectorBase<const Symb
         auto& symbol = *arbitrary->symbol;
         if (auto branch = symbol.as_if<BranchSymbol>()) {
             for (auto terminal : branch->getTerminals()) {
-                if (auto net = terminal->getSymbolReference())
-                    nets.push_back(net);
+                if (auto ref = netRef(*terminal))
+                    nets.push_back(*ref);
             }
         }
         else if (auto port = symbol.as_if<PortSymbol>()) {
             if (port->internalSymbol)
-                nets.push_back(port->internalSymbol);
-        }
-        else {
-            nets.push_back(&symbol);
+                nets.emplace_back(nullptr, port->internalSymbol);
         }
         return;
     }
 
     for (auto operand : access.operands) {
-        if (auto net = operand->getSymbolReference())
-            nets.push_back(net);
+        if (auto ref = netRef(*operand))
+            nets.push_back(*ref);
     }
+}
+
+// A branch terminal reduced to the net and the constant selects of it, so that
+// a[0] and a[P] with P = 0 compare equal.
+struct TerminalKey {
+    NetRef net;
+    SmallVector<ConstantValue, 2> selects;
+
+    bool operator==(const TerminalKey&) const = default;
+};
+
+std::optional<TerminalKey> terminalKey(const Expression& expr, const Scope& scope,
+                                       const InstanceSymbol* current) {
+    auto ref = netRef(expr);
+    if (!ref)
+        return std::nullopt;
+
+    // A hierarchical name through the instance the code is in names its own net.
+    if (ref->first == current)
+        ref->first = nullptr;
+
+    TerminalKey key{*ref, {}};
+    ASTContext context(scope, LookupLocation::max);
+    auto evaluate = [&](const Expression& e) {
+        auto value = context.tryEval(e);
+        key.selects.push_back(value);
+        return bool(value);
+    };
+
+    for (auto e = &expr.unwrapImplicitConversions();
+         e->kind != ExpressionKind::NamedValue && e->kind != ExpressionKind::HierarchicalValue;) {
+        if (auto select = e->as_if<ElementSelectExpression>()) {
+            if (!evaluate(select->selector()))
+                return std::nullopt;
+            e = &select->value();
+        }
+        else if (auto range = e->as_if<RangeSelectExpression>()) {
+            key.selects.emplace_back(SVInt(32, uint64_t(range->getSelectionKind()), false));
+            if (!evaluate(range->left()) || !evaluate(range->right()))
+                return std::nullopt;
+            e = &range->value();
+        }
+        else {
+            e = &e->unwrapImplicitConversions();
+        }
+    }
+    return key;
 }
 
 // Whether the two terminals of a branch are the same net, or the same part of
 // one, so that its potential is always zero.
-bool isSelfBranch(std::span<const Expression* const> terminals) {
-    return terminals.size() == 2 && terminals[0]->getSymbolReference() &&
-           terminals[0]->isEquivalentTo(*terminals[1]);
+bool isSelfBranch(std::span<const Expression* const> terminals, const Scope& scope,
+                  const InstanceSymbol* current) {
+    if (terminals.size() != 2 || !terminals[0]->getSymbolReference())
+        return false;
+    if (terminals[0]->isEquivalentTo(*terminals[1]))
+        return true;
+
+    auto first = terminalKey(*terminals[0], scope, current);
+    return first && first == terminalKey(*terminals[1], scope, current);
+}
+
+bool hasUnusedAttribute(const Compilation& compilation, const Symbol& symbol) {
+    return std::ranges::any_of(compilation.getAttributes(symbol), [](auto attr) {
+        return attr->name == "unused"sv || attr->name == "maybe_unused"sv;
+    });
 }
 
 class LintVisitor
@@ -68,91 +169,128 @@ class LintVisitor
                         VisitFlags::Statements | VisitFlags::Expressions | VisitFlags::Canonical> {
 public:
     // Nets whose potential something determines: a contribution to a branch
-    // they terminate, an indirect contribution's equation, a connection to a
-    // port of an instance, or an alias of another node.
-    flat_hash_set<const Symbol*> fed;
+    // they terminate, a flow probe of one, a connection to a port of an
+    // instance, or an alias of another node. Code in a body determines a net
+    // for every instance of it; a hierarchical name, only for the instance it
+    // goes through.
+    flat_hash_set<NetRef> fed;
 
-    // Continuous nets that are neither ports nor ground and that code refers to.
-    std::vector<const NetSymbol*> candidates;
+    // Pairs of nodes that $analog_node_alias or $analog_port_alias join [9.20].
+    std::vector<std::pair<NetRef, NetRef>> aliases;
+
+    // Continuous nets in the analog system, that is, terminals of branches,
+    // that are neither ports nor ground, by the body that declares them.
+    flat_hash_map<const InstanceBodySymbol*, std::vector<const NetSymbol*>> candidates;
+
+    // Every instance with its body, shared bodies included.
+    std::vector<std::pair<const InstanceSymbol*, const InstanceBodySymbol*>> instances;
 
     std::vector<const BranchSymbol*> branches;
     flat_hash_set<const Symbol*> accessedBranches;
 
     explicit LintVisitor(const Compilation& compilation) : compilation(compilation) {}
 
-    // The checks depend only on a body's own code, so a body shared by
-    // several instances is visited once.
+    // The checks of a body's own code are the same for every instance of it,
+    // so a shared body is visited once; the instances are all recorded.
     void handle(const InstanceSymbol& instance) {
-        noteConnections(instance);
+        noteConnections(instance.getPortConnections(), [](const PortConnection* connection) {
+            return connection->getExpression();
+        });
+        instance.visitExprs(*this);
+
         auto& body = instance.getCanonicalBody() ? *instance.getCanonicalBody() : instance.body;
-        if (visitedBodies.insert(&body).second)
-            body.visit(*this);
+        instances.emplace_back(&instance, &body);
+        if (!visitedBodies.insert(&body).second)
+            return;
+
+        auto savedScope = std::exchange(currentScope, &body);
+        auto savedInstance = std::exchange(currentInstance, &instance);
+        body.visit(*this);
+        currentScope = savedScope;
+        currentInstance = savedInstance;
     }
 
-    void handle(const PrimitiveInstanceSymbol& instance) { noteConnections(instance); }
+    void handle(const PrimitiveInstanceSymbol& instance) {
+        noteConnections(instance.getPortConnections(), [](const Expression* e) { return e; });
+        instance.visitExprs(*this);
+    }
+
+    // An instance of an unknown module, such as a SPICE subcircuit.
     void handle(const UninstantiatedDefSymbol& instance) {
-        // An instance of an unknown module, such as a SPICE subcircuit.
-        auto saved = std::exchange(inConnection, true);
+        auto expression = [](const AssertionExpr* connection) -> const Expression* {
+            auto simple = connection ? connection->as_if<SimpleAssertionExpr>() : nullptr;
+            return simple ? &simple->expr : nullptr;
+        };
+        noteConnections(instance.getPortConnections(), expression);
         for (auto connection : instance.getPortConnections()) {
-            if (auto simple = connection->as_if<SimpleAssertionExpr>())
-                simple->expr.visit(*this);
+            if (auto e = expression(connection))
+                e->visit(*this);
         }
-        inConnection = saved;
     }
 
     void handle(const GenerateBlockSymbol& block) {
-        if (!block.isUninstantiated)
-            visitDefault(block);
+        if (block.isUninstantiated)
+            return;
+        auto saved = std::exchange(currentScope, &block);
+        visitDefault(block);
+        currentScope = saved;
     }
 
-    void handle(const NetSymbol& net) {
-        auto [rvalue, lvalue] = net.getSyntax() ? compilation.isReferenced(*net.getSyntax())
-                                                : std::pair{false, false};
-        if (!net.name.empty() && !net.isImplicit && !net.isGround && !net.getFirstPortBackref() &&
-            (rvalue || lvalue) && getNetDomain(net) == DisciplineDomain::Continuous) {
-            candidates.push_back(&net);
-        }
-        visitDefault(net);
+    void handle(const SubroutineSymbol& subroutine) {
+        auto saved = std::exchange(currentScope, &subroutine);
+        visitDefault(subroutine);
+        currentScope = saved;
     }
 
     void handle(const BranchSymbol& branch) {
-        if (!branch.name.empty())
+        if (!branch.name.empty() && !hasUnusedAttribute(compilation, branch))
             branches.push_back(&branch);
-        if (isSelfBranch(branch.getTerminals())) {
+
+        auto terminals = branch.getTerminals();
+        for (auto terminal : terminals) {
+            if (auto ref = netRef(*terminal))
+                noteCandidate(ref->second);
+        }
+        if (isSelfBranch(terminals, *branch.getParentScope(), currentInstance)) {
             branch.getParentScope()->addDiag(diag::VamsSelfBranch, branch.location)
-                << branch.getTerminals()[0]->getSymbolReference()->name;
+                << terminals[0]->getSymbolReference()->name;
         }
         visitDefault(branch);
     }
 
-    // An indirect contribution such as `V(out) : V(in) == 0` solves for the
-    // nets of its equation too [5.6.2].
+    // A contribution determines the nets of its target branch, also an
+    // indirect one, whose equation only probes the branches in it [5.6.7].
     void handle(const ContributionStatement& contribution) {
-        SmallVector<const Symbol*> nets;
+        SmallVector<NetRef> nets;
         accessNets(contribution.target, nets);
         fed.insert(nets.begin(), nets.end());
 
+        auto saved = std::exchange(inTarget, &contribution.target);
         contribution.target.visit(*this);
-        auto saved = std::exchange(inEquation, contribution.equation != nullptr);
+        inTarget = saved;
         if (contribution.equation)
             contribution.equation->visit(*this);
         contribution.value.visit(*this);
-        inEquation = saved;
     }
 
     void handle(const BranchAccessExpression& access) {
-        if (inEquation) {
-            SmallVector<const Symbol*> nets;
-            accessNets(access, nets);
+        SmallVector<NetRef> nets;
+        accessNets(access, nets);
+        for (auto& [_, symbol] : nets)
+            noteCandidate(symbol);
+
+        // A flow probe makes its branch a short, so its potential is zero
+        // [5.4.2.1].
+        if (&access != inTarget && access.quantity == PotentialOrFlow::Flow)
             fed.insert(nets.begin(), nets.end());
-        }
 
         if (!access.operands.empty()) {
             if (auto arbitrary = access.operands[0]->as_if<ArbitrarySymbolExpression>();
                 arbitrary && arbitrary->symbol->kind == SymbolKind::Branch) {
                 accessedBranches.insert(arbitrary->symbol);
             }
-            else if (currentScope && isSelfBranch(access.operands)) {
+            else if (currentScope &&
+                     isSelfBranch(access.operands, *currentScope, currentInstance)) {
                 currentScope->addDiag(diag::VamsSelfBranch, access.sourceRange)
                     << access.operands[0]->getSymbolReference()->name;
             }
@@ -160,44 +298,56 @@ public:
         visitDefault(access);
     }
 
-    void handle(const ProceduralBlockSymbol& block) {
-        auto saved = std::exchange(currentScope, block.getParentScope());
-        visitDefault(block);
-        currentScope = saved;
-    }
-
-    // A net that $analog_node_alias or $analog_port_alias makes an alias of
-    // another node is that node [9.20].
     void handle(const CallExpression& call) {
-        auto name = call.getSubroutineName();
-        if (call.isSystemCall() && !call.arguments().empty() &&
-            (name == "$analog_node_alias" || name == "$analog_port_alias")) {
-            if (auto net = call.arguments()[0]->getSymbolReference())
-                fed.insert(net);
+        if (auto target = findAliasTarget(call); target.net) {
+            if (auto source = netRef(*call.arguments()[0]))
+                aliases.emplace_back(*source, NetRef{target.instance, target.net});
         }
         visitDefault(call);
     }
-
-    void handle(const NamedValueExpression& expr) { noteConnected(expr.symbol); }
-    void handle(const HierarchicalValueExpression& expr) { noteConnected(expr.symbol); }
 
 private:
     const Compilation& compilation;
     flat_hash_set<const InstanceBodySymbol*> visitedBodies;
     const Scope* currentScope = nullptr;
-    bool inConnection = false;
-    bool inEquation = false;
+    const InstanceSymbol* currentInstance = nullptr;
+    const BranchAccessExpression* inTarget = nullptr;
 
-    void noteConnected(const Symbol& symbol) {
-        if (inConnection)
-            fed.insert(&symbol);
+    void noteCandidate(const Symbol* symbol) {
+        auto net = symbol->as_if<NetSymbol>();
+        if (!net || net->name.empty() || net->isImplicit || net->isGround ||
+            net->getFirstPortBackref() || getNetDomain(*net) != DisciplineDomain::Continuous ||
+            !noted.insert(net).second) {
+            return;
+        }
+        if (auto body = net->getParentScope()->getContainingInstance())
+            candidates[body].push_back(net);
+    }
+    flat_hash_set<const NetSymbol*> noted;
+
+    // The nets a port connection joins to the port: a net, a select of one,
+    // each operand of a concatenation, or the target of an output port, but not
+    // the nets of an expression that only reads them.
+    void noteConnected(const Expression& expr) {
+        auto& e = expr.unwrapImplicitConversions();
+        if (auto assign = e.as_if<AssignmentExpression>(); assign && assign->isLValueArg()) {
+            noteConnected(assign->left());
+        }
+        else if (auto concat = e.as_if<ConcatenationExpression>()) {
+            for (auto operand : concat->operands())
+                noteConnected(*operand);
+        }
+        else if (auto ref = netRef(e)) {
+            fed.insert(*ref);
+        }
     }
 
-    template<typename T>
-    void noteConnections(const T& instance) {
-        auto saved = std::exchange(inConnection, true);
-        instance.visitExprs(*this);
-        inConnection = saved;
+    template<typename TConnections, typename TExpr>
+    void noteConnections(const TConnections& connections, TExpr&& getExpr) {
+        for (auto connection : connections) {
+            if (auto e = getExpr(connection))
+                noteConnected(*e);
+        }
     }
 };
 
@@ -258,11 +408,33 @@ void lintDesign(Compilation& compilation) {
     if (errors.unattributed)
         return;
 
+    // An alias is the node it names, so one side determining the node
+    // determines the other [9.20].
+    auto isFed = [&](const NetRef& ref) {
+        return visitor.fed.contains(ref) || visitor.fed.contains({nullptr, ref.second});
+    };
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (auto& [source, target] : visitor.aliases) {
+            if (isFed(source) != isFed(target)) {
+                visitor.fed.insert(source);
+                visitor.fed.insert(target);
+                changed = true;
+            }
+        }
+    }
+
     // A continuous net that nothing above reaches has no equation for its
     // potential, which the analog solver cannot determine.
-    for (auto net : visitor.candidates) {
-        if (!visitor.fed.contains(net) && errors.isClean(*net))
-            net->getParentScope()->addDiag(diag::VamsFloatingNode, net->location) << net->name;
+    flat_hash_set<const NetSymbol*> reported;
+    for (auto [instance, body] : visitor.instances) {
+        auto it = visitor.candidates.find(body);
+        if (it == visitor.candidates.end())
+            continue;
+        for (auto net : it->second) {
+            if (!isFed({instance, net}) && errors.isClean(*net) && reported.insert(net).second)
+                net->getParentScope()->addDiag(diag::VamsFloatingNode, net->location) << net->name;
+        }
     }
 
     for (auto branch : visitor.branches) {

@@ -54,7 +54,7 @@ module dev(p, n);
     electrical fed;         // terminal of a contribution
     electrical shunted;     // terminal of a named branch with a contribution
     electrical connected;   // connected to a port of an instance
-    electrical solved;      // in the equation of an indirect contribution [5.6.2]
+    electrical solved;      // only probed by the equation of an indirect contribution [5.6.7]
     electrical unused;      // not referenced: left to -Wunused-net
     electrical aliased;     // an alias of another node [9.20]
     electrical gnd;
@@ -71,7 +71,7 @@ module dev(p, n);
 endmodule
 module top; electrical a, b; dev d(a, b); endmodule
 )");
-    CHECK(found == Found{{diag::VamsFloatingNode, "probed"}});
+    CHECK(found == Found{{diag::VamsFloatingNode, "probed"}, {diag::VamsFloatingNode, "solved"}});
 
     // Code with errors may have lost the contribution that determines a net,
     // so a module with errors is skipped; the others are still checked.

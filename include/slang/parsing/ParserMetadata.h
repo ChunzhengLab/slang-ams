@@ -25,6 +25,9 @@ struct SLANG_EXPORT ParserMetadata {
         TokenKind unconnectedDrive;
         bool cellDefine = false;
         std::optional<TimeScale> timeScale;
+
+        /// Whether the element was parsed under a Verilog-AMS keyword version.
+        bool vamsSource = false;
     };
 
     /// Specific metadata that was in effect when certain syntax nodes were parsed

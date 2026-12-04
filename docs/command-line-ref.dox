@@ -406,7 +406,8 @@ instances of a module share its symbols. Everything in it is named by hierarchic
   the hierarchy, with its `path`; its `discipline` (null if unknown), `domain`
   (`Continuous` or `Discrete`), and `source` (`Declared`, `Resolved`, `Default`, or
   `Unknown`). A segment with a nodeset [3.6.3.2] also has `nodeset`, a number or, for
-  a bus, an array whose nulls give no value; `nodesetFrom`, the path of the instance
+  a bus, an array whose nulls give no value (an infinite or NaN value is the string
+  `inf`, `-inf`, or `nan`, which JSON can't hold as a number); `nodesetFrom`, the path of the instance
   whose declaration gives it; and `hierarchicalNodeset`, whether that is a hierarchical
   declaration such as `electrical top.m.n = 1.0;`, which wins over the net's own. Across
   the nets that ports connect into one node, a hierarchical nodeset wins over the
@@ -415,8 +416,8 @@ instances of a module share its symbols. Everything in it is named by hierarchic
 - `connectModules`: each port where a signal crosses between domains, where a connect
   module goes [7.8]: the `instance` and `port`, the segments outside (`upper`) and
   inside (`lower`) it, the connect `module` that the rules select (null if none fits),
-  the `connectRules` declaration and its `mode` (`merged` or `split`) if a rule was
-  selected, and `simulatorDefault`, whether under `--compat synopsys-ams` the simulator
+  the `connectRules` declaration and its `mode` (`merged` or `split`, `merged` if the
+  connect statement gives none) if a rule was selected, and `simulatorDefault`, whether under `--compat synopsys-ams` the simulator
   bridges the port with a connect module or interface element of its own.
 
 Purely discrete signals are left out. With `--ast-json-scope`, the `vams` member is not

@@ -66,6 +66,11 @@ struct SLANG_EXPORT NetSegment {
     /// wins over the net's own [3.6.3.2].
     std::string nodesetFrom;
     bool hierarchicalNodeset = false;
+
+    /// Whether some segment that ports connect this one to, directly or through
+    /// others, is continuous; that is, whether the signal is a mixed one rather
+    /// than purely discrete.
+    bool continuousSignal = false;
 };
 
 /// A port whose two connections lie in different domains: the place where a
@@ -109,6 +114,12 @@ public:
 
     ResolutionMode getMode() const { return mode; }
 
+    /// Whether some segment of the given net or variable, at any place in the
+    /// hierarchy, is in the continuous domain.
+    bool isContinuousAnywhere(const Symbol& symbol) const {
+        return continuousSymbols.contains(&symbol);
+    }
+
     /// Resolves the elaborated design, reporting errors through its scopes.
     explicit DisciplineResolution(Compilation& compilation,
                                   ResolutionMode mode = ResolutionMode::Basic);
@@ -117,6 +128,7 @@ private:
     std::vector<NetSegment> segments;
     std::vector<ConnectInsertion> insertions;
     flat_hash_map<std::string_view, size_t> pathIndex;
+    flat_hash_set<const Symbol*> continuousSymbols;
     ResolutionMode mode;
 };
 

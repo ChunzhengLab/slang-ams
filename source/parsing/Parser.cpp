@@ -1149,7 +1149,9 @@ ParameterDeclarationBaseSyntax& Parser::parseParameterDecl(Token keyword, Token*
             }
             decls = SeparatedSyntaxList<DeclaratorSyntax>(alloc, buffer);
 
-            checkVamsParameterPortDefaults(decls);
+            // A localparam without one has an error of its own.
+            if (keyword.kind != TokenKind::LocalParamKeyword)
+                checkVamsParameterPortDefaults(decls);
         }
 
         return factory.parameterDeclaration(keyword, type, decls);

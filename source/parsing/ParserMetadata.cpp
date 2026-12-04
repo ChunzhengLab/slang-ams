@@ -106,7 +106,7 @@ public:
         // Needs to come after we visitDefault because visiting the first token
         // might update our preproc state.
         meta.nodeMeta.emplace_back(&syntax, ParserMetadata::Node{defaultNetType, unconnectedDrive,
-                                                                 cellDefine, timeScale});
+                                                                 cellDefine, timeScale, false});
     }
 
     void visitToken(Token token) {

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "slang/ast/vams/VamsResolution.h"
+#include "slang/syntax/SyntaxFwd.h"
 #include "slang/util/FlatMap.h"
 #include "slang/util/SmallVector.h"
 
@@ -80,6 +81,10 @@ public:
     /// The discipline resolution of the elaborated design [7.4], computed on first use.
     const DisciplineResolution& getResolution(Compilation& compilation);
 
+    /// The discipline resolution if it has been computed, which elaboration does
+    /// for any design with disciplines; nullptr otherwise.
+    const DisciplineResolution* getResolutionIfComputed() const { return resolution.get(); }
+
     /// Chooses the discipline resolution algorithm, which the LRM leaves to the tool
     /// [7.4.4]. It takes effect only before the resolution is first computed.
     void setResolutionMode(ResolutionMode mode) { resolutionMode = mode; }
@@ -90,6 +95,17 @@ public:
     /// True if the design has any Verilog-AMS source; its system functions, such
     /// as $abstime, exist only then, also in digital code [9.1].
     bool hasVamsSource() const { return anyVamsSource; }
+
+    /// Records a module, interface, or program that was parsed as Verilog-AMS.
+    /// A file can mix them with SystemVerilog ones through `begin_keywords.
+    void noteVamsElement(const syntax::ModuleDeclarationSyntax& syntax) {
+        vamsElements.insert(&syntax);
+    }
+
+    /// Whether the given module, interface, or program was parsed as Verilog-AMS.
+    bool isVamsElement(const syntax::ModuleDeclarationSyntax& syntax) const {
+        return vamsElements.contains(&syntax);
+    }
 
     /// Records that an input text declares at least one wreal net or port.
     void noteWrealNets() { anyWrealNets = true; }
@@ -126,6 +142,7 @@ private:
     std::unique_ptr<WrealConnections> wrealConnections;
     bool anyWrealNets = false;
     bool anyVamsSource = false;
+    flat_hash_set<const syntax::ModuleDeclarationSyntax*> vamsElements;
 };
 
 /// True if the compilation has any Verilog-AMS source; see CompilationState::hasVamsSource.

@@ -973,13 +973,33 @@ DisciplineDomain getNetDomain(const NetSymbol& net) {
     return domain.value_or(DisciplineDomain::Discrete);
 }
 
+bool isContinuousNet(const NetSymbol& net) {
+    if (getNetDomain(net) == DisciplineDomain::Continuous)
+        return true;
+    if (net.discipline)
+        return false;
+
+    auto state = net.getParentScope()->getCompilation().getVamsStateIfPresent();
+    auto resolution = state ? state->getResolutionIfComputed() : nullptr;
+    return resolution && resolution->isContinuousAnywhere(net);
+}
+
 bool isOutputVariable(const VariableSymbol& variable) {
     auto scope = variable.getParentScope();
-    if (variable.kind != SymbolKind::Variable || !scope ||
-        (scope->asSymbol().kind != SymbolKind::InstanceBody &&
-         scope->asSymbol().kind != SymbolKind::Paramset)) {
+    if (variable.kind != SymbolKind::Variable || !scope)
+        return false;
+
+    // A generate block is part of the module's scope, unlike a procedural block,
+    // whose variables are block-level ones [3.2.1].
+    auto outer = scope;
+    while (outer->asSymbol().kind == SymbolKind::GenerateBlock)
+        outer = outer->asSymbol().getParentScope();
+    auto kind = outer->asSymbol().kind;
+    if ((kind != SymbolKind::InstanceBody && kind != SymbolKind::Paramset) ||
+        !isInVamsSource(*scope)) {
         return false;
     }
+
     return std::ranges::any_of(scope->getCompilation().getAttributes(variable), [](auto attr) {
         return attr->name == "desc"sv || attr->name == "units"sv;
     });

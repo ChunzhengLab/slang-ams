@@ -334,9 +334,22 @@ TimingControl* bindDriverUpdate(parsing::Token edge, const Expression& signal,
 /// Finds driver access and analog node alias system functions [9.20, 9.22–9.23].
 const SystemSubroutine* findConnectBuiltin(std::string_view name);
 
-/// Checks that alias calls occur under constant conditional guards [9.20].
+/// The port net of a module body with the given name, if an $analog_port_alias
+/// call in the body may make it an alias of another port [9.20].
 const NetSymbol* findAnalogPortAlias(const InstanceBodySymbol& body, std::string_view name);
+
+/// Checks that alias calls occur under constant conditional guards [9.20].
 void checkAnalogAliasGuards(const Statement& body, const Scope& scope);
+
+/// The net that an $analog_node_alias or $analog_port_alias call makes its
+/// first argument an alias of [9.20], with the instance it is in when the path
+/// names one; both are nullptr if the call is not such a call or the path
+/// names no net.
+struct AliasTarget {
+    const NetSymbol* net = nullptr;
+    const InstanceSymbol* instance = nullptr;
+};
+AliasTarget findAliasTarget(const CallExpression& call);
 
 /// Parameter value ranges (from / exclude) belong to the parameter declaration
 /// rather than to its value. Returns the value expression without them.

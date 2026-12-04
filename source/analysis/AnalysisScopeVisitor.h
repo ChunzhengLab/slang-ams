@@ -313,13 +313,13 @@ struct AnalysisScopeVisitor {
                 return;
             }
 
-            // The simulator reads a Verilog-AMS output variable [3.2.1].
-            std::optional<DiagCode> unreadCode = diag::UnusedButSetVariable;
+            // The simulator reads a Verilog-AMS output variable [3.2.1], so it
+            // is used even if nothing else is done with it.
             if (ast::vams::isOutputVariable(symbol))
-                unreadCode = {};
+                return;
 
-            checkValueUnused(symbol, diag::UnusedVariable, diag::UnassignedVariable, unreadCode,
-                             diag::UnusedPackageVar);
+            checkValueUnused(symbol, diag::UnusedVariable, diag::UnassignedVariable,
+                             diag::UnusedButSetVariable, diag::UnusedPackageVar);
         }
         else if (symbol.kind == SymbolKind::FormalArgument) {
             auto parent = symbol.getParentScope();
@@ -541,8 +541,7 @@ private:
 
             // Contributions, which are not drivers, give a Verilog-AMS net in the
             // continuous domain its value, whatever the port's direction [5.6.1].
-            if (auto net = symbol.as_if<NetSymbol>();
-                net && ast::vams::getNetDomain(*net) == DisciplineDomain::Continuous) {
+            if (auto net = symbol.as_if<NetSymbol>(); net && ast::vams::isContinuousNet(*net)) {
                 if (!rvalue && !lvalue)
                     addUnusedDiag(symbol, diag::UnusedPort);
                 return;
@@ -583,8 +582,7 @@ private:
         // A Verilog-AMS net in the continuous domain gets its value from
         // contributions, which are not drivers [5.6.1], and gives it to accesses
         // of its potential or flow; only a net that nothing refers to is unused.
-        if (auto net = symbol.as_if<NetSymbol>();
-            net && ast::vams::getNetDomain(*net) == DisciplineDomain::Continuous) {
+        if (auto net = symbol.as_if<NetSymbol>(); net && ast::vams::isContinuousNet(*net)) {
             if (!rvalue && !lvalue)
                 addUnusedDiag(symbol, unusedCode);
             return;

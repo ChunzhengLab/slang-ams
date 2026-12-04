@@ -60,7 +60,8 @@ MemberSyntax& Parser::parseModule(AttrList attributes, SyntaxKind parentKind,
 
     auto& header = parseModuleHeader();
     auto endKind = getModuleEndKind(header.moduleKeyword.kind);
-    meta.hasVamsSource |= LexerFacts::isVamsKeywordVersion(pp.getCurrentKeywordVersion());
+    const bool vamsSource = LexerFacts::isVamsKeywordVersion(pp.getCurrentKeywordVersion());
+    meta.hasVamsSource |= vamsSource;
 
     // If the parent isn't a compilation unit, that means we're a nested definition.
     // Record our name in the decl stack so that child instantiations know they're
@@ -78,7 +79,7 @@ MemberSyntax& Parser::parseModule(AttrList attributes, SyntaxKind parentKind,
 
     SyntaxKind declKind = getModuleDeclarationKind(header.moduleKeyword.kind);
     ParserMetadata::Node node{pp.getDefaultNetType(), pp.getUnconnectedDrive(), pp.getCellDefine(),
-                              pp.getTimeScale()};
+                              pp.getTimeScale(), vamsSource};
 
     auto savedDefinitionKind = currentDefinitionKind;
     currentDefinitionKind = declKind;
