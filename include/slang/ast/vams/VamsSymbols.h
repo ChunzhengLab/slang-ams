@@ -310,6 +310,10 @@ SLANG_EXPORT const DisciplineSymbol* getDiscipline(const ValueSymbol& symbol);
 /// discrete for a net without one or with a domainless discipline [3.6.2.4].
 SLANG_EXPORT DisciplineDomain getNetDomain(const NetSymbol& net);
 
+/// Whether a variable is an output variable, whose value the simulator reports:
+/// one at module or paramset scope with a desc or units attribute [3.2.1, 6.4.3].
+SLANG_EXPORT bool isOutputVariable(const VariableSymbol& variable);
+
 /// True for a module declared with `connectmodule` [7.6].
 SLANG_EXPORT bool isConnectModule(const DefinitionSymbol& definition);
 

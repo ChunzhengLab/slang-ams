@@ -548,9 +548,57 @@ module top; electrical n, m; drv d(n); snk s(n); res q(n); unused z(m); endmodul
     for (auto& diag : analysis.getDiagnostics())
         codes.push_back(diag.code);
     std::ranges::sort(codes);
-    std::vector<DiagCode> expected{diag::UnusedPort, diag::UnusedButSetNet};
+    // Nor does a continuous net count as set but unused: m is used, by the port.
+    CHECK(codes == std::vector{diag::UnusedPort});
+}
+
+TEST_CASE("VAMS unused checks follow Verilog-AMS semantics") {
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+nature Voltage; units = "V"; access = V; abstol = 1u; endnature
+nature Current; units = "A"; access = I; abstol = 1p; endnature
+discipline electrical; potential Voltage; flow Current; enddiscipline
+module dev(p, n);
+    inout p, n; electrical p, n;
+    electrical inner;      // driven by a contribution only [5.6.1]
+    electrical floating;   // nothing refers to it
+    (* desc = "current", units = "A" *) real id;   // an output variable [3.2.1]
+    real scratch;          // set but never read
+    analog function real lim;
+        input x; real x;   // one argument, declared in two parts [4.7.1]
+        lim = x > 1 ? 1 : x;
+    endfunction
+    analog begin
+        I(p, inner) <+ V(p, inner) / 1k;
+        I(inner, n) <+ lim(V(inner, n));
+        id = I(p, inner);
+        scratch = 1;
+    end
+endmodule
+module top; electrical a, b; dev d(a, b); endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+
+    compilation.freeze();
+    analysis::AnalysisOptions options;
+    options.flags |= analysis::AnalysisFlags::CheckUnused;
+    analysis::AnalysisManager analysis(options);
+    analysis.analyze(compilation);
+    std::vector<std::pair<DiagCode, std::string>> found;
+    for (auto& diag : analysis.getDiagnostics()) {
+        std::string name;
+        if (!diag.args.empty())
+            if (auto s = std::get_if<std::string>(&diag.args.front()))
+                name = *s;
+        found.emplace_back(diag.code, name);
+    }
+    std::ranges::sort(found);
+    std::vector<std::pair<DiagCode, std::string>> expected{
+        {diag::UnusedNet, "floating"},
+        {diag::UnusedButSetVariable, "scratch"},
+    };
     std::ranges::sort(expected);
-    CHECK(codes == expected);
+    CHECK(found == expected);
 }
 
 TEST_CASE("VAMS connect statements select by discipline") {

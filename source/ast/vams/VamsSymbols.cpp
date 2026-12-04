@@ -13,6 +13,7 @@
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Lookup.h"
 #include "slang/ast/expressions/MiscExpressions.h"
+#include "slang/ast/symbols/AttributeSymbol.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
@@ -970,6 +971,18 @@ const DisciplineSymbol* getDiscipline(const ValueSymbol& symbol) {
 DisciplineDomain getNetDomain(const NetSymbol& net) {
     auto domain = net.discipline ? net.discipline->getDomain() : std::nullopt;
     return domain.value_or(DisciplineDomain::Discrete);
+}
+
+bool isOutputVariable(const VariableSymbol& variable) {
+    auto scope = variable.getParentScope();
+    if (variable.kind != SymbolKind::Variable || !scope ||
+        (scope->asSymbol().kind != SymbolKind::InstanceBody &&
+         scope->asSymbol().kind != SymbolKind::Paramset)) {
+        return false;
+    }
+    return std::ranges::any_of(scope->getCompilation().getAttributes(variable), [](auto attr) {
+        return attr->name == "desc"sv || attr->name == "units"sv;
+    });
 }
 
 bool isConnectModule(const DefinitionSymbol& definition) {

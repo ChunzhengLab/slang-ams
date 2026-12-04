@@ -305,8 +305,21 @@ struct AnalysisScopeVisitor {
                 }
             }
 
-            checkValueUnused(symbol, diag::UnusedVariable, diag::UnassignedVariable,
-                             diag::UnusedButSetVariable, diag::UnusedPackageVar);
+            // A variable that a non-ANSI formal argument absorbs, as in
+            // `input x; int x;`, is that argument rather than a value of its own.
+            if (auto found = symbol.getParentScope()->find(symbol.name);
+                found && found->kind == SymbolKind::FormalArgument &&
+                found->as<FormalArgumentSymbol>().getMergedVariable() == &symbol) {
+                return;
+            }
+
+            // The simulator reads a Verilog-AMS output variable [3.2.1].
+            std::optional<DiagCode> unreadCode = diag::UnusedButSetVariable;
+            if (ast::vams::isOutputVariable(symbol))
+                unreadCode = {};
+
+            checkValueUnused(symbol, diag::UnusedVariable, diag::UnassignedVariable, unreadCode,
+                             diag::UnusedPackageVar);
         }
         else if (symbol.kind == SymbolKind::FormalArgument) {
             auto parent = symbol.getParentScope();
@@ -564,6 +577,16 @@ private:
         if (isInPackage(symbol)) {
             if (packageCode && !rvalue && !lvalue)
                 addUnusedDiag(symbol, *packageCode);
+            return;
+        }
+
+        // A Verilog-AMS net in the continuous domain gets its value from
+        // contributions, which are not drivers [5.6.1], and gives it to accesses
+        // of its potential or flow; only a net that nothing refers to is unused.
+        if (auto net = symbol.as_if<NetSymbol>();
+            net && ast::vams::getNetDomain(*net) == DisciplineDomain::Continuous) {
+            if (!rvalue && !lvalue)
+                addUnusedDiag(symbol, unusedCode);
             return;
         }
 

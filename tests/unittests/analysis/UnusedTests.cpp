@@ -1278,3 +1278,22 @@ endclass
     auto diags = analyzeShadow(text, compilation);
     CHECK_DIAGS_EMPTY;
 }
+
+TEST_CASE("A variable merged into a non-ANSI formal argument is not unused") {
+    // `input x; int x;` declares one argument in two parts; the variable is that
+    // argument, which is used.
+    auto& text = R"(
+module m;
+    function automatic int f;
+        input x;
+        int x;
+        f = x;
+    endfunction
+    initial $display(f(1));
+endmodule
+)";
+
+    Compilation compilation;
+    auto diags = analyze(text, compilation);
+    CHECK_DIAGS_EMPTY;
+}
