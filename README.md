@@ -2,71 +2,68 @@ slang-vams - SystemVerilog and Verilog-AMS Language Services
 =============================================================
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-This is a fork of [slang](https://github.com/MikePopoloski/slang), the SystemVerilog compiler
-front end, that adds Verilog-AMS (Accellera VAMS-2023). Everything slang does for
-SystemVerilog still works unchanged; Verilog-AMS and SystemVerilog modules can be mixed in
-one design. The work lives on the `vams` branch and is not intended for upstream.
+This is a fork of [slang](https://github.com/MikePopoloski/slang) that adds support for
+Verilog-AMS, the analog and mixed-signal extensions to Verilog (Accellera VAMS-2023). It can
+compile and check Verilog-A device models and mixed-signal designs, and Verilog-AMS modules
+can sit in the same design as SystemVerilog ones. The SystemVerilog side is just upstream
+slang, so the documentation at https://sv-lang.com applies there.
 
-For SystemVerilog itself, the slang documentation applies: https://sv-lang.com
+The work lives on the `vams` branch. It isn't meant to be merged upstream.
 
-### What it handles
--   **Verilog-A**: natures and disciplines, branches, access functions and contributions,
-    analog operators and filters, events, analog functions, parameter ranges, paramsets,
-    and the system functions and parameters of the LRM.
--   **Mixed signal**: discipline resolution by the basic or detailed algorithm of Annex F,
-    connect rules and the connect modules they insert, `wreal`, driver access functions,
-    and the domain rules between analog and digital code.
--   **Synopsys VCS AMS** (`--compat synopsys-ams`): the `$snps_*` functions, real-valued
-    nettypes, `wreal` in Verilog and SystemVerilog, and the simulator's default connect rules.
-    Cadence extensions are not supported.
--   **Lint**: slang's unused-code analysis follows AMS semantics, so contributions drive
-    nets and output variables count as used. There are also AMS rules for floating nodes,
-    branches between a net and itself, unused branches, and conflicting nodesets.
--   **Export**: `--ast-json` carries the elaborated AMS results, such as each net's
-    discipline and domain, nodesets, and where connect modules go.
-
-Files ending in `.va` and `.vams` are read as Verilog-AMS; see the Verilog-AMS section of
-`docs/command-line-ref.dox` for the options and the keyword versions.
+### Features
+-   Parse and elaborate Verilog-A and Verilog-AMS the way the LRM describes them, from
+    natures and disciplines down to analog operators, paramsets, and connect modules.
+-   Resolve disciplines across the whole hierarchy and work out where connect modules go,
+    with either of the algorithms in Annex F.
+-   Accept the Synopsys VCS AMS extensions when you ask for them with
+    `--compat synopsys-ams`. Cadence extensions are not supported.
+-   Catch the mistakes that matter in analog code, like floating nodes, a branch from a
+    net to itself, or conflicting nodesets. slang's unused-code warnings understand AMS
+    too, so a net driven only by contributions isn't reported as undriven.
+-   Dump what elaboration works out (each net's discipline, nodesets, where connect
+    modules go) with `--ast-json`, for tools that want to sit behind it.
 
 ### Getting Started
 
+It builds the same way as slang:
 ```
 git clone -b vams https://github.com/ChunzhengLab/slang.git
 cd slang
 cmake -B build
 cmake --build build -j
-build/bin/slang -I vams/include design.vams
 ```
 
-`vams/include` holds the standard headers, such as `disciplines.vams`, so
-`` `include "disciplines.vams" `` works as in any AMS simulator. Some useful options:
+Then point it at your code. The standard headers like `disciplines.vams` are in
+`vams/include`:
+```
+build/bin/slang -I vams/include top.vams
+```
 
-| Option | Effect |
-|---|---|
-| `--compat synopsys-ams` | Accept the VCS AMS extensions |
-| `--ams-dresolution` | Use the detailed discipline resolution algorithm |
-| `--ams-discipline <name>` | Default discrete discipline of unresolved nets |
-| `--ast-json <file>` | Dump the AST, with a `vams` member for the AMS results |
-| `-Wunused` | Also report unused branches, nets, and variables |
+Files ending in `.va` or `.vams` are treated as Verilog-AMS automatically. The rest of the
+options, like `--ams-dresolution` for the detailed resolution algorithm, are in the
+Verilog-AMS section of `docs/command-line-ref.dox`. Add `-Wunused` if you also want to hear
+about unused branches, nets, and variables.
 
-### Status
+### How Well Does It Work?
 
-Validated against real code as well as the unit tests (`build/bin/unittests "*VAMS*"`):
+Besides the unit tests, it gets checked against real code that nobody wrote for it:
 
--   102 open-source compact models (BSIM, HiSIM, PSP, VBIC, and others): 99 elaborate
-    without errors. The other three are invalid: one uses undeclared names, and two have
-    parameter defaults outside their own declared ranges.
--   427 mixed-signal files from 34 open-source projects: every failure has been reviewed
-    and none comes from a gap in the Verilog-AMS support. The causes are other vendors'
-    extensions, simulator dialects, missing files, invalid code, and a few SystemVerilog
-    issues in slang itself.
+-   102 open-source compact models, including BSIM, HiSIM, PSP, and VBIC. 99 of them
+    elaborate cleanly. The other three have bugs of their own: one uses names it never
+    declares, and two have parameter defaults outside their own ranges.
+-   427 mixed-signal files from 34 open-source projects. Every file that fails has been
+    looked at by hand, and none of them fail because of a gap in the Verilog-AMS support.
+    They use other vendors' extensions or simulator dialects, are missing files, are just
+    invalid, or hit one of a few SystemVerilog issues in slang itself.
 
-The implementation is in `source/ast/vams/`, `include/slang/ast/vams/`, and
-`source/parsing/Parser_vams.cpp`, apart from small hooks into slang's own code. The tests
-are in `tests/unittests/vams/`.
+The code is in `source/ast/vams/`, `include/slang/ast/vams/`, and
+`source/parsing/Parser_vams.cpp`, with small hooks into the rest of slang. Tests are in
+`tests/unittests/vams/`.
 
 ### License
 
-slang and this fork are licensed under the MIT license; see [LICENSE](LICENSE).
-The Verilog-AMS LRM is © Accellera Systems Initiative. The headers in `vams/include`
-are verbatim copies of the standard's, which its license allows to be distributed.
+Like slang, this is licensed under the MIT license; see [LICENSE](LICENSE).
+
+The Verilog-AMS standard is copyright Accellera Systems Initiative. The headers in
+`vams/include` are verbatim copies of the ones in the standard, which its license allows to
+be shared freely.
