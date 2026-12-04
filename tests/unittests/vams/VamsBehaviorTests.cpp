@@ -26,7 +26,8 @@ discipline discrete_signal; domain discrete; enddiscipline
 TEST_CASE("VAMS digital processes bind analog probes and monitored events") {
     Compilation compilation;
     compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", disciplines, R"(
-module m;
+module m(node);
+    inout node;
     electrical node;
     wire clk;
     real sample, stamp;

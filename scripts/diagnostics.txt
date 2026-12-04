@@ -1396,6 +1396,10 @@ error IncompatibleBranchTerminals "branch terminals have incompatible discipline
 error PortBranchNotAPort "'{}' is not a port of the enclosing module"
 warning vams-continuous-assign VamsContinuousAssignToVariable "continuous assignment to variable '{}'; Verilog-AMS allows only nets here, so it is taken as in SystemVerilog"
 warning vams-paramset-declaration VamsParamsetWithoutDeclaration "paramset '{}' declares no parameter or variable, which the LRM requires"
+warning vams-floating-node VamsFloatingNode "no contribution or port connection determines the potential of net '{}'"
+warning vams-nodeset-race VamsNodesetRace "nodeset {} of '{}' conflicts with nodeset {} of '{}' on the same node, and which one applies is unspecified"
+warning vams-self-branch VamsSelfBranch "both terminals of this branch are '{}', so its potential is always zero"
+warning vams-unused-branch VamsUnusedBranch "unused branch '{}'"
 warning vams-port-direction VamsPortWithoutDirection "port '{}' has no direction declaration, which the LRM requires; it is taken as inout"
 warning vams-port-range VamsPortRangeOmitted "discipline declaration of vector port '{}' has no range, though the LRM requires the two declarations' ranges to be identical; the port's range is used"
 error NotAConnectModule "'{}' is not a connect module"
@@ -1508,7 +1512,8 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   missing-global-clocking qualified-pure-virtual-call const-reassign
                   automatic-class-property nonprocedural-assign undef-vams-macro
                   vams-port-direction vams-port-range vams-paramset-reassignment
-                  vams-continuous-assign vams-paramset-declaration
+                  vams-continuous-assign vams-paramset-declaration vams-floating-node
+                  vams-self-branch vams-nodeset-race
                   missing-connect-module ambiguous-resolveto snps-unresolved-node }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
@@ -1532,7 +1537,7 @@ group conversion = { width-trunc width-expand port-width-trunc port-width-expand
                      constant-conversion sign-conversion float-bool-conv int-bool-conv float-int-conv
                      int-float-conv float-widen float-narrow packed-array-conv case-type }
 
-group unused = { unused-def unused-net unused-implicit-net unused-variable undriven-net unassigned-variable
+group unused = { unused-def unused-net vams-unused-branch unused-implicit-net unused-variable undriven-net unassigned-variable
                  unused-but-set-net unused-but-set-variable unused-port undriven-port unused-argument
                  unused-parameter unused-type-parameter unused-typedef unused-genvar unused-assertion-decl
                  unused-but-set-port unused-config-cell unused-config-instance unused-import unused-wildcard-import

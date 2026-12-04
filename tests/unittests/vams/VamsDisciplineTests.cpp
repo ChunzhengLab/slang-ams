@@ -36,9 +36,14 @@ module m(p, n);
     branch (bus, p) vectorBranch;
     branch (bus[3], n) selected;
     branch (<p>) portBranch;
+    analog begin
+        I(vectorBranch[0]) <+ V(vectorBranch[0]); // indexed from 0 [3.12]
+        I(selected) <+ I(portBranch);
+    end
 endmodule
 module ansi(inout electrical [2:0] a, b);
     branch (a, b) vectorBranch;
+    analog I(vectorBranch[0]) <+ V(vectorBranch[0]);
 endmodule
 )"));
     compilation.addSyntaxTree(*header);

@@ -108,6 +108,11 @@ void exemptHierarchicalAnalogUse(const Expression& expr, const ASTContext& conte
 /// Checks variable domains after elaborating every referenced instance.
 void checkVariableDomains(Compilation& compilation);
 
+/// Lint checks that need the whole elaborated design: continuous nets whose
+/// potential nothing determines, branches between a net and itself, and named
+/// branches that nothing accesses.
+void lintDesign(Compilation& compilation);
+
 /// Checks for continuous nets in expressions evaluated in the digital domain [7.3].
 void checkDigitalBody(const Statement& body, const Scope& scope);
 void checkContinuousBody(const Statement& body, const Scope& scope);

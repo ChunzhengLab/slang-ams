@@ -54,6 +54,7 @@ add_executable(
   vams/VamsDisciplineTests.cpp
   vams/VamsDriverTests.cpp
   vams/VamsLexerTests.cpp
+  vams/VamsLintTests.cpp
   vams/VamsMixedSignalTests.cpp
   vams/VamsParameterTests.cpp
   vams/VamsParamsetTests.cpp

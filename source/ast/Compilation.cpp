@@ -1678,6 +1678,7 @@ void Compilation::elaborate() {
     if (!elabVisitor.finishedEarly()) {
         elabVisitor.finalize();
         vams::checkVariableDomains(*this);
+        vams::lintDesign(*this);
     }
 
     if (elabVisitor.finishedEarly()) {

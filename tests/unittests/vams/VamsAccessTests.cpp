@@ -42,10 +42,12 @@ module child(p);
     inout p;
     electrical p, n;
     branch (n, p) br;
+    analog CurrentThrough(br) <+ VoltageAt(br);
 endmodule
 module top;
     electrical a, b;
     electrical [5:3] bus;
+
     branch (bus, a) vectorBranch;
     branch (a, b) br;
     child inst(a);
@@ -56,6 +58,7 @@ module top;
         x = potential(inst.branch(p, n)) + CurrentThrough(inst.br) + flow(inst.branch(<p>));
         x = CurrentThrough(<inst.p>) + CurrentThrough(hierarchicalPort) + a.potential.abstol;
         CurrentThrough(a, b) <+ x;
+        CurrentThrough(bus[3]) <+ VoltageAt(bus[3]);
         potential(b): VoltageAt(a) == 0.0;
     end
 endmodule
@@ -79,8 +82,8 @@ endmodule
             attributes++;
         },
         [&](auto& v, const auto& node) { v.visitDefault(node); }));
-    CHECK(probes == 12);
-    CHECK(contributions == 2);
+    CHECK(probes == 16);
+    CHECK(contributions == 4);
     CHECK(attributes == 1);
 }
 

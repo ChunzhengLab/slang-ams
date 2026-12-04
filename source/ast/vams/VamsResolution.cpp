@@ -9,6 +9,7 @@
 
 #include "VamsElaboration.h"
 #include <fmt/format.h>
+#include <numeric>
 #include <ranges>
 
 #include "slang/ast/ASTVisitor.h"
@@ -187,6 +188,7 @@ public:
                     resolveDown(i);
             }
         }
+        checkNodesetRaces();
 
         // Only resolved segments are reported, renumbered in order.
         std::vector<size_t> renumbered(nodes.size(), SIZE_MAX);
@@ -238,10 +240,12 @@ private:
         bool resolved = false;
         bool outOfContext = false;
 
-        // The nodeset, and the instance whose declaration gives it [3.6.3.2].
+        // The nodeset, the instance whose declaration gives it, and where [3.6.3.2].
         ConstantValue nodeset;
         size_t nodesetPrefix = 0;
         bool hierarchicalNodeset = false;
+        const Scope* nodesetScope = nullptr;
+        SourceRange nodesetRange;
     };
 
     // An out-of-context declaration such as `electrical top.m.sig;` [3.10], made
@@ -327,6 +331,8 @@ private:
                 node.nodeset = checkNodeset(*net->getParentScope(), *net, *net->discipline,
                                             *nodeset);
                 node.nodesetPrefix = prefix;
+                node.nodesetScope = net->getParentScope();
+                node.nodesetRange = nodeset->sourceRange();
             }
         }
         nodes.push_back(std::move(node));
@@ -520,16 +526,17 @@ private:
             node.source = DisciplineSource::Declared;
             node.outOfContext = true;
 
-            // A hierarchical nodeset wins over the net's own, and the one declared
-            // highest in the hierarchy over other hierarchical ones [3.6.3.2].
+            // A hierarchical nodeset wins over the net's own [3.6.3.2]. A net has
+            // at most one, since a second declaration is an error above.
             auto net = node.symbol->as_if<NetSymbol>();
             if (auto initializer = declaration.syntax->initializer; initializer && net) {
-                auto value = checkNodeset(*declaration.scope, *net, discipline, *initializer->expr);
-                if (value && (!node.hierarchicalNodeset ||
-                              depth(declaration.instancePrefix) < depth(node.nodesetPrefix))) {
+                if (auto value = checkNodeset(*declaration.scope, *net, discipline,
+                                              *initializer->expr)) {
                     node.nodeset = std::move(value);
                     node.nodesetPrefix = declaration.instancePrefix;
                     node.hierarchicalNodeset = true;
+                    node.nodesetScope = declaration.scope;
+                    node.nodesetRange = initializer->expr->sourceRange();
                 }
             }
         }
@@ -818,6 +825,67 @@ private:
     }
 
     // The number of instances in a prefix's path.
+    size_t findNode(std::vector<size_t>& parents, size_t i) const {
+        while (parents[i] != i)
+            i = parents[i] = parents[parents[i]];
+        return i;
+    }
+
+    // The nets that ports join in the continuous domain form one node, whose
+    // nodeset comes from a hierarchical declaration before a net's own, and
+    // from the highest such declaration. Conflicting values that remain are a
+    // race [3.6.3.2]. A bus may be joined through selects, so only scalar
+    // nodesets are compared.
+    void checkNodesetRaces() {
+        auto isContinuous = [&](size_t i) {
+            return nodes[i].resolved && nodes[i].domain == DisciplineDomain::Continuous;
+        };
+
+        std::vector<size_t> parents(nodes.size());
+        std::iota(parents.begin(), parents.end(), size_t(0));
+        for (auto& port : ports) {
+            if (isContinuous(port.upper) && isContinuous(port.lower))
+                parents[findNode(parents, port.lower)] = findNode(parents, port.upper);
+        }
+
+        flat_hash_map<size_t, std::vector<size_t>> byNode;
+        for (size_t i = 0; i < nodes.size(); i++) {
+            if (isContinuous(i) && nodes[i].nodeset.isReal())
+                byNode[findNode(parents, i)].push_back(i);
+        }
+
+        for (auto& [root, members] : byNode) {
+            if (members.size() < 2)
+                continue;
+
+            auto rank = [&](size_t i) {
+                auto& node = nodes[i];
+                if (node.hierarchicalNodeset)
+                    return std::pair{0, depth(node.nodesetPrefix)};
+                return std::pair{1, size_t(0)};
+            };
+            auto best = rank(*std::ranges::min_element(members, {}, rank));
+
+            const Node* first = nullptr;
+            for (auto i : members) {
+                if (rank(i) != best)
+                    continue;
+                auto& node = nodes[i];
+                if (!first) {
+                    first = &node;
+                }
+                else if (node.nodeset.real() != first->nodeset.real()) {
+                    auto& diag = node.nodesetScope->addDiag(diag::VamsNodesetRace,
+                                                            node.nodesetRange);
+                    diag << node.nodeset.real() << pathOf(node) << first->nodeset.real()
+                         << pathOf(*first);
+                    diag.addNote(diag::NoteDeclarationHere, first->nodesetRange);
+                    break;
+                }
+            }
+        }
+    }
+
     size_t depth(size_t prefix) const {
         return size_t(std::ranges::count(prefixes[prefix], '.')) + 1;
     }

@@ -266,8 +266,9 @@ TEST_CASE("VAMS parameter rules") {
 TEST_CASE("VAMS branch accesses have no constant value") {
     // Nothing in source asks for one, but evaluation must still fail cleanly.
     Compilation compilation;
-    compilation.addSyntaxTree(parseVams(fmt::format(
-        "{}\nmodule m; electrical a; real x; analog x = V(a); endmodule", declarations)));
+    compilation.addSyntaxTree(parseVams(
+        fmt::format("{}\nmodule m(a); inout a; electrical a; real x; analog x = V(a); endmodule",
+                    declarations)));
     NO_COMPILATION_ERRORS;
 
     const BranchAccessExpression* access = nullptr;
