@@ -281,3 +281,63 @@ TEST_CASE("VAMS branch accesses have no constant value") {
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::AnalogAccessNotConstant);
 }
+
+TEST_CASE("VAMS keeps the declaration rules of IEEE 1364-2005") {
+    const Counterexample cases[] = {
+        {"a variable's initializer is a constant [A.2.2.1 real_type]",
+         "module m(p); inout p; electrical p;\n"
+         "analog function real f; input x; real x; real y = x; f = y; endfunction\n"
+         "analog V(p) <+ f(1.0); endmodule",
+         {diag::VamsNonConstantInitializer}},
+        {"a parameter in a parameter port list has a default [A.2.4 param_assignment]",
+         "module m #(parameter real r); endmodule",
+         {diag::VamsParameterNoDefault}},
+        {"a paramset has a statement [A.1.9 paramset_declaration]",
+         "module c; parameter real r = 1; endmodule\n"
+         "paramset ps c; parameter real k = 2; endparamset",
+         {diag::ParamsetWithoutStatement}},
+    };
+    checkCounterexamples(declarations, cases);
+
+    // What the rules allow.
+    CHECK(errorCodes(fmt::format("{}\n{}", declarations, R"(
+module c; parameter real r = 1; endmodule
+paramset ps c; parameter real k = 2; .r = k; endparamset
+module m #(parameter real r = 1.0)(p); inout p; electrical p; wire w; reg q;
+    localparam real k = r * 2;
+    real g = k + 1.0;
+    assign w = q;
+    analog function real f; input x; real x; real y = k; f = x + y; endfunction
+    analog V(p) <+ f(g);
+endmodule
+)"))
+              .empty());
+
+    // Two relaxations that warn by default: real code and tools write them.
+    auto warnings = [&](std::string_view source) {
+        Compilation compilation;
+        compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, source)));
+        std::vector<DiagCode> codes;
+        for (auto& diag : compilation.getAllDiagnostics())
+            codes.push_back(diag.code);
+        return codes;
+    };
+    CHECK(warnings("module m; reg r; reg [1:0] v; wire w; assign r = w; "
+                   "assign {v[0], w} = 2'b01; endmodule") ==
+          std::vector{diag::VamsContinuousAssignToVariable, diag::VamsContinuousAssignToVariable});
+    CHECK(warnings("module c; parameter real r = 1; endmodule\n"
+                   "paramset ps c; .r = 2; endparamset") ==
+          std::vector{diag::VamsParamsetWithoutDeclaration});
+    CHECK(warnings("module c; parameter real r = 1; endmodule\n"
+                   "paramset ps c; endparamset module top; ps u(); endmodule") ==
+          std::vector{diag::VamsParamsetWithoutDeclaration});
+
+    // SystemVerilog keeps its own rules.
+    Compilation sv;
+    sv.addSyntaxTree(SyntaxTree::fromText(R"(
+module m #(parameter real r); logic q; wire w; assign q = w; endmodule
+module top; m #(1.0) u(); endmodule
+)"));
+    for (auto& diag : sv.getAllDiagnostics())
+        CHECK(!diag.isError());
+}

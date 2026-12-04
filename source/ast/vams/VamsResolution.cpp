@@ -9,6 +9,7 @@
 
 #include "VamsElaboration.h"
 #include <fmt/format.h>
+#include <ranges>
 
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
@@ -19,6 +20,7 @@
 #include "slang/syntax/SyntaxPrinter.h"
 #include "slang/syntax/SyntaxTree.h"
 #include "slang/syntax/SyntaxVisitor.h"
+#include "slang/text/SourceManager.h"
 
 namespace slang::ast {
 
@@ -38,32 +40,48 @@ bool isSameDiscipline(const DisciplineSymbol& a, const DisciplineSymbol& b) {
 // applies to every discrete signal [10.2]. An empty discipline name means none.
 using DefaultDisciplines = flat_hash_map<std::string_view, std::string_view>;
 
+// The `default_discipline directives in force from a place in a module onward.
+struct DefaultsFrom {
+    SourceLocation location;
+    DefaultDisciplines inForce;
+};
+
 // Records which `default_discipline directives are in force where each module
-// begins. The directives follow the text stream, across source files, so the
-// trees are scanned in the order they were added.
+// begins, and wherever a directive inside the module changes them: a directive
+// applies to the signals that follow it in the text [10.2]. The directives follow
+// the text stream, across source files, so the trees are scanned in the order
+// they were added.
 class DefaultDisciplineScanner : public SyntaxVisitor<DefaultDisciplineScanner> {
 public:
-    flat_hash_map<const SyntaxNode*, DefaultDisciplines> atModule;
+    flat_hash_map<const SyntaxNode*, std::vector<DefaultsFrom>> atModule;
 
     void handle(const ModuleDeclarationSyntax& syntax) {
         // A directive just before the module is trivia of the module's first token.
         auto first = syntax.getFirstToken();
         apply(first);
-        atModule[&syntax] = current;
-        appliedLocation = first.location();
+        auto& changes = atModule[&syntax];
+        changes.push_back({first.location(), current});
+
+        auto outer = std::exchange(module, &changes);
+        auto outerApplied = std::exchange(appliedLocation, first.location());
         visitDefault(syntax);
+        module = outer;
+        appliedLocation = outerApplied;
     }
 
     void visitToken(parsing::Token token) {
-        if (token.location() != appliedLocation)
-            apply(token);
+        if (token.location() != appliedLocation && apply(token) && module)
+            module->push_back({token.location(), current});
     }
 
 private:
     DefaultDisciplines current;
     SourceLocation appliedLocation;
+    std::vector<DefaultsFrom>* module = nullptr;
 
-    void apply(parsing::Token token) {
+    // Returns whether the token carries a directive that changes the defaults.
+    bool apply(parsing::Token token) {
+        bool changed = false;
         for (auto& trivia : token.trivia()) {
             auto directive = trivia.syntax();
             if (!directive)
@@ -71,12 +89,15 @@ private:
 
             if (directive->kind == SyntaxKind::ResetAllDirective) {
                 current.clear();
+                changed = true;
             }
             else if (directive->kind == SyntaxKind::DefaultDisciplineDirective) {
                 auto& dd = directive->as<DefaultDisciplineDirectiveSyntax>();
                 current[dd.qualifier.valueText()] = dd.discipline.valueText();
+                changed = true;
             }
         }
+        return changed;
     }
 };
 
@@ -311,12 +332,32 @@ private:
                 if (!port || !port->internalSymbol || !expr)
                     continue;
 
-                // Only whole nets are followed through ports; selects and
-                // concatenations are not resolved.
                 auto lowerSymbol = port->internalSymbol->as_if<ValueSymbol>();
-                auto upperSymbol = expr->unwrapImplicitConversions().getSymbolReference();
-                auto upper = upperSymbol ? local.find(upperSymbol) : local.end();
-                if (!lowerSymbol || upper == local.end())
+                if (!lowerSymbol)
+                    continue;
+
+                // A net, a select of one, or each net of a concatenation: a
+                // discipline belongs to a whole net [3.6], so a select joins the
+                // net's segment.
+                SmallVector<std::pair<size_t, const Expression*>> uppers;
+                auto findUppers = [&](auto& self, const Expression& e) -> void {
+                    auto& unwrapped = e.unwrapImplicitConversions();
+                    if (auto concat = unwrapped.as_if<ConcatenationExpression>()) {
+                        for (auto operand : concat->operands())
+                            self(self, *operand);
+                        return;
+                    }
+                    auto symbol = unwrapped.getSymbolReference();
+                    auto it = symbol ? local.find(symbol) : local.end();
+                    if (it != local.end() &&
+                        std::ranges::find(uppers, it->second,
+                                          &std::pair<size_t, const Expression*>::first) ==
+                            uppers.end()) {
+                        uppers.emplace_back(it->second, &e);
+                    }
+                };
+                findUppers(findUppers, *expr);
+                if (uppers.empty())
                     continue;
 
                 // A variable on the inside of a port is a segment as well.
@@ -324,10 +365,12 @@ private:
                 if (inserted)
                     lower->second = addNode(*lowerSymbol, *child, childPrefix);
 
-                nodes[upper->second].children.push_back(ports.size());
-                nodes[lower->second].hasParent = true;
-                ports.push_back({upper->second, lower->second, port, expr, child->getParentScope(),
-                                 childPrefix});
+                for (auto [upper, part] : uppers) {
+                    nodes[upper].children.push_back(ports.size());
+                    nodes[lower->second].hasParent = true;
+                    ports.push_back(
+                        {upper, lower->second, port, part, child->getParentScope(), childPrefix});
+                }
             }
         }
         return local;
@@ -705,7 +748,7 @@ private:
         const DisciplineSymbol* discipline = nullptr;
         if (auto it = defaults.atModule.find(node.body->getDefinition().getSyntax());
             it != defaults.atModule.end()) {
-            auto& inForce = it->second;
+            auto& inForce = defaultsAt(it->second, node.symbol->location);
             auto name = inForce.find(qualifierOf(*node.symbol));
             if (name == inForce.end())
                 name = inForce.find(""sv);
@@ -722,6 +765,25 @@ private:
             node.discipline = discipline;
             node.source = DisciplineSource::Default;
         }
+    }
+
+    // The defaults in force at a declaration: those of the last change before it.
+    const DefaultDisciplines& defaultsAt(const std::vector<DefaultsFrom>& changes,
+                                         SourceLocation location) const {
+        auto sm = compilation.getSourceManager();
+        const DefaultDisciplines* result = &changes.front().inForce;
+        for (auto& change : changes | std::views::drop(1)) {
+            bool before;
+            if (change.location.buffer() == location.buffer())
+                before = change.location.offset() <= location.offset();
+            else
+                before = sm &&
+                         sm->isBeforeInCompilationUnit(change.location, location).value_or(false);
+            if (!before)
+                break;
+            result = &change.inForce;
+        }
+        return *result;
     }
 
     std::string pathOf(const Node& node) const {

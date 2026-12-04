@@ -193,6 +193,18 @@ void Parser::parseBranchTerminalList(Token& openParen, SmallVectorBase<TokenOrSy
         diag::ExpectedExpression, [this] { return &parseExpression(); });
 }
 
+void Parser::checkVamsParameterPortDefaults(
+    const SeparatedSyntaxList<DeclaratorSyntax>& declarators) {
+    // Verilog-AMS follows IEEE 1364-2005: every parameter, including one in a
+    // parameter port list, has a default [A.2.4 param_assignment].
+    if (!LexerFacts::isVamsKeywordVersion(getPP().getCurrentKeywordVersion()))
+        return;
+    for (auto decl : declarators) {
+        if (!decl->initializer)
+            addDiag(diag::VamsParameterNoDefault, decl->name.location());
+    }
+}
+
 bool Parser::isOutOfContextNetDeclaration() {
     // `electrical top.m.sig;` declares the discipline of a net in another module
     // [3.10]. No other declaration has a dotted name, so the dot decides.

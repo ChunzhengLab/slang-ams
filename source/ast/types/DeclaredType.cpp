@@ -523,6 +523,7 @@ void DeclaredType::resolveAt(const ASTContext& context) const {
             initializer, context.getCompilation().getErrorType());
     }
     vams::checkWrealInitializer(parent, *initializer, context);
+    vams::checkVariableInitializer(parent, *initializer, context);
 }
 
 void DeclaredType::forceResolveAt(const ASTContext& context) const {

@@ -754,12 +754,26 @@ void diagnose(const ParamsetSymbol& symbol) {
     if (symbol.declaration)
         return;
 
+    // A paramset has at least one declaration and at least one statement
+    // [A.1.9 paramset_declaration].
+    bool hasDeclaration = false, hasStatement = false;
     for (auto item : getDeclaration(symbol).items) {
+        if (StatementSyntax::isKind(item->kind))
+            hasStatement = true;
+        else
+            hasDeclaration = true;
+
         if (auto param = item->as_if<ParameterDeclarationStatementSyntax>();
             param && !isValueParameter(*param)) {
             symbol.addDiag(diag::InvalidParamsetDeclaration, param->sourceRange());
         }
     }
+    // Real code writes a paramset without declarations, even an empty one that
+    // only renames its module; declarations without statements do nothing.
+    if (!hasDeclaration)
+        symbol.addDiag(diag::VamsParamsetWithoutDeclaration, symbol.location) << symbol.name;
+    else if (!hasStatement)
+        symbol.addDiag(diag::ParamsetWithoutStatement, symbol.location) << symbol.name;
     ParamsetAssignmentWalker(symbol, nullptr).walkItems(getDeclaration(symbol).items);
 
     auto name = getDeclaration(symbol).moduleName;

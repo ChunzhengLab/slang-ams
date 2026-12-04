@@ -162,7 +162,7 @@ TEST_CASE("VAMS hierarchy system parameter overrides check aliases and values") 
          "module top; leaf a(); defparam a.m = 1, a.scale = 2; endmodule",
          {diag::DuplicateParamAssignment}},
         {"3.4.7 paramset assignments cannot use the canonical name and an alias",
-         "paramset card leaf; .m = 1; .$mfactor = 2; endparamset "
+         "paramset card leaf; parameter real unused = 0; .m = 1; .$mfactor = 2; endparamset "
          "module top; card a(); endmodule",
          {diag::DuplicateParamAssignment}},
         {"9.18 multiplicity must be positive",
@@ -175,7 +175,8 @@ TEST_CASE("VAMS hierarchy system parameter overrides check aliases and values") 
          "module top; leaf #(.$vflip(0)) a(); endmodule",
          {diag::InvalidVamsSystemParameterValue}},
         {"9.18 angle must be less than 360 even in a paramset",
-         "paramset card leaf; .$angle = 360; endparamset module top; card a(); endmodule",
+         "paramset card leaf; parameter real unused = 0; .$angle = 360; endparamset module top; "
+         "card a(); endmodule",
          {diag::InvalidVamsSystemParameterValue}},
         {"9.18 angle is nonnegative",
          "module top; leaf #(.$angle(-0.1)) a(); endmodule",
@@ -269,7 +270,8 @@ TEST_CASE("VAMS parameter aliases can override a parameter and cannot be read by
          "module top; leaf #(.res(2.0)) u(); defparam u.res = 3.0; endmodule",
          {}},
         {"paramset assignments cannot use two spellings of one parameter",
-         "paramset p leaf; .r = 2.0; .res = 3.0; endparamset module top; p u(); endmodule",
+         "paramset p leaf; parameter real unused = 0; .r = 2.0; .res = 3.0; endparamset module "
+         "top; p u(); endmodule",
          {diag::DuplicateParamAssignment}},
         {"mutually exclusive paramset assignments can use separate spellings",
          "paramset p leaf; parameter integer select = 1; "
@@ -278,14 +280,16 @@ TEST_CASE("VAMS parameter aliases can override a parameter and cannot be read by
         {"chained paramset assignments canonicalize their target before comparison",
          "paramset p leaf; parameter real setting = 1.0; aliasparam s = setting; "
          ".r = setting; endparamset "
-         "paramset q p; .setting = 2.0; .s = 3.0; endparamset module top; q u(); endmodule",
+         "paramset q p; parameter real unused = 0; .setting = 2.0; .s = 3.0; endparamset module "
+         "top; q u(); endmodule",
          {diag::DuplicateParamAssignment}},
         {"a conflicting alias is diagnosed for the overload that declares it",
          "paramset p leaf; parameter real setting = 1.0; aliasparam s = setting; "
          ".r = setting; endparamset "
          "paramset p leaf; parameter real other = 1.0; aliasparam s = other; "
          ".r = other; endparamset "
-         "paramset q p; .setting = 2.0; .s = 3.0; endparamset module top; q u(); endmodule",
+         "paramset q p; parameter real unused = 0; .setting = 2.0; .s = 3.0; endparamset module "
+         "top; q u(); endmodule",
          {diag::DuplicateParamAssignment}},
         {"inline and defparam overrides of a paramset cannot use separate spellings",
          "paramset p leaf; parameter real setting = 1.0; aliasparam s = setting; "

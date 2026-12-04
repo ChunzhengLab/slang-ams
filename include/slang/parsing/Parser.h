@@ -443,6 +443,8 @@ private:
     syntax::NatureAttributeReferenceSyntax& parseNatureAttributeReference(syntax::ExpressionSyntax& net);
     syntax::ExpressionSyntax& parseParamValueRanges(syntax::ExpressionSyntax& expr);
     void checkDelayScaleFactor(const syntax::ExpressionSyntax& delay);
+    void checkVamsParameterPortDefaults(
+        const syntax::SeparatedSyntaxList<syntax::DeclaratorSyntax>& declarators);
     void parseBranchTerminalList(Token& openParen, SmallVectorBase<syntax::TokenOrSyntax>& terminals, Token& closeParen);
     syntax::HierarchicalBranchReferenceSyntax& parseHierarchicalBranchReference(syntax::ExpressionSyntax& instance);
     syntax::ParamSetDeclarationSyntax& parseParamSetDeclaration(AttrList attributes);

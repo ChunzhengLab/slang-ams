@@ -100,10 +100,12 @@ TEST_CASE("VAMS paramset counterexamples") {
          "paramset card missing; parameter real p = 1.0; .p = p; endparamset",
          {diag::InvalidParamsetTarget}},
         {"cycle [6.4]",
-         "paramset a b; endparamset paramset b a; endparamset module top; a inst(); endmodule",
+         "paramset a b; parameter real k = 1; .k = k; endparamset "
+         "paramset b a; parameter real k = 1; .k = k; endparamset module top; a inst(); endmodule",
          {diag::RecursiveParamset}},
         {"ambiguity [6.4.2]",
-         "paramset a core; .p = 1.0; endparamset paramset a core; .p = 2.0; endparamset "
+         "paramset a core; parameter real unused = 0; .p = 1.0; endparamset paramset a core; "
+         "parameter real unused = 0; .p = 2.0; endparamset "
          "module top; a inst(); endmodule",
          {diag::AmbiguousParamset}},
         {"out-of-range instance parameter [6.4.2]",
@@ -111,15 +113,16 @@ TEST_CASE("VAMS paramset counterexamples") {
          "module top; a #(.p(0.0)) inst(); endmodule",
          {diag::NoMatchingParamset}},
         {"unknown override [6.4.2]",
-         "paramset a core; .p = 1.0; endparamset "
+         "paramset a core; parameter real unused = 0; .p = 1.0; endparamset "
          "module top; a #(.missing(1.0)) inst(); endmodule",
          {diag::NoMatchingParamset}},
         {"type parameter [6.4]",
          "paramset a core; parameter reg p = 0; .p = p; endparamset",
          {diag::InvalidParamsetDeclaration}},
         {"defparam under the selected module [6.3.1]",
-         "module wrapper; core dut(); defparam dut.p = 2.0; endmodule "
-         "paramset a wrapper; endparamset module top; a inst(); endmodule",
+         "module wrapper; parameter real g = 1; core dut(); defparam dut.p = 2.0; endmodule "
+         "paramset a wrapper; parameter real k = 1; .g = k; endparamset "
+         "module top; a inst(); endmodule",
          {diag::DefparamUnderParamset}},
         {"local paramset parameter cannot be overridden",
          "paramset a core; localparam real scale = 1.0; .p = scale; endparamset "
@@ -146,10 +149,11 @@ TEST_CASE("VAMS paramset counterexamples") {
          "module top; a inst(); endmodule",
          {}},
         {"paramset parameter assignments cannot be looped",
-         "paramset a core; repeat (2) .p = 1.0; endparamset",
+         "paramset a core; parameter real unused = 0; repeat (2) .p = 1.0; endparamset",
          {diag::InvalidParamsetAssignmentStatement}},
         {"unknown assignment [6.4.1]",
-         "paramset a core; .missing = 1.0; endparamset module top; a inst(); endmodule",
+         "paramset a core; parameter real unused = 0; .missing = 1.0; endparamset module top; a "
+         "inst(); endmodule",
          {diag::UnknownParamsetAssignment}},
         {"unknown output [6.4.3]",
          "paramset a core; real out; out = .missing; endparamset "
@@ -204,7 +208,7 @@ endmodule
 TEST_CASE("VAMS paramset assignment warning follows possible paths") {
     const Counterexample cases[] = {
         {"6.4.1 sequential reassignment warns even for an uninstantiated paramset",
-         "paramset card leaf; .gain = 1.0; .gain = 2.0; endparamset",
+         "paramset card leaf; parameter real unused = 0; .gain = 1.0; .gain = 2.0; endparamset",
          {diag::VamsParamsetReassignment}},
         {"6.4.1 alternatives do not assign twice",
          "paramset card leaf; parameter integer s = 0; "
@@ -247,8 +251,8 @@ paramset chooseRange two;
     localparam integer active = n from [1:3];
     .id = 2;
 endparamset
-paramset choosePort one; .id = 3; endparamset
-paramset choosePort two; .id = 4; endparamset
+paramset choosePort one; parameter real unused = 0; .id = 3; endparamset
+paramset choosePort two; parameter real unused = 0; .id = 4; endparamset
 module top;
     wire a, b, c;
     chooseRange #(1) ranged(.x(a));
@@ -305,10 +309,12 @@ paramset missing absent_module;
     .width = ignored;
 endparamset
 paramset outer missing;
-    .ignored = 2;
+    parameter integer k = 2;
+    .ignored = k;
 endparamset
 paramset overloaded unavailable;
     parameter integer width = undefined_default;
+    .width = width;
 endparamset
 paramset overloaded leaf;
     parameter integer width = 5;
@@ -331,7 +337,7 @@ endmodule
     invalid.addSyntaxTree(SyntaxTree::fromFileInMemory("interface ifc; endinterface",
                                                        SyntaxTree::getDefaultSourceManager()));
     invalid.addSyntaxTree(parseVams(R"(
-paramset bad ifc; endparamset
+paramset bad ifc; parameter integer w = 1; .width = w; endparamset
 module m; bad b(); endmodule
 )"));
     std::vector<DiagCode> errors;

@@ -2446,6 +2446,32 @@ module ana(out); output out; electrical out; analog V(out) <+ 1; endmodule
 module top; wire n; dig d(n); ana a(n); endmodule
 ```
 
+-Wvams-continuous-assign
+Issued for a continuous assignment in Verilog-AMS source whose left-hand side is
+a variable. Verilog-AMS extends IEEE 1364-2005, which allows only nets there, but
+many tools accept SystemVerilog's meaning, under which the assignment is the
+variable's only driver; slang takes it that way.
+```
+module m;
+    reg r;
+    wire w;
+    assign r = w;
+endmodule
+```
+
+-Wvams-paramset-declaration
+Issued for a paramset with no parameter or variable declaration. The LRM grammar
+requires at least one, but real code and tools write a paramset with assignments
+alone to fix the parameters of a module, or an empty one that renames it.
+```
+module c;
+    parameter real r = 1;
+endmodule
+paramset ps c;
+    .r = 2;
+endparamset
+```
+
 -Wvams-port-direction
 Issued for a port of a Verilog-AMS module that has a discipline but no direction
 declaration. The LRM requires one for every port, but its own examples and some

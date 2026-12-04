@@ -482,6 +482,7 @@ const Expression& ContinuousAssignSymbol::getAssignment() const {
     assign = &Expression::bind(syntax->as<ExpressionSyntax>(), context,
                                ASTFlags::AssignmentAllowed);
     vams::checkWrealAssignment(*assign, context);
+    vams::checkContinuousAssignment(*assign, context);
 
     return *assign;
 }

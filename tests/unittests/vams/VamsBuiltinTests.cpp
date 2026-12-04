@@ -395,7 +395,8 @@ TEST_CASE("VAMS statistical function argument checks and runtime evaluation") {
          {diag::ValueMustBePositive}},
         {"9.13.2 a Monte Carlo qualifier is outside the runtime signature",
          "module m; real n; initial n = $rdist_normal(1, 0, 1, \"instance\"); endmodule "
-         "paramset p m; endparamset",
+         "module c; parameter real k = 1; endmodule "
+         "paramset p c; parameter real g = 1; .k = g; endparamset",
          {diag::TooManyArguments}},
         {"9.13 runtime samples require a simulator",
          "module m; localparam real n = $rdist_normal(1, 0, 1); endmodule",

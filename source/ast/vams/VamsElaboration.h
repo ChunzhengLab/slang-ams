@@ -295,10 +295,23 @@ void checkCollapsedWrealDrivers(const Compilation& compilation,
 /// True when the VAMS real-net rules supersede SV nettype matching on this port.
 bool isWrealConnection(const PortSymbol& port, const Expression& actual);
 
+/// Whether the module, interface, or program around a scope comes from a source
+/// file parsed as Verilog-AMS.
+bool isInVamsSource(const Scope& scope);
+
+/// Checks that a continuous assignment in Verilog-AMS source drives only nets, as
+/// IEEE 1364-2005, which Verilog-AMS extends, requires [A.6.1 net_assignment].
+void checkContinuousAssignment(const Expression& assignment, const ASTContext& context);
+
 /// Checks that a continuous assignment or a real net's initializer connects real values [3.7].
 void checkWrealAssignment(const Expression& assignment, const ASTContext& context);
 void checkWrealInitializer(const Symbol& symbol, const Expression& initializer,
                            const ASTContext& context);
+
+/// Checks that a variable's initializer in Verilog-AMS source is a constant
+/// expression [A.2.2.1 real_type, variable_type].
+void checkVariableInitializer(const Symbol& symbol, const Expression& initializer,
+                              const ASTContext& context);
 
 void serializeNet(const NetSymbol& net, ASTSerializer& serializer);
 

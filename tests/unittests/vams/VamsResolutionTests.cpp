@@ -709,3 +709,46 @@ module top; wire w; mid m(w); digital_out d(w); endmodule
     CHECK(discipline(false) == "");
     CHECK(discipline(true) == "ddiscrete");
 }
+
+TEST_CASE("VAMS default_discipline applies from where it appears") {
+    // A directive inside a module applies to the signals declared after it [10.2].
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, R"(
+module dig(a, b);
+    input a; reg ra; always @(a) ra = a;
+`default_discipline ddiscrete
+    input b; reg rb; always @(b) rb = b;
+endmodule
+`default_discipline
+module top; wire n1, n2; dig d(n1, n2); analog_out o1(n1); analog_out o2(n2); endmodule
+)")));
+    std::vector<DiagCode> codes;
+    for (auto& diag : compilation.getAllDiagnostics())
+        codes.push_back(diag.code);
+    CHECK(std::ranges::count(codes, diag::UnresolvedMixedSignal) == 1);
+
+    auto& resolution = compilation.getVamsState().getResolution(compilation);
+    auto before = resolution.findSegment("top.d.a");
+    auto after = resolution.findSegment("top.d.b");
+    REQUIRE(before);
+    REQUIRE(after);
+    CHECK(!before->discipline);
+    REQUIRE(after->discipline);
+    CHECK(after->discipline->name == "ddiscrete");
+    CHECK(after->source == DisciplineSource::Default);
+}
+
+TEST_CASE("VAMS port connections through selects and concatenations") {
+    // A discipline belongs to a whole net [3.6], so a select joins the net's
+    // segment, and each net of a concatenation is connected to the port.
+    auto select = allCodes(R"(
+module top; wire [1:0] n; digital_in d(n[0]); analog_out a(n[0]); endmodule
+)");
+    CHECK(select == std::vector{diag::UnresolvedMixedSignal});
+
+    auto concat = allCodes(R"(
+module dig2(in); input [1:0] in; reg [1:0] r; always @(in) r = in; endmodule
+module top; wire x, y; dig2 d({x, y}); analog_out a(x); endmodule
+)");
+    CHECK(concat == std::vector{diag::UnresolvedMixedSignal});
+}

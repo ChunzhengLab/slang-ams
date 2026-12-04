@@ -109,8 +109,11 @@ void VariableSymbol::fromSyntax(Compilation& compilation, const DataDeclarationS
 
         // If this is a static variable in a procedural context and it has an initializer,
         // the spec requires that the static keyword must be explicitly provided.
+        // Verilog-AMS has no lifetime keywords; its initializers are constant
+        // instead [A.2.2.1 real_type, variable_type].
         if (*lifetime == VariableLifetime::Static && !hasExplicitLifetime &&
-            declarator->initializer && scope.isProceduralContext()) {
+            declarator->initializer && scope.isProceduralContext() &&
+            !vams::isInVamsSource(scope)) {
             scope.addDiag(diag::StaticInitializerMustBeExplicit, declarator->name.range());
         }
 

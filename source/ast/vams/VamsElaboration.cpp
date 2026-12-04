@@ -37,6 +37,7 @@
 #include "slang/diagnostics/LookupDiags.h"
 #include "slang/diagnostics/VamsDiags.h"
 #include "slang/syntax/AllSyntax.h"
+#include "slang/syntax/SyntaxTree.h"
 #include "slang/text/SourceManager.h"
 
 namespace slang::ast {
@@ -417,6 +418,51 @@ bool isLeafStatement(SyntaxKind kind) {
             return true;
         default:
             return false;
+    }
+}
+
+bool isInVamsSource(const Scope& scope) {
+    // An analog function's members are made before the function joins its module.
+    if (auto syntax = scope.asSymbol().getSyntax(); syntax && isAnalogFunction(*syntax))
+        return true;
+
+    auto body = scope.getContainingInstance();
+    if (!body)
+        return false;
+    auto tree = body->getDefinition().syntaxTree;
+    return tree && tree->getMetadata().hasVamsSource;
+}
+
+void checkContinuousAssignment(const Expression& expression, const ASTContext& context) {
+    auto assignment = expression.as_if<AssignmentExpression>();
+    if (!assignment || !isInVamsSource(*context.scope))
+        return;
+
+    auto check = [&](auto& self, const Expression& lhs) -> void {
+        if (auto concat = lhs.as_if<ConcatenationExpression>()) {
+            for (auto operand : concat->operands())
+                self(self, *operand);
+            return;
+        }
+        auto symbol = lhs.getSymbolReference();
+        if (symbol && VariableSymbol::isKind(symbol->kind)) {
+            context.addDiag(diag::VamsContinuousAssignToVariable, lhs.sourceRange) << symbol->name;
+        }
+    };
+    check(check, assignment->left());
+}
+
+void checkVariableInitializer(const Symbol& symbol, const Expression& initializer,
+                              const ASTContext& context) {
+    if (symbol.kind != SymbolKind::Variable || initializer.bad() ||
+        !isInVamsSource(*context.scope)) {
+        return;
+    }
+
+    ASTContext constContext = context;
+    constContext.flags |= ASTFlags::NonProcedural;
+    if (!constContext.tryEval(initializer)) {
+        context.addDiag(diag::VamsNonConstantInitializer, initializer.sourceRange) << symbol.name;
     }
 }
 

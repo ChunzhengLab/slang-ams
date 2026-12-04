@@ -1148,6 +1148,8 @@ ParameterDeclarationBaseSyntax& Parser::parseParameterDecl(Token keyword, Token*
                 buffer.push_back(consume());
             }
             decls = SeparatedSyntaxList<DeclaratorSyntax>(alloc, buffer);
+
+            checkVamsParameterPortDefaults(decls);
         }
 
         return factory.parameterDeclaration(keyword, type, decls);
