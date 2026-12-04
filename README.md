@@ -1,14 +1,14 @@
-slang-vams - SystemVerilog and Verilog-AMS Language Services
-=============================================================
+slang-ams - SystemVerilog and Verilog-AMS Language Services
+============================================================
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-This is a fork of [slang](https://github.com/MikePopoloski/slang) that adds support for
+slang-ams is a fork of [slang](https://github.com/MikePopoloski/slang) that adds support for
 Verilog-AMS, the analog and mixed-signal extensions to Verilog (Accellera VAMS-2023). It can
 compile and check Verilog-A device models and mixed-signal designs, and Verilog-AMS modules
 can sit in the same design as SystemVerilog ones. The SystemVerilog side is just upstream
 slang, so the documentation at https://sv-lang.com applies there.
 
-The work lives on the `vams` branch. It isn't meant to be merged upstream.
+It follows upstream slang, but isn't meant to be merged back into it.
 
 ### Features
 -   Parse and elaborate Verilog-A and Verilog-AMS the way the LRM describes them, from
@@ -27,8 +27,8 @@ The work lives on the `vams` branch. It isn't meant to be merged upstream.
 
 It builds the same way as slang:
 ```
-git clone -b vams https://github.com/ChunzhengLab/slang.git
-cd slang
+git clone https://github.com/ChunzhengLab/slang-ams.git
+cd slang-ams
 cmake -B build
 cmake --build build -j
 ```
