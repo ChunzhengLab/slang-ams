@@ -73,11 +73,26 @@ module top; electrical a, b; dev d(a, b); endmodule
 )");
     CHECK(found == Found{{diag::VamsFloatingNode, "probed"}});
 
-    // Code with errors may have lost the contribution that determines a net.
+    // Code with errors may have lost the contribution that determines a net,
+    // so a module with errors is skipped; the others are still checked.
     CHECK(lint(R"(
-module dev(p); inout p; electrical p; electrical m;
+module broken(p); inout p; electrical p; electrical m;
     analog begin I(p, m) <+ undeclared; I(m) <+ V(m); end
 endmodule
+module clean(p); inout p; electrical p; electrical probed;
+    branch (p, p) unused;
+    analog I(p) <+ V(probed);
+endmodule
+module top; electrical a; broken b(a); clean c(a); endmodule
+)",
+               true) == Found{{diag::VamsFloatingNode, "probed"},
+                              {diag::VamsSelfBranch, "p"},
+                              {diag::VamsUnusedBranch, "unused"}});
+
+    // An error outside any module may affect them all.
+    CHECK(lint(R"(
+discipline bad; potential Nowhere; enddiscipline
+module dev(p); inout p; electrical p; electrical probed; analog I(p) <+ V(probed); endmodule
 module top; electrical a; dev d(a); endmodule
 )",
                true)

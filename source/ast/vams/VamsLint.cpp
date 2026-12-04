@@ -201,6 +201,47 @@ private:
     }
 };
 
+// The module definitions whose code has errors so far: semantic errors in
+// their instance bodies, or parse errors in the files that declare them.
+struct ErrorScopes {
+    flat_hash_set<const DefinitionSymbol*> definitions;
+    flat_hash_set<const syntax::SyntaxTree*> trees;
+
+    // An error outside any module, as in a discipline or connect rules, which
+    // may affect every module.
+    bool unattributed = false;
+
+    explicit ErrorScopes(const Compilation& compilation) {
+        compilation.getIssuedDiagnostics().visit([&](const Diagnostic& diag) {
+            if (!diag.isError())
+                return;
+
+            auto scope = diag.symbol->isScope() ? &diag.symbol->as<Scope>()
+                                                : diag.symbol->getParentScope();
+            auto body = scope ? scope->getContainingInstance() : nullptr;
+            if (body)
+                definitions.insert(&body->getDefinition());
+            else
+                unattributed = true;
+        });
+
+        for (auto& tree : compilation.getSyntaxTrees()) {
+            if (std::ranges::any_of(tree->diagnostics(),
+                                    [](const Diagnostic& d) { return d.isError(); })) {
+                trees.insert(tree.get());
+            }
+        }
+    }
+
+    bool isClean(const Symbol& symbol) const {
+        auto body = symbol.getParentScope()->getContainingInstance();
+        if (!body)
+            return false;
+        auto& definition = body->getDefinition();
+        return !definitions.contains(&definition) && !trees.contains(definition.syntaxTree);
+    }
+};
+
 } // namespace
 
 void lintDesign(Compilation& compilation) {
@@ -212,24 +253,20 @@ void lintDesign(Compilation& compilation) {
         instance->visit(visitor);
 
     // The remaining checks need every use of a net or a branch, which code with
-    // errors may have lost, so they run only on a design without errors.
-    if (compilation.hasIssuedErrors() ||
-        std::ranges::any_of(compilation.getSyntaxTrees(), [](auto& tree) {
-            return std::ranges::any_of(tree->diagnostics(),
-                                       [](const Diagnostic& d) { return d.isError(); });
-        })) {
+    // errors may have lost, so they skip the modules with errors.
+    ErrorScopes errors(compilation);
+    if (errors.unattributed)
         return;
-    }
 
     // A continuous net that nothing above reaches has no equation for its
     // potential, which the analog solver cannot determine.
     for (auto net : visitor.candidates) {
-        if (!visitor.fed.contains(net))
+        if (!visitor.fed.contains(net) && errors.isClean(*net))
             net->getParentScope()->addDiag(diag::VamsFloatingNode, net->location) << net->name;
     }
 
     for (auto branch : visitor.branches) {
-        if (!visitor.accessedBranches.contains(branch))
+        if (!visitor.accessedBranches.contains(branch) && errors.isClean(*branch))
             branch->getParentScope()->addDiag(diag::VamsUnusedBranch, branch->location)
                 << branch->name;
     }

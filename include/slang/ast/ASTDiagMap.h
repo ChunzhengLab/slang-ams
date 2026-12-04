@@ -12,6 +12,7 @@
 
 #include "slang/diagnostics/Diagnostics.h"
 #include "slang/util/FlatMap.h"
+#include "slang/util/Function.h"
 
 namespace slang::ast {
 
@@ -26,6 +27,9 @@ public:
     /// Coalesces all issued diagnostics into a set that is ready for presenting.
     /// If the @a sourceManager is provided it will be used to sort the diagnostics.
     Diagnostics coalesce(const SourceManager* sourceManager);
+
+    /// Calls @a callback for every diagnostic added so far, in no particular order.
+    void visit(function_ref<void(const Diagnostic&)> callback) const;
 
 private:
     static void coalesceGroup(Diagnostics& results, DiagCode code,

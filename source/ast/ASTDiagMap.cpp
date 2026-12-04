@@ -24,6 +24,13 @@ Diagnostic& ASTDiagMap::add(Diagnostic diag, bool& isNew) {
     return it->second.back();
 }
 
+void ASTDiagMap::visit(function_ref<void(const Diagnostic&)> callback) const {
+    for (auto& [key, diagList] : map) {
+        for (auto& diag : diagList)
+            callback(diag);
+    }
+}
+
 Diagnostics ASTDiagMap::coalesce(const SourceManager* sourceManager) {
     Diagnostics results;
     for (auto& [key, diagList] : map) {

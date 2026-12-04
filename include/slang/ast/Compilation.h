@@ -432,6 +432,10 @@ public:
     /// Gets all of the diagnostics produced during compilation.
     const Diagnostics& getAllDiagnostics();
 
+    /// Gets the semantic diagnostics issued so far, without elaborating the design.
+    /// Checks that run during elaboration use it to see what has failed before them.
+    const ASTDiagMap& getIssuedDiagnostics() const { return diagMap; }
+
     /// Captures diagnostics issued while it is alive instead of adding them
     /// to the compilation's main diagnostic set. Useful for getting
     /// diagnostics from operations on an already-elaborated compilation,

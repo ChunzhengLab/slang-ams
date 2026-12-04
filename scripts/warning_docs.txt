@@ -2464,7 +2464,9 @@ Issued for a continuous net that the code of its module refers to, but whose
 potential nothing determines: no contribution reaches a branch it terminates, it is
 not a port, and no instance port is connected to it. The analog solver has no
 equation for such a node. Nets not referenced at all are left to -Wunused-net. The
-check needs every use of a net, so it runs only on a design without errors.
+check needs every use of a net, so it skips modules with errors, and the whole
+design when an error lies outside any module. A hierarchical contribution from a
+module with errors may have been lost, so a net it reaches can be reported.
 ```
 module m(p);
     inout p;
@@ -2486,7 +2488,7 @@ endmodule
 
 -Wvams-unused-branch
 Issued for a named branch that no access function reaches. Like
--Wvams-floating-node, it runs only on a design without errors.
+-Wvams-floating-node, it skips modules with errors.
 ```
 module m(p, n);
     inout p, n;

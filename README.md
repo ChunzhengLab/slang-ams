@@ -1,85 +1,72 @@
-slang - SystemVerilog Language Services
-=======================================
-![](https://github.com/MikePopoloski/slang/workflows/CI%20Build/badge.svg)
-[![codecov](https://codecov.io/gh/MikePopoloski/slang/branch/master/graph/badge.svg)](https://codecov.io/gh/MikePopoloski/slang)
-[![PyPI](https://img.shields.io/pypi/v/pyslang.svg)](https://pypi.org/project/pyslang/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/MikePopoloski/slang/blob/master/LICENSE)
+slang-vams - SystemVerilog and Verilog-AMS Language Services
+=============================================================
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-slang is a software library that provides various components for lexing, parsing, type checking, and elaborating SystemVerilog code. It comes with an executable tool that can compile and statically analyze any SystemVerilog project, but it is also intended to be usable as a front end for synthesis tools, simulators, linters, code editors, and refactoring tools.
+This is a fork of [slang](https://github.com/MikePopoloski/slang), the SystemVerilog compiler
+front end, that adds Verilog-AMS (Accellera VAMS-2023). Everything slang does for
+SystemVerilog still works unchanged; Verilog-AMS and SystemVerilog modules can be mixed in
+one design. The work lives on the `vams` branch and is not intended for upstream.
 
-slang is the fastest and most compliant SystemVerilog frontend (according to the open source [chipsalliance test suite](https://github.com/chipsalliance/sv-tests)).
+For SystemVerilog itself, the slang documentation applies: https://sv-lang.com
 
-Full documentation is available on the website: https://sv-lang.com
+### What it handles
+-   **Verilog-A**: natures and disciplines, branches, access functions and contributions,
+    analog operators and filters, events, analog functions, parameter ranges, paramsets,
+    and the system functions and parameters of the LRM.
+-   **Mixed signal**: discipline resolution by the basic or detailed algorithm of Annex F,
+    connect rules and the connect modules they insert, `wreal`, driver access functions,
+    and the domain rules between analog and digital code.
+-   **Synopsys VCS AMS** (`--compat synopsys-ams`): the `$snps_*` functions, real-valued
+    nettypes, `wreal` in Verilog and SystemVerilog, and the simulator's default connect rules.
+    Cadence extensions are not supported.
+-   **Lint**: slang's unused-code analysis follows AMS semantics, so contributions drive
+    nets and output variables count as used. There are also AMS rules for floating nodes,
+    branches between a net and itself, unused branches, and conflicting nodesets.
+-   **Export**: `--ast-json` carries the elaborated AMS results, such as each net's
+    discipline and domain, nodesets, and where connect modules go.
 
-### Features
--   Fully parse, elaborate, and analyze all SystemVerilog features.
--   Be robust about compilation, no matter how broken the source text. This makes the compiler usable in editor highlighting and completion scenarios, where the code is likely to be broken because the user is still writing it.
--   The parse tree should round trip back to the original source, making it easy to write refactoring and code generation tools.
--   Provide great error messages, ala clang.
--   Be fast and robust in the face of production-scale projects.
-
-### Use Cases
-Some examples of things you can use slang for:
--   Very fast syntax checking and linting tool
--   Dumping the AST of your project to JSON
--   Source code introspection via included Python bindings
--   SystemVerilog code generation and refactoring
--   As the engine for an editor language server
--   As a fast and robust preprocessor that sits in front of downstream tools
--   As a frontend for a synthesis or simulation tool, by including slang as a library
+Files ending in `.va` and `.vams` are read as Verilog-AMS; see the Verilog-AMS section of
+`docs/command-line-ref.dox` for the options and the keyword versions.
 
 ### Getting Started
 
-Pre-built binaries for Linux, macOS, and Windows are available on the [releases page](https://github.com/MikePopoloski/slang/releases).
-
-Instructions on building slang from source are [here](https://sv-lang.com/building.html). The tl;dr is:
 ```
-git clone https://github.com/MikePopoloski/slang.git
+git clone -b vams https://github.com/ChunzhengLab/slang.git
 cd slang
 cmake -B build
 cmake --build build -j
+build/bin/slang -I vams/include design.vams
 ```
 
-The slang binary can be run on your code right out of the box; check out the [user manual](https://sv-lang.com/user-manual.html) for more information about how it works.
+`vams/include` holds the standard headers, such as `disciplines.vams`, so
+`` `include "disciplines.vams" `` works as in any AMS simulator. Some useful options:
 
-If you're looking to use slang as a library, please read through the [developer guide](https://sv-lang.com/developer-guide.html).
+| Option | Effect |
+|---|---|
+| `--compat synopsys-ams` | Accept the VCS AMS extensions |
+| `--ams-dresolution` | Use the detailed discipline resolution algorithm |
+| `--ams-discipline <name>` | Default discrete discipline of unresolved nets |
+| `--ast-json <file>` | Dump the AST, with a `vams` member for the AMS results |
+| `-Wunused` | Also report unused branches, nets, and variables |
 
-The project also includes Python bindings for the library, which can be installed via PyPI:
-```
-pip install pyslang
-```
-See the `pyslang` directory in this repository for tests and examples that show how to use the Python API.
+### Status
 
-### Try It Out
+Validated against real code as well as the unit tests (`build/bin/unittests "*VAMS*"`):
 
-Experiment with parsing, type checking, and error detection live [on the web](https://sv-lang.com/explore/) (inspired by Matt Godbolt's excellent [Compiler Explorer](https://godbolt.org/)).
+-   102 open-source compact models (BSIM, HiSIM, PSP, VBIC, and others): 99 elaborate
+    without errors. The other three are invalid: one uses undeclared names, and two have
+    parameter defaults outside their own declared ranges.
+-   427 mixed-signal files from 34 open-source projects: every failure has been reviewed
+    and none comes from a gap in the Verilog-AMS support. The causes are other vendors'
+    extensions, simulator dialects, missing files, invalid code, and a few SystemVerilog
+    issues in slang itself.
 
-### Contact & Support
-
-If you encounter a bug, have questions, or want to contribute, please get in touch by opening a GitHub issue or discussion thread.
-
-Contributions are welcome, whether they be in the form of bug reports, comments, suggestions, documentation improvements, or full fledged new features via pull requests.
+The implementation is in `source/ast/vams/`, `include/slang/ast/vams/`, and
+`source/parsing/Parser_vams.cpp`, apart from small hooks into slang's own code. The tests
+are in `tests/unittests/vams/`.
 
 ### License
 
-slang is licensed under the MIT license:
-
->   Copyright (c) 2015-2026 Michael Popoloski
->
->   Permission is hereby granted, free of charge, to any person obtaining a copy
->   of this software and associated documentation files (the "Software"), to deal
->   in the Software without restriction, including without limitation the rights
->   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
->   copies of the Software, and to permit persons to whom the Software is
->   furnished to do so, subject to the following conditions:
->
->   The above copyright notice and this permission notice shall be included in
->   all copies or substantial portions of the Software.
->
->   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
->   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
->   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
->   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
->   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
->   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
->   THE SOFTWARE.
+slang and this fork are licensed under the MIT license; see [LICENSE](LICENSE).
+The Verilog-AMS LRM is © Accellera Systems Initiative. The headers in `vams/include`
+are verbatim copies of the standard's, which its license allows to be distributed.
