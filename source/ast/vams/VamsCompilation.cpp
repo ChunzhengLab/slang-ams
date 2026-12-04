@@ -99,8 +99,11 @@ void CompilationState::setDiscipline(const VariableSymbol& variable,
 }
 
 const DisciplineResolution& CompilationState::getResolution(Compilation& compilation) {
-    if (!resolution)
-        resolution = std::make_unique<DisciplineResolution>(compilation, resolutionMode);
+    if (!resolution) {
+        auto mode = compilation.getOptions().amsDetailedResolution ? ResolutionMode::Detailed
+                                                                   : resolutionMode;
+        resolution = std::make_unique<DisciplineResolution>(compilation, mode);
+    }
     return *resolution;
 }
 

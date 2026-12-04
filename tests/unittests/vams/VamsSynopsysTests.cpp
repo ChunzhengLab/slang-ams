@@ -4,6 +4,7 @@
 #include "VamsTest.h"
 
 #include "slang/analysis/AnalysisManager.h"
+#include "slang/ast/symbols/AttributeSymbol.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/MemberSymbols.h"
@@ -133,6 +134,19 @@ TEST_CASE("VAMS Synopsys --compat synopsys-ams driver wiring and predefined macr
     CHECK(wrealOption({"--compat", "synopsys-ams", "--wreal", "init_val_z"}) == "");
     CHECK(!wrealOption({"--compat", "synopsys-ams", "--wreal", "bogus"}));
     CHECK(!wrealOption({"--wreal", "res_sum"}));
+
+    // --ams-discipline and --ams-dresolution, VCS's -ams_discipline and
+    // -ams_dresolution, work in every mode.
+    {
+        Driver d;
+        d.addStandardArgs();
+        const char* args[] = {"slang", "--ams-discipline", "logic", "--ams-dresolution"};
+        REQUIRE(d.parseCommandLine(4, args));
+        REQUIRE(d.processOptions(false));
+        auto options = d.createOptionBag().getOrDefault<CompilationOptions>();
+        CHECK(options.amsDefaultDiscipline == "logic");
+        CHECK(options.amsDetailedResolution);
+    }
 
     auto bag = driver.createOptionBag();
     CHECK(bag.getOrDefault<CompilationOptions>().vamsCompat == vams::VendorCompat::Synopsys);
@@ -1169,4 +1183,83 @@ module top; wreal w; assign w = 1.0; assign w = 2.0; sub s(w); endmodule
         INFO(resolution);
         CHECK(errors(resolution).empty());
     }
+}
+
+TEST_CASE("VAMS Synopsys simulator bridges for mixed ports") {
+    // In the Verilog-AMS flow VCS bridges a mixed port itself with its default
+    // connect rules when the design has none, and a nettype or real signal with
+    // an interface element (-realport is the default there); with rules of the
+    // design, the LRM applies.
+    constexpr std::string_view vams = R"(
+nature Voltage; units = "V"; access = V; abstol = 1u; endnature
+discipline electrical; potential Voltage; domain continuous; enddiscipline
+discipline logic; domain discrete; enddiscipline
+module res(p); input p; electrical p; analog V(p) <+ 0; endmodule
+module dig(in); input in; logic in; endmodule
+module ana(out); output out; electrical out; analog V(out) <+ 1; endmodule
+module mixed; wire n; dig d(n); ana a(n); endmodule
+)";
+    constexpr std::string_view sv = R"(
+import snps_msv_nettype_pkg::*;
+module tb; voltage_r vn; real rv; assign vn = 1.0; res r1(.p(vn)); res r2(.p(rv)); endmodule
+)";
+
+    auto compile = [&](bool synopsys, std::string_view rules) {
+        auto bag = synopsys ? synopsysBag() : Bag();
+        auto compilation = std::make_unique<Compilation>(bag);
+        compilation->addSyntaxTree(parseVamsWithBag(fmt::format("{}\n{}", vams, rules), bag));
+        if (synopsys)
+            compilation->addSyntaxTree(parseSvWithBag(sv, bag));
+        return compilation;
+    };
+    auto codes = [](Compilation& compilation) {
+        std::vector<DiagCode> result;
+        for (auto& diag : compilation.getAllDiagnostics())
+            result.push_back(diag.code);
+        return result;
+    };
+
+    // Without connect rules, the LRM needs one for the logic port [3.11].
+    auto lrm = compile(false, "");
+    CHECK(codes(*lrm) == std::vector{diag::NoConnectModule});
+
+    // VCS bridges all three ports itself.
+    auto vcs = compile(true, "");
+    CHECK(codes(*vcs).empty());
+    auto insertions = vcs->getVamsState().getResolution(*vcs).getInsertions();
+    std::vector<std::string> paths;
+    for (auto& insertion : insertions)
+        paths.push_back(insertion.instancePath + "." + std::string(insertion.port->name));
+    std::ranges::sort(paths);
+    CHECK(paths == std::vector<std::string>{"mixed.d.in", "tb.r1.p", "tb.r2.p"});
+    for (auto& insertion : insertions) {
+        CHECK(insertion.simulatorDefault);
+        CHECK(!insertion.rule);
+    }
+
+    // With connect rules of the design, they govern logic ports, but nettype and
+    // real signals still get VCS's interface elements.
+    auto ruled = compile(true, "connectmodule l2e(d, a); input d; output a; logic d; electrical a; "
+                               "endmodule\nconnectrules r; connect l2e; endconnectrules");
+    CHECK(codes(*ruled) == std::vector{diag::NoConnectModule});
+}
+
+TEST_CASE("VAMS Synopsys connect module power attributes") {
+    // (* snps_cm_power = "...", snps_cm_ground = "..." *) on a connect module
+    // instance or net tells VCS its supplies (PrimeSim AMS UG Ch. 7); attributes
+    // need no new syntax, and the AST keeps them.
+    auto bag = synopsysBag();
+    Compilation compilation(bag);
+    compilation.addSyntaxTree(parseVamsWithBag(R"(
+module top;
+    (* snps_cm_power = "top.vdd", snps_cm_ground = "top.vss" *) wire n;
+endmodule
+)",
+                                               bag));
+    CHECK(runErrors(compilation).empty());
+    auto& n = compilation.getRoot().lookupName<NetSymbol>("top.n");
+    auto attributes = compilation.getAttributes(n);
+    REQUIRE(attributes.size() == 2);
+    CHECK(attributes[0]->name == "snps_cm_power");
+    CHECK(attributes[1]->name == "snps_cm_ground");
 }

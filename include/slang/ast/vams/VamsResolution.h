@@ -66,6 +66,12 @@ struct SLANG_EXPORT ConnectInsertion {
     /// The connect statement that selects the connect module for this port
     /// [7.8.1], or nullptr if no connect rule fits.
     const ConnectInsertionRule* rule = nullptr;
+
+    /// Under --compat synopsys-ams, whether the simulator bridges the port with
+    /// its own connect module or interface element rather than a rule of the
+    /// design: when the design has no connect rules, or when a real-valued or
+    /// nettype signal meets a continuous one.
+    bool simulatorDefault = false;
 };
 
 /// The disciplines of the segments of every signal that reaches the continuous

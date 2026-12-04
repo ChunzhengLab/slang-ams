@@ -637,3 +637,75 @@ module top; wire w; s1 u1(w); s2 u2(w); endmodule
     CHECK(segment->discipline->name == "d2");
     CHECK(segment->source == DisciplineSource::Resolved);
 }
+
+TEST_CASE("VAMS default discrete discipline from the command line") {
+    // --ams-discipline names the discrete discipline of segments that nothing else
+    // gives one [3.8], after `default_discipline; it must be a discrete one.
+    auto source = R"(
+module dig(in); input in; reg r; always @(in) r = in; endmodule
+module top; wire n; dig d(n); analog_out a(n); endmodule
+)";
+    auto compile = [&](std::string_view discipline, bool detailed = false) {
+        CompilationOptions options;
+        options.amsDefaultDiscipline = std::string(discipline);
+        options.amsDetailedResolution = detailed;
+        Bag bag;
+        bag.set(options);
+        auto compilation = std::make_unique<Compilation>(bag);
+        compilation->addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, source)));
+        return compilation;
+    };
+    auto codes = [](Compilation& compilation) {
+        std::vector<DiagCode> result;
+        for (auto& diag : compilation.getAllDiagnostics())
+            result.push_back(diag.code);
+        return result;
+    };
+
+    auto none = compile("");
+    CHECK(codes(*none) == std::vector{diag::UnresolvedMixedSignal});
+
+    auto given = compile("ddiscrete");
+    CHECK(codes(*given) == std::vector{diag::NoConnectModule});
+    auto segment = given->getVamsState().getResolution(*given).findSegment("top.d.in");
+    REQUIRE(segment);
+    CHECK(segment->discipline->name == "ddiscrete");
+    CHECK(segment->source == DisciplineSource::Default);
+
+    auto reports = [&](std::string_view discipline, DiagCode code) {
+        auto compilation = compile(discipline);
+        auto found = codes(*compilation);
+        return std::ranges::find(found, code) != found.end();
+    };
+    CHECK(reports("electrical", diag::InvalidAmsDiscipline));
+    CHECK(reports("nosuch", diag::InvalidAmsDiscipline));
+
+    // The detailed algorithm applies it top-down too [F.2.2 step 5b].
+    auto detailed = compile("ddiscrete", true);
+    segment = detailed->getVamsState().getResolution(*detailed).findSegment("top.d.in");
+    REQUIRE(segment);
+    CHECK(segment->discipline->name == "ddiscrete");
+}
+
+TEST_CASE("VAMS detailed resolution passes a discrete parent's discipline down") {
+    // Below a discrete segment, a segment still without a discipline takes its
+    // parent's [F.2.2 step 5b]; the basic algorithm leaves it unknown.
+    auto source = R"(
+module leaf(p); inout p; wire p; endmodule
+module mid(q); inout q; ddiscrete q; leaf l(q); endmodule
+module top; wire w; mid m(w); digital_out d(w); endmodule
+)";
+    auto discipline = [&](bool detailed) -> std::string_view {
+        CompilationOptions options;
+        options.amsDetailedResolution = detailed;
+        Bag bag;
+        bag.set(options);
+        Compilation compilation(bag);
+        compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, source)));
+        auto segment =
+            compilation.getVamsState().getResolution(compilation).findSegment("top.m.l.p");
+        return segment && segment->discipline ? segment->discipline->name : ""sv;
+    };
+    CHECK(discipline(false) == "");
+    CHECK(discipline(true) == "ddiscrete");
+}

@@ -326,6 +326,12 @@ void Driver::addStandardArgs() {
     cmdLine.addEnum<CompatMode, CompatMode_traits>(
         "--compat", options.compat, "Attempt to increase compatibility with the specified tool",
         "<mode>");
+    cmdLine.add("--ams-discipline", options.amsDiscipline,
+                "The discrete discipline of Verilog-AMS nets that no declaration, connection "
+                "or `default_discipline gives one",
+                "<discipline>");
+    cmdLine.add("--ams-dresolution", options.amsDetailedResolution,
+                "Resolve Verilog-AMS disciplines with the detailed algorithm of Annex F.2.2");
     cmdLine.add("--wreal", options.wreal,
                 "With --compat synopsys-ams, how wreal nets resolve multiple drivers, as VCS's "
                 "-wreal option: res_def, 4state, res_avg, res_max, res_min, res_sum, or init_val_z",
@@ -1324,6 +1330,11 @@ void Driver::addCompilationOptions(Bag& bag) const {
         compatSettings.setMode(*options.compat);
         coptions.vamsCompat = compatSettings.getVamsCompat();
     }
+
+    if (options.amsDiscipline.has_value())
+        coptions.amsDefaultDiscipline = *options.amsDiscipline;
+    if (options.amsDetailedResolution == true)
+        coptions.amsDetailedResolution = true;
 
     // init_val_z only changes the initial value at simulation time.
     if (options.wreal.has_value() && *options.wreal != "init_val_z")

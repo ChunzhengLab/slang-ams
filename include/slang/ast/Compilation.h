@@ -264,6 +264,14 @@ struct SLANG_EXPORT CompilationOptions {
     /// VCS's -wreal option chooses: res_def, 4state, res_avg, res_max, res_min or
     /// res_sum. Empty leaves wreal without a resolver, single-driven [VAMS 3.7].
     std::string wrealResolution;
+
+    /// The discrete discipline of segments that nothing else gives one, after
+    /// any `default_discipline directive [VAMS 3.8, F.2]; VCS's -ams_discipline.
+    std::string amsDefaultDiscipline;
+
+    /// Resolve disciplines with the detailed algorithm rather than the basic one
+    /// [VAMS F.2.2]; VCS's -ams_dresolution.
+    bool amsDetailedResolution = false;
 };
 
 /// Information about how a bind directive applies to some definition

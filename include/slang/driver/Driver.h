@@ -286,6 +286,12 @@ public:
         /// VCS's -wreal option chooses.
         std::optional<std::string> wreal;
 
+        /// The default discrete discipline of Verilog-AMS discipline resolution.
+        std::optional<std::string> amsDiscipline;
+
+        /// Use the detailed discipline resolution algorithm.
+        std::optional<bool> amsDetailedResolution;
+
         /// Indicates which set of (min:typ:max) expressions is valid for this compilation.
         std::optional<ast::MinTypMax> minTypMax;
 

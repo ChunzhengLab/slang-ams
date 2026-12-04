@@ -151,6 +151,7 @@ public:
             }
         }
 
+        findGlobalDefault();
         for (auto top : compilation.getRoot().topInstances) {
             prefixes.emplace_back(top->name);
             expand(*top, prefixes.size() - 1);
@@ -182,8 +183,12 @@ public:
                 auto& insertion = insertions.emplace_back(prefixes[port.instancePrefix], port.port,
                                                           renumbered[port.upper],
                                                           renumbered[port.lower]);
-                insertion.rule = selectConnectModule(port, segments[insertion.upper],
-                                                     segments[insertion.lower]);
+                auto& upper = segments[insertion.upper];
+                auto& lower = segments[insertion.lower];
+                if (isBridgedBySimulator(upper, lower))
+                    insertion.simulatorDefault = true;
+                else
+                    insertion.rule = selectConnectModule(port, upper, lower);
             }
         }
     }
@@ -235,6 +240,44 @@ private:
     flat_hash_map<const InstanceBodySymbol*, DigitalUses> digitalUses;
     std::vector<const ConnectInsertionRule*> insertionRules;
     std::vector<const ConnectResolutionRule*> resolutionRules;
+    const DisciplineSymbol* globalDefault = nullptr;
+
+    // The discipline that --ams-discipline names, which must be a discrete one.
+    void findGlobalDefault() {
+        auto& name = compilation.getOptions().amsDefaultDiscipline;
+        if (name.empty())
+            return;
+
+        auto found = compilation.getVamsState().findGlobal(name);
+        globalDefault = found ? found->as_if<DisciplineSymbol>() : nullptr;
+        if (!globalDefault || globalDefault->getDomain() == DisciplineDomain::Continuous) {
+            compilation.getRoot().addDiag(diag::InvalidAmsDiscipline, SourceLocation::NoLocation)
+                << name;
+            globalDefault = nullptr;
+        }
+    }
+
+    // A net of a user-defined nettype, such as wreal or voltage_r, or a real
+    // variable: VCS bridges one to a continuous net with an interface element of
+    // its own (e2r, r2e, e2n, n2e) in the Verilog-AMS flow, where -realport is
+    // the default (VCS UG Ch. 33, Use Model; PrimeSim AMS UG Ch. 2).
+    static bool isNettypeOrRealSignal(const ValueSymbol& symbol) {
+        if (auto net = symbol.as_if<NetSymbol>())
+            return net->netType.netKind == NetType::UserDefined;
+        return symbol.getType().isFloating();
+    }
+
+    // Under --compat synopsys-ams, whether VCS bridges a mixed port itself: with
+    // its default connect rules when the design has none (PrimeSim AMS UG Ch. 6),
+    // or with an interface element for a nettype or real signal that has no
+    // discipline. Otherwise the port follows the LRM [3.11, 7.8].
+    bool isBridgedBySimulator(const NetSegment& upper, const NetSegment& lower) const {
+        if (!compilation.hasSynopsysAmsCompat())
+            return false;
+        auto& discrete = upper.domain == DisciplineDomain::Continuous ? lower : upper;
+        return insertionRules.empty() ||
+               (!discrete.discipline && isNettypeOrRealSignal(*discrete.symbol));
+    }
 
     size_t addNode(const ValueSymbol& symbol, const InstanceSymbol& instance, size_t prefix) {
         Node node{&symbol, &instance.body, prefix, {}};
@@ -271,7 +314,7 @@ private:
                 // Only whole nets are followed through ports; selects and
                 // concatenations are not resolved.
                 auto lowerSymbol = port->internalSymbol->as_if<ValueSymbol>();
-                auto upperSymbol = expr->getSymbolReference();
+                auto upperSymbol = expr->unwrapImplicitConversions().getSymbolReference();
                 auto upper = upperSymbol ? local.find(upperSymbol) : local.end();
                 if (!lowerSymbol || upper == local.end())
                     continue;
@@ -297,6 +340,11 @@ private:
             switch (member.kind) {
                 case SymbolKind::Net:
                     local[&member] = addNode(member.as<NetSymbol>(), instance, prefix);
+                    break;
+                case SymbolKind::Variable:
+                    // A variable connected to a port is a segment of the signal
+                    // too, such as a reg driving an input [3.6, F.2].
+                    local[&member] = addNode(member.as<VariableSymbol>(), instance, prefix);
                     break;
                 case SymbolKind::Instance: {
                     auto& child = member.as<InstanceSymbol>();
@@ -455,9 +503,10 @@ private:
 
         // A net used by digital behavioral code is discrete, and so is one whose
         // children are all discrete; any other is continuous [F.2.1 4a].
+        // Only a net can be continuous; a variable is digital [3.6].
         auto net = node.symbol->as_if<NetSymbol>();
         const bool isRealNet = net && (isWreal(*net) || getCollapsedWrealType(*net));
-        node.domain = anyContinuousChild && !isRealNet && !isUsedDigitally(node)
+        node.domain = net && anyContinuousChild && !isRealNet && !isUsedDigitally(node)
                           ? DisciplineDomain::Continuous
                           : DisciplineDomain::Discrete;
 
@@ -602,7 +651,9 @@ private:
 
     // The top-down pass of the detailed algorithm [F.2.2 step 5]: below a
     // continuous segment, a segment that no declaration made discrete and that
-    // digital code doesn't use is continuous too, with its parent's discipline.
+    // digital code doesn't use is continuous too, with its parent's discipline
+    // (5a). A segment still without a discipline takes its parent's, if their
+    // domains match, or else the default discipline (5b).
     void resolveDown(size_t index) {
         auto& parent = nodes[index];
         for (auto port : parent.children) {
@@ -617,25 +668,37 @@ private:
                 child.source = parent.discipline ? DisciplineSource::Resolved
                                                  : DisciplineSource::Unknown;
             }
+            if (undecided && !child.discipline) {
+                if (parent.discipline && parent.domain == child.domain) {
+                    child.discipline = parent.discipline;
+                    child.source = DisciplineSource::Resolved;
+                }
+                else {
+                    applyDefault(child);
+                }
+            }
             resolveDown(ports[port].lower);
         }
     }
 
-    // Applies `default_discipline to a segment whose children give it none [10.2].
+    // Applies `default_discipline to a segment whose children give it none [10.2],
+    // or else the discrete discipline of --ams-discipline [3.8].
     void applyDefault(Node& node) {
-        auto it = defaults.atModule.find(node.body->getDefinition().getSyntax());
-        if (it == defaults.atModule.end())
-            return;
+        const DisciplineSymbol* discipline = nullptr;
+        if (auto it = defaults.atModule.find(node.body->getDefinition().getSyntax());
+            it != defaults.atModule.end()) {
+            auto& inForce = it->second;
+            auto name = inForce.find(qualifierOf(*node.symbol));
+            if (name == inForce.end())
+                name = inForce.find(""sv);
+            if (name != inForce.end() && !name->second.empty()) {
+                auto found = compilation.getVamsState().findGlobal(name->second);
+                discipline = found ? found->as_if<DisciplineSymbol>() : nullptr;
+            }
+        }
+        if (!discipline && node.domain == DisciplineDomain::Discrete)
+            discipline = globalDefault;
 
-        auto& inForce = it->second;
-        auto name = inForce.find(qualifierOf(*node.symbol));
-        if (name == inForce.end())
-            name = inForce.find(""sv);
-        if (name == inForce.end() || name->second.empty())
-            return;
-
-        auto found = compilation.getVamsState().findGlobal(name->second);
-        auto discipline = found ? found->as_if<DisciplineSymbol>() : nullptr;
         if (discipline &&
             discipline->getDomain().value_or(DisciplineDomain::Discrete) == node.domain) {
             node.discipline = discipline;
@@ -657,6 +720,9 @@ private:
         auto& lower = segments[renumbered[port.lower]];
         auto range = port.connection->sourceRange;
         if (upper.domain != lower.domain) {
+            if (isBridgedBySimulator(upper, lower))
+                return true;
+
             // An unknown discipline is legal only away from mixed ports [F.2.1 4b].
             for (auto segment : {&upper, &lower}) {
                 if (!segment->discipline) {

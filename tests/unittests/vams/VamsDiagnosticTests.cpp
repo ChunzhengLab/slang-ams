@@ -126,6 +126,9 @@ TEST_CASE("VAMS net and branch rules") {
         {"a string does not contain NUL [3.3]",
          "module m; parameter string s = \"a\\0b\"; endmodule",
          {diag::VamsStringNul}},
+        {"a reg reaching a continuous port needs a discipline [F.2.1 4b]",
+         "module sub(p); input p; electrical p; endmodule\nmodule m; reg r; sub s(r); endmodule",
+         {diag::UnresolvedMixedSignal}},
         {"a continuous input port connects to signals, not expressions [6.2.2]",
          "module sub(p); input p; electrical p; endmodule\n"
          "module m; electrical a, b; sub s1(a + b); sub s2(1'b0); endmodule",
@@ -153,7 +156,7 @@ module m(p);
     wire [1:0] x;
     leaf l();
     electrical l.w = 250.0;
-    sub s1(a); sub s2(w[3]); sub s3(r);
+    sub s1(a); sub s2(w[3]);
     bus4 b1(w[7:4]); bus4 b2({a, c, x});
 endmodule
 )")));

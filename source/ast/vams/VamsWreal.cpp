@@ -162,7 +162,15 @@ const Type& checkWrealPort(const PortSymbol* port, const Type& expected, const E
     if (!port || actual.bad() || expected.isError())
         return expected;
 
+    // A continuous port's type only gives its shape: a real signal meets it
+    // through a connect module or the simulator's interface element, not by
+    // converting to that shape [3.7].
     auto internal = getPortNet(*port);
+    if (internal && getNetDomain(*internal) == DisciplineDomain::Continuous &&
+        actual.type->isFloating()) {
+        return *actual.type;
+    }
+
     auto external = getNet(actual.getSymbolReference());
     const bool internalWreal = isWreal(internal);
     const bool externalWreal = isWreal(external);
