@@ -22,6 +22,7 @@
 #include "slang/diagnostics/ExpressionsDiags.h"
 #include "slang/diagnostics/LookupDiags.h"
 #include "slang/diagnostics/ParserDiags.h"
+#include "slang/diagnostics/VamsDiags.h"
 #include "slang/syntax/AllSyntax.h"
 
 namespace slang::ast {
@@ -988,6 +989,11 @@ bool CallExpression::checkConstant(EvalContext& context, const SubroutineSymbol&
 
     if (subroutine.flags.has(MethodFlags::DPIImport)) {
         context.addDiag(diag::ConstEvalDPINotConstant, range);
+        return false;
+    }
+
+    if (vams::isSimulatorResolver(subroutine)) {
+        context.addDiag(diag::SnpsResolverNotConstant, range) << subroutine.name;
         return false;
     }
 

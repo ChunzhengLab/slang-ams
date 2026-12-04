@@ -24,6 +24,7 @@
 #include "slang/ast/types/NetType.h"
 #include "slang/ast/vams/VamsCompilation.h"
 #include "slang/ast/vams/VamsSymbols.h"
+#include "slang/diagnostics/VamsDiags.h"
 
 namespace slang::ast::vams {
 
@@ -189,8 +190,10 @@ bool isValidConverterPair(const Compilation& comp, const NetSymbol* internalNet,
     const bool intVariant = internalNet && isSynopsysWrealVariant(internalNet->netType);
     const bool extVariant = externalNet && isSynopsysWrealVariant(externalNet->netType);
 
-    // 1. wreal <-> wreal* and wreal* <-> wreal* (VCS UG Ch. 33 wreal*_to_wreal*_type).
-    if ((intWreal && extVariant) || (extWreal && intVariant) || (intVariant && extVariant))
+    // 1. wreal <-> wreal* (VCS UG Ch. 33 wreal_to_wreal*, wreal*_to_wreal). There is
+    //    no converter between two different variants, and VCS reports an error when
+    //    it finds no converter of the right types.
+    if ((intWreal && extVariant) || (extWreal && intVariant))
         return matchesRealConverterShape(internalType, externalType);
 
     // 2. logic <-> {wreal*, voltage_r, current_r, th_wire, v_wire_*}
@@ -286,13 +289,34 @@ const PackageSymbol& createSynopsysMsvPackage(Compilation& comp) {
     return *pkg;
 }
 
+void noteWrealResolution(Diagnostic& diag, const NetType& netType, const Compilation& compilation) {
+    if (compilation.hasSynopsysAmsCompat() &&
+        &netType == &compilation.getNetType(parsing::TokenKind::WRealKeyword)) {
+        diag.addNote(diag::NoteWrealResolution, diag.location);
+    }
+}
+
+bool isSimulatorResolver(const SubroutineSymbol& subroutine) {
+    auto scope = subroutine.getParentScope();
+    return scope && &scope->asSymbol() == scope->getCompilation().getSynopsysMsvPackage();
+}
+
+const NetType* findSynopsysWreal(const Scope& scope, std::string_view name) {
+    auto& comp = scope.getCompilation();
+    if (name != "wreal"sv || !comp.hasSynopsysAmsCompat())
+        return nullptr;
+    return &comp.getNetType(parsing::TokenKind::WRealKeyword);
+}
+
 const SubroutineSymbol* findSynopsysWrealResolver(const Compilation& comp,
                                                   std::string_view option) {
-    // VCS UG Ch. 33, Table 75: each -wreal value corresponds to a wreal nettype.
+    // VCS UG Ch. 33, Table 75: each -wreal value corresponds to a wreal nettype;
+    // the guide spells 4state also as res_4state.
     static constexpr std::pair<std::string_view, std::string_view> functions[] = {
-        {"res_def"sv, "wreal_rf_def"sv}, {"4state"sv, "wreal_rf_4state"sv},
-        {"res_avg"sv, "wreal_rf_avg"sv}, {"res_max"sv, "wreal_rf_max"sv},
-        {"res_min"sv, "wreal_rf_min"sv}, {"res_sum"sv, "wreal_rf_sum"sv}};
+        {"res_def"sv, "wreal_rf_def"sv},       {"4state"sv, "wreal_rf_4state"sv},
+        {"res_4state"sv, "wreal_rf_4state"sv}, {"res_avg"sv, "wreal_rf_avg"sv},
+        {"res_max"sv, "wreal_rf_max"sv},       {"res_min"sv, "wreal_rf_min"sv},
+        {"res_sum"sv, "wreal_rf_sum"sv}};
 
     auto pkg = comp.getSynopsysMsvPackage();
     auto it = std::ranges::find(functions, option,

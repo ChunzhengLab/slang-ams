@@ -145,6 +145,19 @@ bool isSynopsysNetArg(const SystemSubroutine& subroutine, size_t index);
 /// Builds the predefined Synopsys VCS snps_msv_nettype_pkg package.
 const PackageSymbol& createSynopsysMsvPackage(Compilation& compilation);
 
+/// Under Synopsys compatibility, notes on a diagnostic about several drivers of a
+/// wreal net that --wreal gives wreal a resolution function (VCS UG Ch. 33).
+void noteWrealResolution(Diagnostic& diag, const NetType& netType, const Compilation& compilation);
+
+/// Whether a function is a resolution function of the built-in
+/// snps_msv_nettype_pkg, which the simulator computes and which has no constant
+/// value in the front end.
+bool isSimulatorResolver(const SubroutineSymbol& subroutine);
+
+/// Whether a symbol is a wreal net named by an SV source under Synopsys
+/// compatibility: VCS accepts wreal in Verilog and SystemVerilog (VCS UG Ch. 33).
+const NetType* findSynopsysWreal(const Scope& scope, std::string_view name);
+
 /// The resolution function of snps_msv_nettype_pkg that VCS's -wreal option
 /// names, such as wreal_rf_sum for res_sum, or nullptr for an empty option.
 const SubroutineSymbol* findSynopsysWrealResolver(const Compilation& compilation,

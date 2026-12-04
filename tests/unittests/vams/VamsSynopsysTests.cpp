@@ -131,6 +131,7 @@ TEST_CASE("VAMS Synopsys --compat synopsys-ams driver wiring and predefined macr
         return d.createOptionBag().getOrDefault<CompilationOptions>().wrealResolution;
     };
     CHECK(wrealOption({"--compat", "synopsys-ams", "--wreal", "res_sum"}) == "res_sum");
+    CHECK(wrealOption({"--compat", "synopsys-ams", "--wreal", "res_4state"}) == "res_4state");
     CHECK(wrealOption({"--compat", "synopsys-ams", "--wreal", "init_val_z"}) == "");
     CHECK(!wrealOption({"--compat", "synopsys-ams", "--wreal", "bogus"}));
     CHECK(!wrealOption({"--wreal", "res_sum"}));
@@ -431,7 +432,9 @@ module top;
 endmodule
 )",
                                                 bag));
-        CHECK(runErrors(compDirect) == std::vector{diag::VamsHierarchicalAnalogVariable});
+        // VCS reads a Verilog-A real hierarchically (VCS UG Ch. 33's snps_absdelta
+        // example reads r1.areal), so a read is no error under synopsys-ams.
+        CHECK(runErrors(compDirect).empty());
     }
 
     // Canonical instance body caching must NOT suppress parent-variable checks on sibling
@@ -617,7 +620,7 @@ endmodule
          {diag::AnalogConstructInRestrictedContext}},
         {"snps_above outside event control",
          "module t; event e; initial e = snps_above(1.0); endmodule",
-         {diag::AnalogEventOutsideControl}},
+         {diag::SnpsEventOutsideControl}},
         {"snps_above negative time_tol",
          "module t; always @(snps_above(1.0, -1e-9)) ; endmodule",
          {diag::SnpsArgumentNegative}},
@@ -985,12 +988,18 @@ module top;
     // wreal4state -> logic input, logic output -> wreal4state
     m_logic_in u2(.d_in(w4_src), .d_out(w4_dst));
 
-    // wreal4state <-> wrealsum
+    // Each variant port on a net of its own variant: no converter joins two
+    // different variants (VCS UG Ch. 33, Predefined Converter Modules).
+    wreal1driver w1_net;
+    wrealavg wavg_net;
+    wrealmax wmax_net;
+    wrealmin wmin_net;
+    wreal4state w4_out;
     m_wreal_in u3(
-        .i1(w4_src), .i4(wsum_mid), .ia(w4_src), .imx(w4_src), .imn(w4_src), .isum(w4_src),
+        .i1(w1_net), .i4(w4_src), .ia(wavg_net), .imx(wmax_net), .imn(wmin_net), .isum(wsum_mid),
         .ivr(l6), .icr(l7), .ith(l8),
         .iv4(l9), .iva(l10), .ivmx(l11), .ivmn(l12), .ivo(l13), .ivs(l14),
-        .o4(wsum_mid), .oth(lo2), .ovs(lo3), .io4(w4_dst), .arr(lvec)
+        .o4(w4_out), .oth(lo2), .ovs(lo3), .io4(w4_dst), .arr(lvec)
     );
 endmodule
 )";
@@ -1262,4 +1271,104 @@ endmodule
     REQUIRE(attributes.size() == 2);
     CHECK(attributes[0]->name == "snps_cm_power");
     CHECK(attributes[1]->name == "snps_cm_ground");
+}
+
+TEST_CASE("VAMS Synopsys mode corner cases") {
+    constexpr std::string_view disciplines = R"(
+nature Voltage; units = "V"; access = V; abstol = 1u; endnature
+nature Current; units = "A"; access = I; abstol = 1p; endnature
+discipline electrical; potential Voltage; flow Current; enddiscipline
+)";
+    auto vams = [&](std::string_view text) { return fmt::format("{}\n{}", disciplines, text); };
+
+    // The package's resolution functions are the simulator's; they have no
+    // constant value rather than crashing the evaluator.
+    CHECK(synopsysSvErrors("module top; localparam real x = "
+                           "snps_msv_nettype_pkg::rf_sum_of_drivers('{1.0}); endmodule") ==
+          std::vector{diag::SnpsResolverNotConstant});
+
+    // Struct nettypes meet electrical ports, and an electrical parent meets
+    // a nettype child, through VCS's n2e and e2n interface elements.
+    CHECK(synopsysMixedErrors(
+              "import snps_msv_nettype_pkg::*; module top; v_wire_sum vs; th_wire tw; "
+              "ain a1(vs); ain a2(tw); endmodule",
+              vams("module ain(in); input in; electrical in; analog V(in) <+ 0; endmodule"), true)
+              .empty());
+    CHECK(synopsysMixedErrors(
+              "import snps_msv_nettype_pkg::*; module svchild(input voltage_r p); endmodule",
+              vams("module top; electrical e; svchild c(e); endmodule"), true)
+              .empty());
+
+    // VCS takes wreal in SystemVerilog; the LRM mode doesn't.
+    constexpr std::string_view svWreal = "module mid; wreal wr[1:2]; real r; "
+                                         "assign wr[1] = r; endmodule";
+    CHECK(synopsysSvErrors(svWreal).empty());
+    {
+        Compilation lrm;
+        lrm.addSyntaxTree(SyntaxTree::fromText(svWreal));
+        CHECK(!runErrors(lrm).empty());
+    }
+
+    // VCS reads a Verilog-A real hierarchically; writing it is still an error.
+    constexpr std::string_view res = R"(
+module res(p, n); inout p, n; electrical p, n; real areal;
+    analog begin areal = V(p, n); I(p, n) <+ V(p, n) / 1k; end
+endmodule
+)";
+    CHECK(synopsysMixedErrors("module top; real d; wire p, n; res r1(p, n); "
+                              "always @(snps_absdelta(r1.areal, d)) $display(); endmodule",
+                              vams(res))
+              .empty());
+    auto writeErrors = synopsysMixedErrors("module top; wire p, n; res r1(p, n); "
+                                           "initial r1.areal = 1.0; endmodule",
+                                           vams(res));
+    CHECK(std::ranges::find(writeErrors, diag::VamsHierarchicalAnalogVariable) !=
+          writeErrors.end());
+
+    // VCS selects the connect module whose port is wreal for a wreal signal.
+    CHECK(synopsysVamsErrors(vams(R"(
+discipline dlogic; domain discrete; enddiscipline
+module bot(output wreal p1); dlogic p1; asrc a(p1); endmodule
+module asrc(e1); output e1; electrical e1; endmodule
+connectmodule a2d_wreal(ain, dout); input ain; electrical ain;
+    output dout; wreal dout; dlogic dout; endmodule
+connectmodule a2d_logic(ain, dout); input ain; electrical ain;
+    output dout; dlogic dout; endmodule
+connectrules r; connect a2d_logic input electrical, output dlogic;
+    connect a2d_wreal input electrical, output dlogic; endconnectrules
+)"))
+              .empty());
+
+    // $snps_get_areal and $snps_get_aint read variables of Verilog-A modules.
+    CHECK(synopsysSvErrors("module dig; real x; endmodule\n"
+                           "module top; real r; dig d(); initial r = $snps_get_areal(d.x); "
+                           "endmodule") == std::vector{diag::SnpsNotAnalogVariable});
+
+    // No converter joins two different wreal variants.
+    CHECK(!synopsysSvErrors("import snps_msv_nettype_pkg::*; module child(input wrealavg p); "
+                            "endmodule\nmodule top; wrealsum n; child c(n); endmodule",
+                            true)
+               .empty());
+
+    // D2: the snps_* event functions are digital ones.
+    CHECK(synopsysSvErrors("module top; real r; int i; initial i = snps_above(r); endmodule") ==
+          std::vector{diag::SnpsEventOutsideControl});
+
+    // D1: a wreal with several drivers points at --wreal under Synopsys compatibility.
+    {
+        auto bag = synopsysBag();
+        Compilation compilation(bag);
+        compilation.addSyntaxTree(parseVamsWithBag(
+            "module top; wreal w; real a, b; assign w = a; assign w = b; endmodule", bag));
+        compilation.getAllDiagnostics();
+        compilation.freeze();
+        analysis::AnalysisManager analysis;
+        analysis.analyze(compilation);
+        bool noted = false;
+        for (auto& diag : analysis.getDiagnostics()) {
+            for (auto& note : diag.notes)
+                noted |= note.code == diag::NoteWrealResolution;
+        }
+        CHECK(noted);
+    }
 }

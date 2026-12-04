@@ -1464,6 +1464,10 @@ warning vams-paramset-reassignment VamsParamsetReassignment "paramset assigns '{
 error DuplicateAnalogArgumentDirection "direction for analog function argument '{}' is already declared"
 error SnpsArgumentNegative "argument to '{}' must be nonnegative"
 error InvalidAmsDiscipline "'{}', given by --ams-discipline, is not a declared discrete discipline"
+note NoteWrealResolution "--wreal <res_func> gives wreal nets a resolution function, as VCS's -wreal does"
+error SnpsResolverNotConstant "'{}' is a resolution function that the simulator computes; it has no constant value"
+error SnpsEventOutsideControl "digital event function '{}' must appear in an event control"
+error SnpsNotAnalogVariable "'{}' is not a variable of a Verilog-A module, as '{}' requires"
 warning snps-unresolved-node SnpsUnresolvedNode "'{}' is not in the Verilog view of the design; it is taken to name a node of a SPICE view"
 error SnpsCrossDirection "snps_cross direction must be -1, 0, or 1"
 

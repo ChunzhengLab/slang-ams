@@ -166,8 +166,10 @@ const Type& checkWrealPort(const PortSymbol* port, const Type& expected, const E
     // through a connect module or the simulator's interface element, not by
     // converting to that shape [3.7].
     auto internal = getPortNet(*port);
+    auto actualNet = getNet(actual.unwrapImplicitConversions().getSymbolReference());
     if (internal && getNetDomain(*internal) == DisciplineDomain::Continuous &&
-        actual.type->isFloating()) {
+        (actual.type->isFloating() ||
+         (actualNet && actualNet->netType.netKind == NetType::UserDefined))) {
         return *actual.type;
     }
 
@@ -656,6 +658,7 @@ void checkCollapsedWrealDrivers(const Compilation& compilation,
                         auto& first = *group.front();
                         auto& diag = context.addDiag(first, diag::MultipleUDNTDrivers, other.range);
                         diag << first.name << first.netType.name;
+                        noteWrealResolution(diag, first.netType, compilation);
                         if (other.range == driver.range) {
                             diag.addNote(diag::NoteFromHere2, SourceLocation::NoLocation)
                                 << other.net->getHierarchicalPath()

@@ -17,6 +17,7 @@
 #include "slang/ast/expressions/AssignmentExpressions.h"
 #include "slang/ast/expressions/LiteralExpressions.h"
 #include "slang/ast/expressions/MiscExpressions.h"
+#include "slang/ast/symbols/BlockSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
@@ -231,6 +232,22 @@ bool isNumericExpr(const Expression& expr) {
 
 bool isIntegralExpr(const Expression& expr) {
     return expr.type->isIntegral() && !expr.isImplicitString();
+}
+
+// Whether a symbol belongs to a module with an analog block, as a Verilog-A
+// module has.
+bool isInAnalogModule(const Symbol& symbol) {
+    auto scope = symbol.getParentScope();
+    auto body = scope ? scope->getContainingInstance() : nullptr;
+    if (!body)
+        return false;
+    for (auto& block : body->membersOfType<ProceduralBlockSymbol>()) {
+        if (block.procedureKind == ProceduralBlockKind::Analog ||
+            block.procedureKind == ProceduralBlockKind::AnalogInitial) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool isVariableRef(const Expression& expr) {
@@ -521,6 +538,14 @@ public:
                     (wantReal ? !args[0]->type->isFloating() : !isIntegralExpr(*args[0]))) {
                     return badArg(context, *args[0]);
                 }
+
+                // The variable must belong to a Verilog-A module (PrimeSim AMS UG Ch. 3).
+                auto variable = args[0]->getSymbolReference();
+                if (variable && !isInAnalogModule(*variable)) {
+                    context.addDiag(diag::SnpsNotAnalogVariable, args[0]->sourceRange)
+                        << variable->name << name;
+                    return comp.getErrorType();
+                }
                 return wantReal ? comp.getRealType() : comp.getIntegerType();
             }
 
@@ -660,7 +685,7 @@ private:
             return comp.getErrorType();
         }
         if (!context.flags.has(ASTFlags::EventExpression)) {
-            context.addDiag(diag::AnalogEventOutsideControl, range) << name;
+            context.addDiag(diag::SnpsEventOutsideControl, range) << name;
             return comp.getErrorType();
         }
 

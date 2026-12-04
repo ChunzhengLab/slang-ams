@@ -730,7 +730,8 @@ std::optional<std::pair<ConnectPort, ConnectPort>> getConnectPorts(const Scope& 
         auto& slot = discipline->getDomain() == DisciplineDomain::Continuous ? continuous
                                                                              : discrete;
         valid &= !slot;
-        slot = ConnectPort{port->direction, discipline};
+        auto net = value->as_if<NetSymbol>();
+        slot = ConnectPort{port->direction, discipline, net && vams::isWreal(*net)};
     }
 
     if (!valid || !continuous || !discrete) {

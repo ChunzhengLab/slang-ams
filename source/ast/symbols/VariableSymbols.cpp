@@ -478,8 +478,11 @@ void NetSymbol::fromSyntax(const Scope& scope, const NetDeclarationSyntax& synta
 void NetSymbol::fromSyntax(const ASTContext& context, const UserDefinedNetDeclarationSyntax& syntax,
                            SmallVectorBase<const NetSymbol*>& results) {
     auto& comp = context.getCompilation();
-    auto netTypeSym = Lookup::unqualifiedAt(*context.scope, syntax.netType.valueText(),
-                                            context.getLocation(), syntax.netType.range());
+    const Symbol* netTypeSym = vams::findSynopsysWreal(*context.scope, syntax.netType.valueText());
+    if (!netTypeSym) {
+        netTypeSym = Lookup::unqualifiedAt(*context.scope, syntax.netType.valueText(),
+                                           context.getLocation(), syntax.netType.range());
+    }
 
     if (netTypeSym && netTypeSym->kind != SymbolKind::NetType) {
         context.addDiag(diag::VarDeclWithDelay, syntax.delay->sourceRange());

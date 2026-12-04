@@ -337,6 +337,11 @@ void noteHierarchicalVariable(const HierarchicalValueExpression& expr, const AST
         return;
     }
 
+    // VCS reads a Verilog-A real hierarchically, as in its snps_absdelta example
+    // with r1.areal (VCS UG Ch. 33); writing one stays an error [6.7.1].
+    if (comp.hasSynopsysAmsCompat() && !context.flags.has(ASTFlags::LValue))
+        return;
+
     comp.getVamsState().variableDomains[variable].hierarchicalUses.push_back(
         {context.scope, expr.sourceRange});
     // A hierarchical access must be checked against assignments in the actual instance.

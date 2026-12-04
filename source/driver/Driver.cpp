@@ -625,8 +625,9 @@ bool Driver::processOptions(bool checkFiles) {
         compatSettings.setMode(*options.compat);
 
     if (options.wreal.has_value()) {
-        static constexpr std::string_view values[] = {"res_def", "4state",  "res_avg",   "res_max",
-                                                      "res_min", "res_sum", "init_val_z"};
+        static constexpr std::string_view values[] = {"res_def", "4state",    "res_4state",
+                                                      "res_avg", "res_max",   "res_min",
+                                                      "res_sum", "init_val_z"};
         if (std::ranges::find(values, *options.wreal) == std::end(values)) {
             printError(fmt::format("invalid value for --wreal option: '{}'", *options.wreal));
             return false;

@@ -234,6 +234,10 @@ private:
 struct SLANG_EXPORT ConnectPort {
     ArgumentDirection direction;
     not_null<const DisciplineSymbol*> discipline;
+
+    /// Whether the port is a wreal net, which VCS matches against the signal as
+    /// well as its discipline (VCS UG Ch. 33).
+    bool wreal = false;
 };
 
 /// A connect statement naming a connect module to insert where the continuous

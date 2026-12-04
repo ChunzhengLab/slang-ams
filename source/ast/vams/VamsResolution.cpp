@@ -618,14 +618,32 @@ private:
                 return exact ? isSameDiscipline(rule, net) : rule.isCompatibleWith(net);
             };
 
-            const ConnectInsertionRule* selected = nullptr;
+            SmallVector<const ConnectInsertionRule*> candidates;
             for (auto rule : insertionRules) {
-                if (!rule->module || rule->continuousPort->direction != wanted ||
-                    !matches(*rule->continuousPort->discipline, *continuous.discipline) ||
-                    !matches(*rule->discretePort->discipline, *discrete.discipline)) {
-                    continue;
+                if (rule->module && rule->continuousPort->direction == wanted &&
+                    matches(*rule->continuousPort->discipline, *continuous.discipline) &&
+                    matches(*rule->discretePort->discipline, *discrete.discipline)) {
+                    candidates.push_back(rule);
                 }
+            }
 
+            // VCS also matches the wreal type of the port against the signal's
+            // (VCS UG Ch. 33: "the discipline of the wreal net or port should
+            // also match along with the wreal type").
+            if (compilation.hasSynopsysAmsCompat() && candidates.size() > 1) {
+                auto net = discrete.symbol->as_if<NetSymbol>();
+                const bool wreal = net && isWreal(*net);
+                SmallVector<const ConnectInsertionRule*> sameType;
+                for (auto rule : candidates) {
+                    if (rule->discretePort->wreal == wreal)
+                        sameType.push_back(rule);
+                }
+                if (!sameType.empty())
+                    candidates = std::move(sameType);
+            }
+
+            const ConnectInsertionRule* selected = nullptr;
+            for (auto rule : candidates) {
                 if (!selected) {
                     selected = rule;
                     continue;

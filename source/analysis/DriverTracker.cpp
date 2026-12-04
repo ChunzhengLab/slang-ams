@@ -339,6 +339,7 @@ static bool handleOverlap(AnalysisContext& context, const ValueSymbol& symbol,
     else if (isSingleDriverUDNT) {
         SLANG_ASSERT(netType);
         diag << netType->name;
+        vams::noteWrealResolution(diag, *netType, symbol.getParentScope()->getCompilation());
     }
 
     SourceLocation overrideLoc;
@@ -795,9 +796,14 @@ void DriverTracker::checkNetCollapsing(AnalysisContext& context, const PortConne
     auto requireMatching = [&](const NetType& udnt) {
         // The type of a Verilog-AMS port in the continuous domain only gives its
         // shape; discipline resolution checks what it connects to [7.4].
-        auto internalNet = port.internalSymbol ? port.internalSymbol->as_if<NetSymbol>() : nullptr;
-        if (internalNet && vams::getNetDomain(*internalNet) == DisciplineDomain::Continuous)
+        auto isContinuous = [](const Symbol* symbol) {
+            auto net = symbol ? symbol->as_if<NetSymbol>() : nullptr;
+            return net && vams::getNetDomain(*net) == DisciplineDomain::Continuous;
+        };
+        if (isContinuous(port.internalSymbol) ||
+            isContinuous(expr->unwrapImplicitConversions().getSymbolReference())) {
             return;
+        }
 
         // Types are more restricted; they must match instead of just being
         // assignment compatible. Also direction must be input or output.
