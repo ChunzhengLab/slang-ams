@@ -1014,6 +1014,8 @@ module top;
     real c = $mfactor + $vt(300.0);
     real d = $mfactor + $fopen("foo");
     real e = $sqrt($mfactor) + $max($mfactor, 2.0);
+    real f = abs($mfactor) + min($mfactor, 2.0) + max($mfactor, 2.0);
+    real g = ln1p($mfactor) + expm1($mfactor) + ln($mfactor);
 endmodule
 )");
     CHECK(countDiag(comp->getAllDiagnostics(), diag::VamsNonConstantInitializer) == 4);

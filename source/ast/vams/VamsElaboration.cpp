@@ -468,13 +468,16 @@ void checkContinuousAssignment(const Expression& expression, const ASTContext& c
 namespace {
 
 // The standard mathematical and transcendental functions [4.3.1, 4.3.2], whose
-// results are constant when their arguments are.
+// results are constant when their arguments are, in both the $ style and the
+// traditional Verilog-AMS style of Table 4-14, where log is the decimal one.
 bool isMathFunction(std::string_view name) {
     static constexpr std::string_view names[] = {
-        "$ln"sv,   "$ln1p"sv, "$log10"sv, "$exp"sv,   "$expm1"sv, "$sqrt"sv,  "$min"sv,
-        "$max"sv,  "$abs"sv,  "$pow"sv,   "$floor"sv, "$ceil"sv,  "$sin"sv,   "$cos"sv,
-        "$tan"sv,  "$asin"sv, "$acos"sv,  "$atan"sv,  "$atan2"sv, "$hypot"sv, "$sinh"sv,
-        "$cosh"sv, "$tanh"sv, "$asinh"sv, "$acosh"sv, "$atanh"sv};
+        "ln"sv,   "ln1p"sv, "log10"sv, "log"sv,   "exp"sv,   "expm1"sv, "sqrt"sv,
+        "min"sv,  "max"sv,  "abs"sv,   "pow"sv,   "floor"sv, "ceil"sv,  "sin"sv,
+        "cos"sv,  "tan"sv,  "asin"sv,  "acos"sv,  "atan"sv,  "atan2"sv, "hypot"sv,
+        "sinh"sv, "cosh"sv, "tanh"sv,  "asinh"sv, "acosh"sv, "atanh"sv};
+    if (name.starts_with('$'))
+        name.remove_prefix(1);
     return std::ranges::find(names, name) != std::end(names);
 }
 
