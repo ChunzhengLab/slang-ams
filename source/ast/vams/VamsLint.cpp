@@ -178,9 +178,11 @@ struct BodyFacts {
     // Named branches that the code accesses.
     std::vector<PathRef> accessed;
 
-    // Continuous nets of this body in the analog system, that is, terminals of
-    // branches, that are neither ports nor ground.
-    std::vector<const NetSymbol*> candidates;
+    // Continuous nets in the analog system, that is, terminals of branches the
+    // code declares or accesses, that are neither ports nor ground. A net that
+    // the code reaches by a hierarchical name is one only in that instance.
+    std::vector<std::pair<PathRef, const NetSymbol*>> candidates;
+    flat_hash_set<const NetSymbol*> notedCandidates;
 
     // The named branches of this body, and the instances in it.
     std::vector<const BranchSymbol*> branches;
@@ -332,7 +334,6 @@ public:
 private:
     const Compilation& compilation;
     flat_hash_set<const InstanceBodySymbol*> visitedBodies;
-    flat_hash_set<const NetSymbol*> noted;
     BodyFacts* current = nullptr;
     const Scope* currentScope = nullptr;
     const BranchAccessExpression* inTarget = nullptr;
@@ -352,13 +353,12 @@ private:
 
     void noteCandidate(const Symbol& symbol) {
         auto net = symbol.as_if<NetSymbol>();
-        if (!net || net->name.empty() || net->isImplicit || net->isGround ||
+        if (!current || !net || net->name.empty() || net->isImplicit || net->isGround ||
             net->getFirstPortBackref() || getNetDomain(*net) != DisciplineDomain::Continuous ||
-            !noted.insert(net).second) {
+            !current->notedCandidates.insert(net).second) {
             return;
         }
-        if (auto body = net->getParentScope()->getContainingInstance())
-            factsOf(*body).candidates.push_back(net);
+        current->candidates.emplace_back(pathRef(*net), net);
     }
 
     // The nets a port connection joins to the port: a net, a select of one,
@@ -502,8 +502,9 @@ void lintDesign(Compilation& compilation) {
         auto below = [&](const Symbol& symbol) {
             return path + symbol.getHierarchicalPath().substr(facts->ownerPath.size());
         };
-        for (auto net : facts->candidates) {
-            if (!fed.contains(below(*net)) && errors.isClean(*net) && reported.insert(net).second)
+        for (auto& [ref, net] : facts->candidates) {
+            auto full = ref.relative ? path + ref.path : ref.path;
+            if (!fed.contains(full) && errors.isClean(*net) && reported.insert(net).second)
                 net->getParentScope()->addDiag(diag::VamsFloatingNode, net->location) << net->name;
         }
         for (auto branch : facts->branches) {

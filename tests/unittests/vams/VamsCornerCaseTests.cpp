@@ -984,3 +984,37 @@ endmodule
     auto diags = analyzeUnused(*comp);
     CHECK(!hasDiag(diags, diag::UnusedVariable));
 }
+
+TEST_CASE("A net reached hierarchically is a candidate only there") {
+    constexpr std::string_view design = R"(
+module child(p);
+    inout p; electrical p, x;
+    analog V(p) <+ 1.0;
+endmodule
+module top;
+    electrical a, b; real r;
+    child c1(a); child c2(b);
+    analog {}
+endmodule
+)";
+    for (auto probe : {"r = V(c2.x);", "r = V(top.c2.branch(x));"}) {
+        auto comp = compileVams(fmt::format(design, probe));
+        CHECK(hasDiag(comp->getAllDiagnostics(), diag::VamsFloatingNode));
+    }
+
+    auto comp = compileVams(fmt::format(design, "begin V(c1.x) <+ 1.0; r = V(c1.x); end"));
+    CHECK(!hasDiag(comp->getAllDiagnostics(), diag::VamsFloatingNode));
+}
+
+TEST_CASE("Only math functions pass system parameters through") {
+    auto comp = compileVams(R"(
+module top;
+    real a = $mfactor + $simparam("gmin");
+    real b = $simparam("gmin", $mfactor);
+    real c = $mfactor + $vt(300.0);
+    real d = $mfactor + $fopen("foo");
+    real e = $sqrt($mfactor) + $max($mfactor, 2.0);
+endmodule
+)");
+    CHECK(countDiag(comp->getAllDiagnostics(), diag::VamsNonConstantInitializer) == 4);
+}

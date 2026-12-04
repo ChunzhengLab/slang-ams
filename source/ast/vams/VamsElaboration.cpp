@@ -467,11 +467,23 @@ void checkContinuousAssignment(const Expression& expression, const ASTContext& c
 
 namespace {
 
+// The standard mathematical and transcendental functions [4.3.1, 4.3.2], whose
+// results are constant when their arguments are.
+bool isMathFunction(std::string_view name) {
+    static constexpr std::string_view names[] = {
+        "$ln"sv,   "$ln1p"sv, "$log10"sv, "$exp"sv,   "$expm1"sv, "$sqrt"sv,  "$min"sv,
+        "$max"sv,  "$abs"sv,  "$pow"sv,   "$floor"sv, "$ceil"sv,  "$sin"sv,   "$cos"sv,
+        "$tan"sv,  "$asin"sv, "$acos"sv,  "$atan"sv,  "$atan2"sv, "$hypot"sv, "$sinh"sv,
+        "$cosh"sv, "$tanh"sv, "$asinh"sv, "$acosh"sv, "$atanh"sv};
+    return std::ranges::find(names, name) != std::end(names);
+}
+
 // Whether an expression that doesn't evaluate is still a constant one because
 // it reads system parameters such as $mfactor, which are parameters whose
 // values come from the instance [6.3.6]. Everything else in it must be
-// constant: a call without system parameters in its arguments must evaluate,
-// which rules out $abstime and $temperature, and it may not read signals.
+// constant: a mathematical function of constants, or a call that evaluates,
+// which rules out $abstime, $temperature, and $simparam; and it may not read
+// signals.
 bool readsOnlySystemParameters(const Expression& expr, const ASTContext& context) {
     bool systemParameter = false;
     bool other = false;
@@ -481,7 +493,7 @@ bool readsOnlySystemParameters(const Expression& expr, const ASTContext& context
                 LexerFacts::isVamsSystemParameter(call.getSubroutineName())) {
                 systemParameter = true;
             }
-            else if (call.isSystemCall() && !call.arguments().empty()) {
+            else if (call.isSystemCall() && isMathFunction(call.getSubroutineName())) {
                 visitor.visitDefault(call);
             }
             else {
