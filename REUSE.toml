@@ -1,7 +1,7 @@
 version = 1
-SPDX-PackageName = "slang"
-SPDX-PackageSupplier = "Michael Popoloski <mike@popoloski.com>"
-SPDX-PackageDownloadLocation = "https://sv-lang.com/"
+SPDX-PackageName = "slang-ams"
+SPDX-PackageSupplier = "Chunzheng Wang"
+SPDX-PackageDownloadLocation = "https://github.com/ChunzhengLab/slang-ams"
 
 [[annotations]]
 path = [

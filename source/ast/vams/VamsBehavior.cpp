@@ -2,7 +2,7 @@
 // VamsBehavior.cpp
 // Verilog-AMS behavioral interaction [7.3]
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "VamsElaboration.h"

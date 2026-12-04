@@ -2,7 +2,7 @@
 // Preprocessor_vams.cpp
 // Verilog-AMS compiler directives and predefined macros
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "slang/diagnostics/GeneralDiags.h"

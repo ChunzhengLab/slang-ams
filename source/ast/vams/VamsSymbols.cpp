@@ -2,7 +2,7 @@
 // VamsSymbols.cpp
 // Verilog-AMS natures, disciplines and branches
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "slang/ast/vams/VamsSymbols.h"

@@ -2,7 +2,7 @@
 // VamsSynopsysBuiltins.cpp
 // Synopsys VCS AMS system tasks, functions, and event functions (--compat synopsys-ams)
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "VamsElaboration.h"

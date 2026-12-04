@@ -2,7 +2,7 @@
 // VamsBuiltins.cpp
 // Verilog-AMS math, analog operators, events, and system subroutines
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "../FmtHelpers.h"

@@ -2,7 +2,7 @@
 // SyntaxFacts_vams.cpp
 // Syntax helpers for Verilog-AMS
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "slang/parsing/TokenKind.h"

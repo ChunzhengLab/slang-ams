@@ -2,7 +2,7 @@
 // VamsConnectBuiltins.cpp
 // Verilog-AMS driver access and analog node alias system functions
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "VamsElaboration.h"

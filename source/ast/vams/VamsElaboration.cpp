@@ -2,7 +2,7 @@
 // VamsElaboration.cpp
 // Elaboration of Verilog-AMS constructs
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "VamsElaboration.h"

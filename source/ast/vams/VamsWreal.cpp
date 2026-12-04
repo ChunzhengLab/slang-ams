@@ -2,7 +2,7 @@
 // VamsWreal.cpp
 // Verilog-AMS real nets [3.7, 6.5.3]
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "VamsElaboration.h"

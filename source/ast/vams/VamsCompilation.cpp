@@ -2,7 +2,7 @@
 // VamsCompilation.cpp
 // Verilog-AMS state that belongs to a whole compilation
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "slang/ast/vams/VamsCompilation.h"

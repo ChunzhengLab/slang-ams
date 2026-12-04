@@ -2,7 +2,7 @@
 // VamsParamsets.cpp
 // Paramset declarations, selection and instance bindings
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "../symbols/ParameterBuilder.h"

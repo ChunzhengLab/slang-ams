@@ -2,7 +2,7 @@
 // VamsLint.cpp
 // Lint checks of a Verilog-AMS design that need the whole elaborated hierarchy
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "VamsElaboration.h"

@@ -62,7 +62,8 @@ The code is in `source/ast/vams/`, `include/slang/ast/vams/`, and
 
 ### License
 
-Like slang, this is licensed under the MIT license; see [LICENSE](LICENSE).
+Like slang, this is licensed under the MIT license; see [LICENSE](LICENSE). The
+Verilog-AMS support is copyright Chunzheng Wang, and the rest is copyright Michael Popoloski.
 
 The Verilog-AMS standard is copyright Accellera Systems Initiative. The headers in
 `vams/include` are verbatim copies of the ones in the standard, which its license allows to

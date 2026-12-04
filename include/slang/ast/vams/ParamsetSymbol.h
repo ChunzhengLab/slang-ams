@@ -2,7 +2,7 @@
 //! @file ParamsetSymbol.h
 //! @brief Verilog-AMS paramset declarations and their instance bindings
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #pragma once

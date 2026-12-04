@@ -2,7 +2,7 @@
 //! @file VamsParameters.h
 //! @brief Verilog-AMS hierarchical system parameter overrides
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #pragma once

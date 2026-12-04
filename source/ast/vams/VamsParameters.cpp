@@ -2,7 +2,7 @@
 // VamsParameters.cpp
 // Verilog-AMS parameter range checking and aliases
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "slang/ast/vams/VamsParameters.h"

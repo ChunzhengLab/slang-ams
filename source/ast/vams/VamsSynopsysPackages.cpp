@@ -3,7 +3,7 @@
 // Synopsys VCS AMS predefined nettype package (snps_msv_nettype_pkg),
 // wreal resolution variants, and predefined converter port rules
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "VamsElaboration.h"

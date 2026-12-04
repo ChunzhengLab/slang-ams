@@ -7,8 +7,9 @@ assignees: ''
 
 ---
 
-**Is your bug report related to the C++ slang project or the pyslang Python bindings?**
-C++ slang / Pyslang Python bindings
+**Does the bug need Verilog-AMS code to show up?**
+If it also happens with plain SystemVerilog, please report it to upstream slang instead:
+https://github.com/MikePopoloski/slang/issues
 
 **Describe the bug**
 A clear and concise description of what the bug is.

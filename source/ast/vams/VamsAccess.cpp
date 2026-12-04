@@ -2,7 +2,7 @@
 // VamsAccess.cpp
 // Verilog-AMS branch probes and contributions
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "slang/ast/vams/VamsAccess.h"

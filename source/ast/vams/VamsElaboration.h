@@ -2,7 +2,7 @@
 //! @file VamsElaboration.h
 //! @brief Internal hooks that connect elaboration to Verilog-AMS semantics
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #pragma once

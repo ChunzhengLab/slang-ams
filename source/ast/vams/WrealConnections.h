@@ -2,7 +2,7 @@
 // WrealConnections.h
 // Collapsed real nets across module ports [Verilog-AMS 3.7]
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #pragma once

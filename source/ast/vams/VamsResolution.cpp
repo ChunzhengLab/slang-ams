@@ -2,7 +2,7 @@
 // VamsResolution.cpp
 // Verilog-AMS discipline resolution across the elaborated hierarchy
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "slang/ast/vams/VamsResolution.h"

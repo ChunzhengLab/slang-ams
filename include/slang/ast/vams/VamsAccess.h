@@ -2,7 +2,7 @@
 //! @file VamsAccess.h
 //! @brief Verilog-AMS access expressions and contribution statements
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #pragma once

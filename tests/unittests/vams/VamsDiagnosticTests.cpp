@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 
 // One counterexample per Verilog-AMS semantic rule: each source must produce

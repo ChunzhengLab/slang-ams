@@ -2,7 +2,7 @@
 // VamsLoops.cpp
 // Unrolling of Verilog-AMS analog for loops over genvars
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #include "VamsElaboration.h"

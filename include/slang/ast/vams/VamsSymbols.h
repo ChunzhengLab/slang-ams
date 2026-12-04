@@ -2,7 +2,7 @@
 //! @file VamsSymbols.h
 //! @brief Verilog-AMS natures, disciplines and branches
 //
-// SPDX-FileCopyrightText: Michael Popoloski
+// SPDX-FileCopyrightText: Chunzheng Wang
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 #pragma once
