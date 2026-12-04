@@ -270,7 +270,9 @@ or `--map-keyword-version=1364-2005+/path/to/verilog.v`.
 
 Available keyword versions are:
 `1364-1995`, `1364-2001-noconfig`, `1364-2001`, `1364-2005`, `1800-2005`,
-`1800-2009`, `1800-2012`, `1800-2017`, `1800-2023`.
+`1800-2009`, `1800-2012`, `1800-2017`, `1800-2023`, and the Verilog-AMS ones
+`VAMS-2.3` and `VAMS-2023`. Files ending in `.va` and `.vams` are parsed as
+Verilog-AMS by default; see @ref vams.
 
 `--obfuscate-ids`
 
@@ -337,6 +339,40 @@ command line and the first one whose combined path resolves to an existing file 
 Add the given extension to the list of extensions tried when searching for files to satisfy
 unknown module instantiations and package imports. This list automatically includes '.v' and '.sv' by default.
 
+@section vams Verilog-AMS
+
+Files ending in `.va` and `.vams` are parsed as Verilog-AMS (Accellera VAMS-2023);
+other files can be with `--map-keyword-version` or `` `begin_keywords ``. Verilog-AMS
+and SystemVerilog modules can instantiate each other, and the discipline resolution of
+the LRM's Annex F runs over the whole design.
+
+`--ams-discipline <discipline>`
+
+The discrete discipline of the Verilog-AMS nets that no declaration, connection, or
+`` `default_discipline `` gives one, applied by discipline resolution. It must name a
+discrete discipline. This mirrors the `-ams_discipline` option of Synopsys VCS AMS.
+
+`--ams-dresolution`
+
+Resolve disciplines with the detailed algorithm of Annex F.2.2, which carries continuous
+disciplines down into digital code so that connect modules go lower in the hierarchy,
+instead of the basic one of Annex F.2.1. This mirrors the `-ams_dresolution` option of
+Synopsys VCS AMS.
+
+`--compat synopsys-ams`
+
+Accept the Verilog-AMS extensions of Synopsys VCS AMS, with the semantics of its manuals:
+the `$snps_*` system functions, the `snps_msv_nettype_pkg` package of real-valued
+nettypes, `wreal` in Verilog and SystemVerilog files, the simulator's default connect
+rules and interface elements for ports that cross domains, and hierarchical reads of
+Verilog-A variables. It also sets everything that `--compat vcs` does.
+
+`--wreal <res_func>`
+
+With `--compat synopsys-ams`, how `wreal` nets resolve several drivers, as the `-wreal`
+option of VCS: one of `res_def`, `4state` (or `res_4state`), `res_avg`, `res_max`,
+`res_min`, `res_sum`, or `init_val_z`.
+
 @section json-output JSON Output
 
 `--ast-json <file>`
@@ -357,6 +393,30 @@ When dumping AST to JSON, include source line and file information.
 
 When dumping AST to JSON, include expanded type information in the output instead of
 condensing all types into a human-friendly string.
+
+When the design has Verilog-AMS source, the output object also has a `vams` member
+with the results of discipline resolution, which the AST itself doesn't carry because
+instances of a module share its symbols. Everything in it is named by hierarchical path:
+
+- `resolution`: `Basic` or `Detailed`, the algorithm used (see `--ams-dresolution`).
+- `segments`: each net of a signal that reaches the continuous domain, at one place in
+  the hierarchy, with its `path`; its `discipline` (null if unknown), `domain`
+  (`Continuous` or `Discrete`), and `source` (`Declared`, `Resolved`, `Default`, or
+  `Unknown`). A segment with a nodeset [3.6.3.2] also has `nodeset`, a number or, for
+  a bus, an array whose nulls give no value; `nodesetFrom`, the path of the instance
+  whose declaration gives it; and `hierarchicalNodeset`, whether that is a hierarchical
+  declaration such as `electrical top.m.n = 1.0;`. Of the conflicting nodesets of
+  connected nets, a hierarchical one wins, and of those the one declared highest; the
+  segment already carries the winner of its own declarations.
+- `connectModules`: each port where a signal crosses between domains, where a connect
+  module goes [7.8]: the `instance` and `port`, the segments outside (`upper`) and
+  inside (`lower`) it, the connect `module` that the rules select (null if none fits),
+  the `connectRules` declaration and its `mode` (`merged` or `split`) if a rule was
+  selected, and `simulatorDefault`, whether under `--compat synopsys-ams` the simulator
+  bridges the port with a connect module or interface element of its own.
+
+Purely discrete signals are left out. With `--ast-json-scope`, the `vams` member is not
+written.
 
 `--cst-json <file>`
 
@@ -575,12 +635,13 @@ rules about assigning to lvalues with loop indices used to select subsets of a v
 
 @section compat-option Compatibility
 
-`--compat vcs|all`
+`--compat vcs|synopsys-ams|all`
 
 Attempt to increase compatibility with the specified tool. Various options will
 be set and some warnings will be silenced to mimic the given tool as closely as possible.
-Supported values are 'vcs' to match compatibility with Synopsys VCS, and 'all' to enable
-all possible compatibility options included with slang.
+Supported values are 'vcs' to match compatibility with Synopsys VCS, 'synopsys-ams' to
+add the Verilog-AMS extensions of Synopsys VCS AMS to that (see @ref vams), and 'all' to
+enable all possible compatibility options included with slang.
 
 `--allow-use-before-declare`
 

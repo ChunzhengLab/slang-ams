@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "slang/ast/vams/VamsSymbols.h"
+#include "slang/numeric/ConstantValue.h"
 #include "slang/util/FlatMap.h"
 
 namespace slang::ast {
@@ -20,6 +21,12 @@ class PortSymbol;
 class ValueSymbol;
 
 } // namespace slang::ast
+
+namespace slang {
+
+class JsonWriter;
+
+} // namespace slang
 
 namespace slang::ast::vams {
 
@@ -48,6 +55,17 @@ struct SLANG_EXPORT NetSegment {
 
     DisciplineDomain domain = DisciplineDomain::Discrete;
     DisciplineSource source = DisciplineSource::Unknown;
+
+    /// The initial value of the potential that a discipline declaration gives the
+    /// net, a nodeset for the analog solver [3.6.3.2]: a real, or for a bus an
+    /// unpacked array whose bad elements give no value. Empty if none.
+    ConstantValue nodeset;
+
+    /// The path of the instance whose declaration gives the nodeset, and whether
+    /// that is a hierarchical declaration such as `electrical top.m.n = 1;`, which
+    /// wins over the net's own [3.6.3.2].
+    std::string nodesetFrom;
+    bool hierarchicalNodeset = false;
 };
 
 /// A port whose two connections lie in different domains: the place where a
@@ -89,6 +107,8 @@ public:
 
     std::span<const ConnectInsertion> getInsertions() const { return insertions; }
 
+    ResolutionMode getMode() const { return mode; }
+
     /// Resolves the elaborated design, reporting errors through its scopes.
     explicit DisciplineResolution(Compilation& compilation,
                                   ResolutionMode mode = ResolutionMode::Basic);
@@ -97,6 +117,12 @@ private:
     std::vector<NetSegment> segments;
     std::vector<ConnectInsertion> insertions;
     flat_hash_map<std::string_view, size_t> pathIndex;
+    ResolutionMode mode;
 };
+
+/// Writes the discipline resolution of a Verilog-AMS design as a JSON object:
+/// the mode, the segments with their disciplines and nodesets, and the ports
+/// where connect modules go, each named by hierarchical path.
+SLANG_EXPORT void serializeResolution(Compilation& compilation, JsonWriter& writer);
 
 } // namespace slang::ast::vams

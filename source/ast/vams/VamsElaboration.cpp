@@ -511,58 +511,63 @@ bool isNullPatternElement(const ExpressionSyntax& syntax) {
     return syntax.kind == SyntaxKind::EmptyIdentifierName;
 }
 
-void checkNodeset(const Scope& scope, const NetSymbol& net, const DisciplineSymbol& discipline,
-                  const ExpressionSyntax& nodeset) {
+ConstantValue checkNodeset(const Scope& scope, const NetSymbol& net,
+                           const DisciplineSymbol& discipline, const ExpressionSyntax& nodeset) {
     // Only a continuous net has a nodeset; it is constant, and for a bus it is an
     // array whose null elements leave those bits without one [3.6.3.2].
     if (discipline.getDomain() != DisciplineDomain::Continuous) {
         scope.addDiag(diag::DiscreteNodeset, nodeset.sourceRange()) << net.name << discipline.name;
-        return;
+        return {};
     }
 
     ASTContext context(scope, LookupLocation::max);
-    auto check = [&](const ExpressionSyntax& value) {
+    auto check = [&](const ExpressionSyntax& value) -> ConstantValue {
         auto& expr = Expression::bindRValue(scope.getCompilation().getRealType(), value,
                                             value.sourceRange(), context);
-        if (!expr.bad())
-            context.eval(expr);
+        if (expr.bad())
+            return {};
+        return context.eval(expr);
     };
 
     auto pattern = nodeset.as_if<AssignmentPatternExpressionSyntax>();
     auto elements = pattern ? pattern->pattern->as_if<SimpleAssignmentPatternSyntax>() : nullptr;
-    if (!elements) {
-        check(nodeset);
-        return;
-    }
+    if (!elements)
+        return check(nodeset);
 
     auto& type = net.getType();
     if (type.isIntegral() && elements->items.size() > type.getBitWidth()) {
         scope.addDiag(diag::NodesetTooManyValues, nodeset.sourceRange())
             << net.name << elements->items.size() << type.getBitWidth();
     }
-    for (auto element : elements->items) {
-        if (!isNullPatternElement(*element))
-            check(*element);
-    }
+
+    std::vector<ConstantValue> values;
+    for (auto element : elements->items)
+        values.push_back(isNullPatternElement(*element) ? ConstantValue() : check(*element));
+    return values;
 }
 
-namespace {
-
-// The initializer of a net discipline declaration is the net's nodeset, an
-// initial guess for the analog solver rather than a driver [3.6.3.2].
-void diagnoseNodeset(const NetSymbol& net) {
+const ExpressionSyntax* findNodeset(const NetSymbol& net) {
+    // The initializer of a net discipline declaration is the net's nodeset, an
+    // initial guess for the analog solver rather than a driver [3.6.3.2].
     auto typeSyntax = net.getDeclaredType()->getTypeSyntax();
     auto declaration = typeSyntax && typeSyntax->parent
                            ? typeSyntax->parent->as_if<DataDeclarationSyntax>()
                            : nullptr;
     if (!declaration || !net.discipline)
-        return;
+        return nullptr;
 
     for (auto declarator : declaration->declarators) {
         if (declarator->name.valueText() == net.name && declarator->initializer)
-            checkNodeset(*net.getParentScope(), net, *net.discipline,
-                         *declarator->initializer->expr);
+            return declarator->initializer->expr;
     }
+    return nullptr;
+}
+
+namespace {
+
+void diagnoseNodeset(const NetSymbol& net) {
+    if (auto nodeset = findNodeset(net))
+        checkNodeset(*net.getParentScope(), net, *net.discipline, *nodeset);
 }
 
 } // namespace

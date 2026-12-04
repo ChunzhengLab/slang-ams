@@ -20,6 +20,7 @@
 #include "slang/syntax/SyntaxPrinter.h"
 #include "slang/syntax/SyntaxTree.h"
 #include "slang/syntax/SyntaxVisitor.h"
+#include "slang/text/Json.h"
 #include "slang/text/SourceManager.h"
 
 namespace slang::ast {
@@ -195,8 +196,14 @@ public:
                 continue;
 
             renumbered[i] = segments.size();
-            segments.push_back({fmt::format("{}.{}", prefixes[node.prefix], node.symbol->name),
-                                node.symbol, node.discipline, node.domain, node.source});
+            auto& segment = segments.emplace_back(
+                fmt::format("{}.{}", prefixes[node.prefix], node.symbol->name), node.symbol,
+                node.discipline, node.domain, node.source);
+            if (node.nodeset) {
+                segment.nodeset = std::move(node.nodeset);
+                segment.nodesetFrom = prefixes[node.nodesetPrefix];
+                segment.hierarchicalNodeset = node.hierarchicalNodeset;
+            }
         }
 
         for (auto& port : ports) {
@@ -217,6 +224,9 @@ public:
 private:
     // A segment while it is being resolved.
     struct Node {
+        Node(const ValueSymbol& symbol, const InstanceBodySymbol& body, size_t prefix) :
+            symbol(&symbol), body(&body), prefix(prefix) {}
+
         not_null<const ValueSymbol*> symbol;
         not_null<const InstanceBodySymbol*> body;
         size_t prefix;                // the path of the scope that declares it
@@ -227,6 +237,11 @@ private:
         bool hasParent = false;
         bool resolved = false;
         bool outOfContext = false;
+
+        // The nodeset, and the instance whose declaration gives it [3.6.3.2].
+        ConstantValue nodeset;
+        size_t nodesetPrefix = 0;
+        bool hierarchicalNodeset = false;
     };
 
     // An out-of-context declaration such as `electrical top.m.sig;` [3.10], made
@@ -301,11 +316,18 @@ private:
     }
 
     size_t addNode(const ValueSymbol& symbol, const InstanceSymbol& instance, size_t prefix) {
-        Node node{&symbol, &instance.body, prefix, {}};
+        Node node(symbol, instance.body, prefix);
         if (auto discipline = getDiscipline(symbol)) {
             node.discipline = discipline;
             node.domain = discipline->getDomain().value_or(DisciplineDomain::Discrete);
             node.source = DisciplineSource::Declared;
+        }
+        if (auto net = symbol.as_if<NetSymbol>(); net && net->discipline) {
+            if (auto nodeset = findNodeset(*net)) {
+                node.nodeset = checkNodeset(*net->getParentScope(), *net, *net->discipline,
+                                            *nodeset);
+                node.nodesetPrefix = prefix;
+            }
         }
         nodes.push_back(std::move(node));
         return nodes.size() - 1;
@@ -498,9 +520,18 @@ private:
             node.source = DisciplineSource::Declared;
             node.outOfContext = true;
 
+            // A hierarchical nodeset wins over the net's own, and the one declared
+            // highest in the hierarchy over other hierarchical ones [3.6.3.2].
             auto net = node.symbol->as_if<NetSymbol>();
-            if (auto initializer = declaration.syntax->initializer; initializer && net)
-                checkNodeset(*declaration.scope, *net, discipline, *initializer->expr);
+            if (auto initializer = declaration.syntax->initializer; initializer && net) {
+                auto value = checkNodeset(*declaration.scope, *net, discipline, *initializer->expr);
+                if (value && (!node.hierarchicalNodeset ||
+                              depth(declaration.instancePrefix) < depth(node.nodesetPrefix))) {
+                    node.nodeset = std::move(value);
+                    node.nodesetPrefix = declaration.instancePrefix;
+                    node.hierarchicalNodeset = true;
+                }
+            }
         }
     }
 
@@ -786,6 +817,11 @@ private:
         return *result;
     }
 
+    // The number of instances in a prefix's path.
+    size_t depth(size_t prefix) const {
+        return size_t(std::ranges::count(prefixes[prefix], '.')) + 1;
+    }
+
     std::string pathOf(const Node& node) const {
         return fmt::format("{}.{}", prefixes[node.prefix], node.symbol->name);
     }
@@ -828,7 +864,8 @@ private:
 
 } // namespace
 
-DisciplineResolution::DisciplineResolution(Compilation& compilation, ResolutionMode mode) {
+DisciplineResolution::DisciplineResolution(Compilation& compilation, ResolutionMode mode) :
+    mode(mode) {
     Resolver(compilation, mode).run(segments, insertions);
 
     // Built last: the views point into the segments' own path strings.
@@ -839,6 +876,107 @@ DisciplineResolution::DisciplineResolution(Compilation& compilation, ResolutionM
 const NetSegment* DisciplineResolution::findSegment(std::string_view path) const {
     auto it = pathIndex.find(path);
     return it == pathIndex.end() ? nullptr : &segments[it->second];
+}
+
+namespace {
+
+void writeNodeset(JsonWriter& writer, const ConstantValue& value) {
+    if (value.isReal())
+        writer.writeValue(double(value.real()));
+    else if (value.isInteger())
+        writer.writeValue(value.integer().as<int64_t>().value_or(0));
+    else
+        writer.writeNull();
+}
+
+// The connectrules declaration that holds a connect statement.
+std::string_view rulesName(const ConnectInsertionRule& rule) {
+    for (auto node = rule.syntax->parent; node; node = node->parent) {
+        if (auto rules = node->as_if<ConnectRulesDeclarationSyntax>())
+            return rules->name.valueText();
+    }
+    return {};
+}
+
+} // namespace
+
+void serializeResolution(Compilation& compilation, JsonWriter& writer) {
+    auto& resolution = compilation.getVamsState().getResolution(compilation);
+    auto segments = resolution.getSegments();
+
+    writer.startObject();
+    writer.writeProperty("resolution");
+    writer.writeValue(toString(resolution.getMode()));
+
+    writer.writeProperty("segments");
+    writer.startArray();
+    for (auto& segment : segments) {
+        writer.startObject();
+        writer.writeProperty("path");
+        writer.writeValue(segment.path);
+        writer.writeProperty("discipline");
+        if (segment.discipline)
+            writer.writeValue(segment.discipline->name);
+        else
+            writer.writeNull();
+        writer.writeProperty("domain");
+        writer.writeValue(toString(segment.domain));
+        writer.writeProperty("source");
+        writer.writeValue(toString(segment.source));
+
+        if (segment.nodeset) {
+            writer.writeProperty("nodeset");
+            if (segment.nodeset.isUnpacked()) {
+                writer.startArray();
+                for (auto& element : segment.nodeset.elements())
+                    writeNodeset(writer, element);
+                writer.endArray();
+            }
+            else {
+                writeNodeset(writer, segment.nodeset);
+            }
+            writer.writeProperty("nodesetFrom");
+            writer.writeValue(segment.nodesetFrom);
+            writer.writeProperty("hierarchicalNodeset");
+            writer.writeValue(segment.hierarchicalNodeset);
+        }
+        writer.endObject();
+    }
+    writer.endArray();
+
+    writer.writeProperty("connectModules");
+    writer.startArray();
+    for (auto& insertion : resolution.getInsertions()) {
+        writer.startObject();
+        writer.writeProperty("instance");
+        writer.writeValue(insertion.instancePath);
+        writer.writeProperty("port");
+        writer.writeValue(insertion.port->name);
+        writer.writeProperty("upper");
+        writer.writeValue(segments[insertion.upper].path);
+        writer.writeProperty("lower");
+        writer.writeValue(segments[insertion.lower].path);
+
+        writer.writeProperty("module");
+        auto rule = insertion.rule;
+        if (rule && rule->module)
+            writer.writeValue(rule->module->name);
+        else
+            writer.writeNull();
+        if (rule) {
+            writer.writeProperty("connectRules");
+            writer.writeValue(rulesName(*rule));
+            if (auto mode = rule->syntax->mode.valueText(); !mode.empty()) {
+                writer.writeProperty("mode");
+                writer.writeValue(mode);
+            }
+        }
+        writer.writeProperty("simulatorDefault");
+        writer.writeValue(insertion.simulatorDefault);
+        writer.endObject();
+    }
+    writer.endArray();
+    writer.endObject();
 }
 
 } // namespace vams

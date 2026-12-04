@@ -13,6 +13,8 @@
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/Compilation.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
+#include "slang/ast/vams/VamsCompilation.h"
+#include "slang/ast/vams/VamsResolution.h"
 #include "slang/diagnostics/TextDiagnosticClient.h"
 #include "slang/driver/Driver.h"
 #include "slang/driver/MemoryStats.h"
@@ -69,6 +71,12 @@ void printASTJson(Compilation& compilation, const std::string& fileName,
             writer.flushTo(*out);
         }
         serializer.endArray();
+
+        // The discipline resolution of Verilog-AMS code, named by path.
+        if (vams::hasVamsSource(compilation)) {
+            writer.writeProperty("vams");
+            vams::serializeResolution(compilation, writer);
+        }
         serializer.endObject();
     }
     else {

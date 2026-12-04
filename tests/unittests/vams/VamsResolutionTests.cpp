@@ -12,6 +12,7 @@
 #include "slang/ast/vams/VamsCompilation.h"
 #include "slang/ast/vams/VamsResolution.h"
 #include "slang/diagnostics/DiagnosticEngine.h"
+#include "slang/text/Json.h"
 
 using namespace slang::ast;
 using namespace slang::ast::vams;
@@ -751,4 +752,43 @@ module dig2(in); input [1:0] in; reg [1:0] r; always @(in) r = in; endmodule
 module top; wire x, y; dig2 d({x, y}); analog_out a(x); endmodule
 )");
     CHECK(concat == std::vector{diag::UnresolvedMixedSignal});
+}
+
+TEST_CASE("VAMS discipline resolution as JSON") {
+    // The resolution is written by hierarchical path: the segments with their
+    // nodesets [3.6.3.2], and the ports where connect modules go [7.8].
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(fmt::format("{}\n{}", declarations, R"(
+connectrules rules; connect a2d split; endconnectrules
+module ddig(in); input in; ddiscrete in; reg r; always @(in) r = in; endmodule
+module mid; electrical x = 1.0; endmodule
+module top;
+    electrical [0:2] bus = '{1.0, , 3.0};
+    electrical top.m.x = 2.0;
+    wire n;
+    analog_out o(n);
+    ddig d(n);
+    mid m();
+endmodule
+)")));
+    CHECK(compilation.getAllDiagnostics().empty());
+
+    JsonWriter writer;
+    serializeResolution(compilation, writer);
+    CHECK(
+        writer.view() ==
+        R"({"resolution":"Basic","segments":[)"
+        R"({"path":"analog_in.in","discipline":"electrical","domain":"Continuous",)"
+        R"("source":"Declared"},)"
+        R"({"path":"thermal_io.t","discipline":"thermal","domain":"Continuous",)"
+        R"("source":"Declared"},)"
+        R"({"path":"top.bus","discipline":"electrical","domain":"Continuous","source":"Declared",)"
+        R"("nodeset":[1,null,3],"nodesetFrom":"top","hierarchicalNodeset":false},)"
+        R"({"path":"top.n","discipline":"electrical","domain":"Continuous","source":"Resolved"},)"
+        R"({"path":"top.o.out","discipline":"electrical","domain":"Continuous","source":"Declared"},)"
+        R"({"path":"top.d.in","discipline":"ddiscrete","domain":"Discrete","source":"Declared"},)"
+        R"({"path":"top.m.x","discipline":"electrical","domain":"Continuous","source":"Declared",)"
+        R"("nodeset":2,"nodesetFrom":"top","hierarchicalNodeset":true}],)"
+        R"("connectModules":[{"instance":"top.d","port":"in","upper":"top.n","lower":"top.d.in",)"
+        R"("module":"a2d","connectRules":"rules","mode":"split","simulatorDefault":false}]})");
 }

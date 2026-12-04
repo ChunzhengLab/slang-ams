@@ -80,6 +80,9 @@ public:
     /// Writes an array or property boolean value ("true" or "false").
     void writeValue(bool value);
 
+    /// Writes an array or property null value.
+    void writeNull();
+
     /// Writes a newline character into the buffer.
     void writeNewLine();
 

@@ -96,6 +96,11 @@ void JsonWriter::writeValue(bool value) {
     endValue();
 }
 
+void JsonWriter::writeNull() {
+    buffer->append("null");
+    endValue();
+}
+
 void JsonWriter::writeNewLine() {
     buffer->append("\n");
 }
