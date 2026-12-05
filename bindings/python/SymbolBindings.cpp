@@ -294,6 +294,7 @@ void registerSymbols(nb::module_& m) {
 
     nb::class_<DefParamSymbol, Symbol>(m, "DefParamSymbol")
         .def_prop_ro("target", [](const DefParamSymbol& self) { return self.getTarget(); })
+        .def_prop_ro("paramsetInstance", &DefParamSymbol::getParamsetInstance)
         .def_prop_ro("initializer",
                      [](const DefParamSymbol& self) { return &self.getInitializer(); })
         .def_prop_ro("value", [](const DefParamSymbol& self) { return self.getValue(); });
@@ -336,7 +337,9 @@ void registerSymbols(nb::module_& m) {
         .def_prop_ro("netType", [](const NetSymbol& self) { return &self.netType; })
         .def_prop_ro("delay", &NetSymbol::getDelay)
         .def_prop_ro("chargeStrength", &NetSymbol::getChargeStrength)
-        .def_prop_ro("driveStrength", &NetSymbol::getDriveStrength);
+        .def_prop_ro("driveStrength", &NetSymbol::getDriveStrength)
+        .def_ro("discipline", &NetSymbol::discipline)
+        .def_ro("isGround", &NetSymbol::isGround);
 
     nb::enum_<NetSymbol::ExpansionHint>(netSymbol, "ExpansionHint")
         .value("None_", NetSymbol::None)
@@ -465,6 +468,7 @@ void registerSymbols(nb::module_& m) {
 
     scopeClass<InstanceBodySymbol, Symbol>(m, "InstanceBodySymbol")
         .def_ro("parentInstance", &InstanceBodySymbol::parentInstance, byrefint)
+        .def_ro("paramset", &InstanceBodySymbol::paramset, byrefint)
         .def_prop_ro("parameters",
                      [](const InstanceBodySymbol& self) {
                          // getParameters() yields ParameterSymbolBase pointers, which
@@ -529,6 +533,7 @@ void registerSymbols(nb::module_& m) {
     nb::class_<ProceduralBlockSymbol, Symbol>(m, "ProceduralBlockSymbol")
         .def_ro("procedureKind", &ProceduralBlockSymbol::procedureKind)
         .def_prop_ro("isSingleDriverBlock", &ProceduralBlockSymbol::isSingleDriverBlock)
+        .def_prop_ro("isAnalog", &ProceduralBlockSymbol::isAnalog)
         .def_prop_ro("body", &ProceduralBlockSymbol::getBody)
         .def_prop_ro("blocks", &ProceduralBlockSymbol::getBlocks);
 

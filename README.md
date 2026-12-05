@@ -50,6 +50,12 @@ options, like `--ams-dresolution` for the detailed resolution algorithm, are in 
 Verilog-AMS section of `docs/command-line-ref.dox`. Add `-Wunused` if you also want to hear
 about unused branches, nets, and variables.
 
+The Python bindings install with `pip install .`. The Verilog-AMS classes are in
+`pyslang.ast` with the rest, and `ast.getDisciplineResolution` gives the disciplines and
+connect modules. Only the driver goes by file extension, so if you make syntax trees
+yourself, wrap the text in `` `begin_keywords "VAMS-2.3" `` first. There are examples in
+`pyslang/tests/test_vams.py`.
+
 ### How Well Does It Work?
 
 Besides the unit tests, it gets checked against real code that nobody wrote for it:

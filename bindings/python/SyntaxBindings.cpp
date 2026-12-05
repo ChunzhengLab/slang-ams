@@ -542,6 +542,19 @@ void registerSyntax(nb::module_& syntax, nb::module_& parsing) {
         .def_prop_ro("library", &Lexer::getLibrary)
         .def_prop_ro("bufferId", &Lexer::getBufferId);
 
+    nb::enum_<KeywordVersion>(parsing, "KeywordVersion")
+        .value("v1364_1995", KeywordVersion::v1364_1995)
+        .value("v1364_2001_noconfig", KeywordVersion::v1364_2001_noconfig)
+        .value("v1364_2001", KeywordVersion::v1364_2001)
+        .value("v1364_2005", KeywordVersion::v1364_2005)
+        .value("v1800_2005", KeywordVersion::v1800_2005)
+        .value("v1800_2009", KeywordVersion::v1800_2009)
+        .value("v1800_2012", KeywordVersion::v1800_2012)
+        .value("v1800_2017", KeywordVersion::v1800_2017)
+        .value("v1800_2023", KeywordVersion::v1800_2023)
+        .value("vams_2_3", KeywordVersion::vams_2_3)
+        .value("vams_2023", KeywordVersion::vams_2023);
+
     nb::class_<PreprocessorOptions>(parsing, "PreprocessorOptions")
         .def(nb::init<>())
         .def_rw("maxIncludeDepth", &PreprocessorOptions::maxIncludeDepth)

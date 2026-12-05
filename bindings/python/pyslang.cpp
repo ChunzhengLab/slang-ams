@@ -22,6 +22,7 @@ void registerSyntaxNodes2(nb::module_& m);
 void registerSyntaxNodes3(nb::module_& m);
 void registerSyntaxFactory(nb::module_& m);
 void registerTypes(nb::module_& m);
+void registerVams(nb::module_& m);
 
 NB_MODULE(pyslang, m) {
     m.doc() = "Python bindings for slang, the SystemVerilog compiler library";
@@ -55,6 +56,7 @@ NB_MODULE(pyslang, m) {
     registerSyntaxNodes3(syntax);
     registerSyntaxFactory(syntax);
     registerTypes(ast);
+    registerVams(ast);
 
     // nanobind exception translators take a `(const std::exception_ptr&,
     // void*)` callback (a non-capturing lambda convertible to a function

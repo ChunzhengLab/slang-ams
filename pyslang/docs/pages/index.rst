@@ -93,3 +93,68 @@ Expected output:
 .. code-block:: text
 
     3
+
+Verilog-AMS
+===========
+
+The Verilog-AMS natures, disciplines, branches, contributions and paramsets are in
+``pyslang.ast`` with the rest of the AST. ``ast.getDisciplineResolution`` gives what
+elaboration worked out about each net: its discipline, any nodeset, and the ports where
+connect modules go. Given a ``top.vams`` source file:
+
+.. code-block:: systemverilog
+
+    `include "disciplines.vams"
+    module res(p, n);
+        inout p, n; electrical p, n;
+        analog I(p, n) <+ V(p, n) / 1k;
+    endmodule
+    module top;
+        electrical a, gnd; ground gnd;
+        wire w;
+        res r1(a, gnd);
+        res r2(w, gnd);
+    endmodule
+
+.. code-block:: python
+
+    from pyslang import ast
+    from pyslang.driver import CommandLineOptions, Driver
+
+    driver = Driver()
+    driver.addStandardArgs()
+    driver.parseCommandLine("slang-ams -I vams/include top.vams", CommandLineOptions())
+    driver.processOptions()
+    driver.parseAllSources()
+    compilation = driver.createCompilation()
+
+    for segment in ast.getDisciplineResolution(compilation).segments:
+        print(segment.path, segment.discipline.name, segment.source)
+
+Expected output:
+
+.. code-block:: text
+
+    top.a electrical DisciplineSource.Declared
+    top.gnd electrical DisciplineSource.Declared
+    top.w electrical DisciplineSource.Resolved
+    top.r1.p electrical DisciplineSource.Declared
+    top.r1.n electrical DisciplineSource.Declared
+    top.r2.p electrical DisciplineSource.Declared
+    top.r2.n electrical DisciplineSource.Declared
+
+The driver parses files ending in ``.va`` or ``.vams`` with the Verilog-AMS keywords.
+``SyntaxTree.fromFile`` and ``SyntaxTree.fromText`` don't look at the extension, so wrap the
+text in the ``begin_keywords "VAMS-2.3"`` and ``end_keywords`` directives, or map the files
+in ``PreprocessorOptions.keywordMapping``:
+
+.. code-block:: python
+
+    from pyslang import Bag, SourceManager
+    from pyslang.parsing import KeywordVersion, PreprocessorOptions
+    from pyslang.syntax import SyntaxTree
+
+    options = PreprocessorOptions()
+    options.keywordMapping = [(".../*.vams", KeywordVersion.vams_2_3)]
+    options.additionalIncludePaths = ["vams/include"]
+    tree = SyntaxTree.fromFile("top.vams", SourceManager(), Bag([options]))
