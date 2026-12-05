@@ -42,7 +42,11 @@ inline std::vector<DiagCode> compileCodes(const std::shared_ptr<SyntaxTree>& tre
 
 /// The error codes from elaborating the given source, in order.
 inline std::vector<DiagCode> errorCodes(std::string_view source) {
-    Compilation compilation;
+    // The sources are small, so a low step limit only makes the cases that
+    // run into it fail fast, which matters on slow targets like WASI.
+    CompilationOptions options;
+    options.maxGenerateSteps = 1024;
+    Compilation compilation(Bag{options});
     compilation.addSyntaxTree(parseVams(source));
 
     std::vector<DiagCode> codes;

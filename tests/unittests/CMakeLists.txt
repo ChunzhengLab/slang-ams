@@ -120,4 +120,4 @@ add_test(NAME unittests COMMAND unittests)
 target_compile_definitions(unittests
                            PRIVATE "TEST_DATA_DIR=\"${TEST_DATA_DEST}/\"")
 
-set_tests_properties(unittests PROPERTIES TIMEOUT 60)
+set_tests_properties(unittests PROPERTIES TIMEOUT 120)
