@@ -198,6 +198,36 @@ endmodule
     CHECK(diags[0].code == diag::UnknownFormatSpecifier);
 }
 
+TEST_CASE("Real formats take C's sign and alternate form flags") {
+    // Real formats have "the full formatting capabilities available in the C
+    // language" [VAMS 9.4.3], so '+', ' ' and '#' work as in printf; other
+    // formats don't take them. Plain SystemVerilog code gets the same.
+    Compilation sv;
+    sv.addSyntaxTree(SyntaxTree::fromText(R"(
+module m;
+    localparam string s = $sformatf("%+10.3e|% f|%#.0f|%+g|%- 8.2f|", 1.5, 1.5, 2.0, -0.5, 3.0);
+    initial $display("%+d", 1);
+    initial $display("% s", "x");
+endmodule
+)"));
+    auto& diags = sv.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::FormatSpecifierNotFloat);
+    CHECK(diags[1].code == diag::FormatSpecifierNotFloat);
+    auto& s = sv.getRoot().lookupName<ParameterSymbol>("m.s");
+    CHECK(s.getValue().str() == "+1.500e+00| 1.500000|2.|-0.5| 3.00   |");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(parseVams(R"(
+module m;
+    localparam string s = $sformatf("%+r|% r|%#.3r|%+8r|", 4.7e3, 1.5e-9, 1000.0, 2.0);
+endmodule
+)"));
+    NO_COMPILATION_ERRORS;
+    auto& r = compilation.getRoot().lookupName<ParameterSymbol>("m.s");
+    CHECK(r.getValue().str() == "+4.7k| 1.5n|1.00k|      +2|");
+}
+
 TEST_CASE("VAMS variable domains follow assignments in the elaborated instance") {
     const Counterexample cases[] = {
         {"analog variables cannot be read hierarchically",

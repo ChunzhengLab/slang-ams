@@ -64,6 +64,18 @@ bool parse(std::string_view str, function_ref<void(std::string_view)> onText,
                 options.zeroPad = true;
                 ptr++;
             }
+            else if (*ptr == '+' && !options.showSign) {
+                options.showSign = true;
+                ptr++;
+            }
+            else if (*ptr == ' ' && !options.spaceSign) {
+                options.spaceSign = true;
+                ptr++;
+            }
+            else if (*ptr == '#' && !options.alternateForm) {
+                options.alternateForm = true;
+                ptr++;
+            }
             else {
                 break;
             }
@@ -144,7 +156,8 @@ bool parse(std::string_view str, function_ref<void(std::string_view)> onText,
             return false;
         }
 
-        if (options.precision && !floatAllowed) {
+        bool cFlags = options.showSign || options.spaceSign || options.alternateForm;
+        if ((options.precision || cFlags) && !floatAllowed) {
             err(diag::FormatSpecifierNotFloat, start);
             return false;
         }
@@ -233,6 +246,12 @@ static void formatFloat(std::string& result, double value, char specifier,
         fmt.push_back('-');
     if (options.zeroPad)
         fmt.push_back('0');
+    if (options.showSign)
+        fmt.push_back('+');
+    if (options.spaceSign)
+        fmt.push_back(' ');
+    if (options.alternateForm)
+        fmt.push_back('#');
     if (options.width)
         uintToStr(fmt, *options.width);
     if (options.precision) {
@@ -275,6 +294,9 @@ static void formatEngineering(std::string& result, double value, const FormatOpt
 
     FormatOptions mantissa;
     mantissa.precision = options.precision;
+    mantissa.showSign = options.showSign;
+    mantissa.spaceSign = options.spaceSign;
+    mantissa.alternateForm = options.alternateForm;
 
     std::string text;
     if (group < -unity || group > int(factors.size()) - 1 - unity) {

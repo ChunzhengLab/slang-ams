@@ -32,6 +32,13 @@ struct SLANG_EXPORT FormatOptions {
     /// Set to true to zero pad instead of space pad the field within its
     /// specified width.
     bool zeroPad = false;
+
+    /// The other C flags, which only real number formats take [VAMS 9.4.3]:
+    /// '+' to always print a sign, ' ' to print a space where a plus sign
+    /// would go, and '#' for C's alternate form.
+    bool showSign = false;
+    bool spaceSign = false;
+    bool alternateForm = false;
 };
 
 /// Parse the given formatString and call the provided callbacks for each parsed portion.
