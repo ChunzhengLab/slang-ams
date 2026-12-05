@@ -142,6 +142,7 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
             return;
         symbol.getAssignment();
         symbol.getDelay();
+        symbol.getDriveStrength();
     }
 
     void handle(const NetAliasSymbol& symbol) {

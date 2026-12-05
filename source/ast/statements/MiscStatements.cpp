@@ -352,6 +352,15 @@ void ImmediateAssertionStatement::serializeTo(ASTSerializer& serializer) const {
     serializer.write("isFinal", isFinal);
 }
 
+// always_ff allows no blocking timing controls [9.2.2.4]. wait, wait_order and expect
+// block too but aren't timing_control productions, and some tools accept them, so this
+// is a warning that defaults to an error.
+static void checkBlockingInAlwaysFF(const ASTContext& context, Token keyword) {
+    auto proc = context.getProceduralBlock();
+    if (proc && proc->procedureKind == ProceduralBlockKind::AlwaysFF)
+        context.addDiag(diag::BlockingStmtInAlwaysFF, keyword.range()) << keyword.valueText();
+}
+
 Statement& ConcurrentAssertionStatement::fromSyntax(
     Compilation& compilation, const ConcurrentAssertionStatementSyntax& syntax,
     const ASTContext& context, StatementContext& stmtCtx) {
@@ -426,6 +435,9 @@ Statement& ConcurrentAssertionStatement::fromSyntax(
     if (assertKind == AssertionKind::Expect && !context.requireTimingAllowed(result->sourceRange))
         return badStmt(compilation, result);
 
+    if (assertKind == AssertionKind::Expect)
+        checkBlockingInAlwaysFF(context, syntax.keyword);
+
     if (assertKind == AssertionKind::CoverProperty && prop.canSucceedVacuously())
         ctx.addDiag(diag::VacuousCover, syntax.propertySpec->sourceRange());
 
@@ -458,7 +470,9 @@ ER DisableForkStatement::evalImpl(EvalContext& context) const {
 
 Statement& WaitStatement::fromSyntax(Compilation& compilation, const WaitStatementSyntax& syntax,
                                      const ASTContext& context, StatementContext& stmtCtx) {
-    auto& cond = Expression::bind(*syntax.expr, context);
+    // A wait statement is a form of event control [9.4.3], so its condition
+    // gets the same restrictions as an event expression.
+    auto& cond = Expression::bind(*syntax.expr, context, ASTFlags::EventExpression);
     auto& stmt = Statement::bind(*syntax.statement, context, stmtCtx);
     auto result = compilation.emplace<WaitStatement>(cond, stmt, syntax.sourceRange());
     if (cond.bad() || stmt.bad())
@@ -470,6 +484,7 @@ Statement& WaitStatement::fromSyntax(Compilation& compilation, const WaitStateme
     if (!context.requireTimingAllowed(result->sourceRange))
         return badStmt(compilation, result);
 
+    checkBlockingInAlwaysFF(context, syntax.wait);
     return *result;
 }
 
@@ -534,6 +549,7 @@ Statement& WaitOrderStatement::fromSyntax(Compilation& compilation,
         return badStmt(compilation, result);
     }
 
+    checkBlockingInAlwaysFF(context, syntax.wait_order);
     return *result;
 }
 

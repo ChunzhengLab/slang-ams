@@ -3397,6 +3397,140 @@ A Verilog-AMS paramset assigns the same target more than once on a possible
 execution path. The last assignment on the selected path supplies the value.
 Assignments in separate alternatives of one conditional do not trigger this warning.
 
+-Wblocking-in-always-ff
+A `wait`, `wait_order`, or `expect` statement appears in an always_ff procedure. These
+statements block the calling process, and always_ff procedures can't contain blocking
+timing controls [9.2.2.4]. This is an error by default, but some tools accept some of
+these statements, so it can be downgraded to a warning.
+```
+module m(input clk, input b, output logic a);
+    always_ff @(posedge clk) begin
+        a <= b;
+        wait (b);
+    end
+endmodule
+```
+
+-Wlhs-pattern-width
+A member of an assignment pattern used as the target of an assignment is not a bit-stream
+type with the same number of bits as the corresponding element on the right-hand side
+[10.9]. The value is converted to the member's type, which can lose or invent bits.
+This is an error by default, but some tools accept it, so it can be downgraded to a
+warning.
+```
+module m;
+    int b[2] = '{1, 2};
+    int a;
+    shortint s;
+    initial '{a, s} = b;
+endmodule
+```
+
+-Wlhs-pattern-rhs-width
+The right-hand side of an assignment to a typed assignment pattern has a self-determined
+width that differs from the pattern's type [10.9]. The value is converted to the
+pattern type before being split among the members. This is an error by default, but
+most tools accept it, so it can be downgraded to a warning.
+```
+module m;
+    typedef logic [1:0] T;
+    logic a, b;
+    logic [3:0] w;
+    initial T'{a, b} = w;
+endmodule
+```
+
+-Wnonstandard-pattern-type
+A constant expression pattern in a `case ... matches` statement or a `matches` condition
+has a non-integral type, such as real or string. The LRM requires constant expression
+patterns to be of integral type [12.6], but some tools accept other types and compare them
+for equality.
+```
+module m;
+    real r;
+    initial begin
+        case (r) matches
+            1.5: ;
+            default: ;
+        endcase
+    end
+endmodule
+```
+
+-Wtype-ref-var
+A variable declaration uses a type reference (`type(...)`) as its data type without a
+preceding `var` keyword. The grammar requires `var` in this case (see the footnotes to
+the data_declaration and for_variable_declaration productions). This is an error by
+default, but other tools don't enforce it, so it can be downgraded to a warning.
+```
+module m;
+    int x;
+    initial begin
+        type(x) y = 1;
+        for (type(x) i = 0; i < 2; i++) begin end
+    end
+endmodule
+```
+
+-Wqualifier-not-first
+A `pure` or `extern` qualifier on a class member is not the first qualifier in the list.
+The grammar requires these qualifiers to come first. This is an error by default, but
+other tools don't enforce it, so it can be downgraded to a warning.
+```
+virtual class C;
+    protected pure virtual function void run();
+endclass
+```
+
+-Winvalid-clocking-delay
+A clocking skew or cycle delay has an invalid constant value. A clocking skew must be a
+time literal or a constant expression that evaluates to a non-negative integer value,
+so a negative real or time value or a value with unknown bits is reported (a negative
+integral skew is always an error). A cycle delay (`##`) whose value is constant must
+evaluate to a non-negative integer.
+```
+module m;
+    logic clk, a, b;
+    clocking cb @(posedge clk);
+        input #(-2.0) a;
+        output #(4'bx) b;
+    endclocking
+
+    default clocking cb;
+    initial ##(-1);
+endmodule
+```
+
+-Wcoverage-bin-value
+A coverage bin value or range bound is converted to the type of its coverpoint and either
+can't be represented in that type (including a negative value for an unsigned coverpoint)
+or has x or z bits outside of a wildcard bin. The LRM requires a warning in these cases
+(see 19.5.7).
+```
+module m;
+    bit clk;
+    bit [2:0] p;
+    logic [2:0] q;
+    covergroup cg @(posedge clk);
+        coverpoint p { bins b = {-1, [6:10]}; }
+        coverpoint q { bins c = {3'b1x0}; }
+    endgroup
+endmodule
+```
+
+-Wcoverage-bin-count
+A coverage bin array has a constant size that is zero or negative. The number of bins must
+be a positive value (see 19.5.1).
+```
+module m;
+    bit clk;
+    int x;
+    covergroup cg @(posedge clk);
+        coverpoint x { bins b[0] = {[0:3]}; }
+    endgroup
+endmodule
+```
+
 -Wunknown-warning-option
 <ignored>
 

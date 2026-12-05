@@ -200,6 +200,7 @@ public:
 private:
     mutable const Expression* assign = nullptr;
     mutable std::optional<const TimingControl*> delay;
+    mutable bool strengthChecked = false;
 };
 
 /// Represents a genvar declaration.

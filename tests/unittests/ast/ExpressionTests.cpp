@@ -3690,9 +3690,15 @@ TEST_CASE("v1800-2023 clarification: non-blocking assignments to elements of dyn
 module m;
     int i[];
     struct { logic foo[]; } s;
+    int fa[2][];
+    int fq[2][$];
+    int fb[2][2];
     initial begin
         i[0] <= 1;
         s.foo[0] <= 1;
+        fa[0][1] <= 1;
+        fq[0][1] <= 1;
+        fb[0][1] <= 1;
     end
 endmodule
 )");
@@ -3701,9 +3707,9 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 2);
-    CHECK(diags[0].code == diag::NonblockingDynamicAssign);
-    CHECK(diags[1].code == diag::NonblockingDynamicAssign);
+    REQUIRE(diags.size() == 4);
+    for (auto& d : diags)
+        CHECK(d.code == diag::NonblockingDynamicAssign);
 }
 
 TEST_CASE("v1800-2023 clarification: static casts are assignment-like contexts") {
@@ -4042,6 +4048,34 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Typed LHS assignment pattern right-hand side width") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef logic [1:0] T;
+    logic a, b;
+    logic [3:0] w4;
+    logic [1:0] w2;
+    initial begin
+        T'{a, b} = 5;
+        T'{a, b} = w4;
+        T'{a, b} = w2;
+        T'{a, b} = '{1'b1, 1'b0};
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    // The mismatched cases also get the usual conversion warnings.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::ConstantConversion);
+    CHECK(diags[1].code == diag::LValuePatternRhsWidth);
+    CHECK(diags[2].code == diag::LValuePatternRhsWidth);
+    CHECK(diags[3].code == diag::WidthTruncate);
+}
+
 TEST_CASE("LHS assignment pattern bit width checking") {
     auto tree = SyntaxTree::fromText(R"(
 function automatic [7:0] f();
@@ -4076,16 +4110,21 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 9);
-    CHECK(diags[0].code == diag::WidthExpand);
+    REQUIRE(diags.size() == 14);
+    CHECK(diags[0].code == diag::LValuePatternElemType);
     CHECK(diags[1].code == diag::WidthExpand);
-    CHECK(diags[2].code == diag::SignConversion);
-    CHECK(diags[3].code == diag::WidthTruncate);
-    CHECK(diags[4].code == diag::ConstantConversion);
+    CHECK(diags[2].code == diag::LValuePatternElemType);
+    CHECK(diags[3].code == diag::WidthExpand);
+    CHECK(diags[4].code == diag::LValuePatternElemType);
     CHECK(diags[5].code == diag::SignConversion);
     CHECK(diags[6].code == diag::WidthTruncate);
     CHECK(diags[7].code == diag::ConstantConversion);
-    CHECK(diags[8].code == diag::WidthExpand);
+    CHECK(diags[8].code == diag::LValuePatternElemType);
+    CHECK(diags[9].code == diag::SignConversion);
+    CHECK(diags[10].code == diag::WidthTruncate);
+    CHECK(diags[11].code == diag::ConstantConversion);
+    CHECK(diags[12].code == diag::LValuePatternElemType);
+    CHECK(diags[13].code == diag::WidthExpand);
 
     auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.p");
     CHECK(p.getValue().integer() == "8'b00010001"_si);

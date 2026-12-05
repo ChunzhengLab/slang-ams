@@ -373,6 +373,30 @@ TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
     return fromExpr(compilation, EdgeKind::None, expr, nullptr, context, syntax.sourceRange());
 }
 
+namespace {
+
+// Arguments to sequences used in event expressions must be static [9.4.2.4].
+struct SeqEventArgVisitor : public ASTVisitor<SeqEventArgVisitor, VisitFlags::AllGood> {
+    const ASTContext& context;
+
+    explicit SeqEventArgVisitor(const ASTContext& context) : context(context) {}
+
+    void handle(const NamedValueExpression& expr) {
+        // Pattern variables and 'with' clause iterators only live for the
+        // duration of the expression, and local assertion variables belong
+        // to the sequence itself.
+        if (auto var = expr.symbol.as_if<VariableSymbol>();
+            var && var->lifetime == VariableLifetime::Automatic &&
+            var->kind != SymbolKind::PatternVar && var->kind != SymbolKind::LocalAssertionVar &&
+            (var->kind != SymbolKind::Iterator || var->as<IteratorSymbol>().isLoopVariable)) {
+            context.addDiag(diag::SeqEventAutoVarArg, expr.sourceRange) << var->name;
+        }
+        visitDefault(expr);
+    }
+};
+
+} // namespace
+
 static TimingControl& cloneClockingEvent(Compilation& comp, const TimingControl& timing) {
     if (timing.kind == TimingControlKind::SignalEvent) {
         auto& sec = timing.as<SignalEventControl>();
@@ -429,6 +453,17 @@ TimingControl& SignalEventControl::fromExpr(Compilation& compilation, EdgeKind e
     if (iffCondition) {
         if (!context.requireBooleanConvertible(*iffCondition))
             return badCtrl(compilation, result);
+    }
+
+    if (expr.kind == ExpressionKind::AssertionInstance) {
+        SeqEventArgVisitor visitor(context);
+        for (auto& [formal, arg] : expr.as<AssertionInstanceExpression>().arguments)
+            std::visit(
+                [&](auto actual) {
+                    if (actual)
+                        actual->visit(visitor);
+                },
+                arg);
     }
 
     // If our expression is a reference to another clocking event due to
@@ -619,6 +654,15 @@ TimingControl& CycleDelayControl::fromSyntax(Compilation& compilation, const Del
 
     if (!context.requireIntegral(expr))
         return badCtrl(compilation, result);
+
+    // The cycle delay must evaluate to a non-negative integer [14.11]. It doesn't
+    // need to be constant, but if it is we can check it here. Other tools that
+    // detect this only warn, so we do the same.
+    if (auto cv = context.tryEval(expr); cv.isInteger()) {
+        auto& value = cv.integer();
+        if (value.hasUnknown() || (value.isSigned() && value.isNegative()))
+            context.addDiag(diag::InvalidCycleDelay, expr.sourceRange);
+    }
 
     if (!context.flags.has(ASTFlags::LValue) && !context.scope->isUninstantiated() &&
         !compilation.getDefaultClocking(*context.scope)) {

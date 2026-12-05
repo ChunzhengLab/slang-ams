@@ -962,6 +962,35 @@ endmodule
     CHECK(diags[3].code == diag::TooFewArguments);
 }
 
+TEST_CASE("assertion control of sequence and property declarations") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic clk, a;
+    sequence sq; a; endsequence
+    property pr; a; endproperty
+    let l = a;
+    a1: assert property (@(posedge clk) a);
+
+    initial begin
+        $assertoff(0, sq);
+        $assertoff(0, pr);
+        $assertcontrol(3, , , , l);
+        $assertoff(0, a1);
+        $asserton(0, m);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::ExpectedScopeOrAssert);
+    CHECK(diags[1].code == diag::ExpectedScopeOrAssert);
+    CHECK(diags[2].code == diag::ExpectedScopeOrAssert);
+}
+
 TEST_CASE("file i/o functions") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1231,12 +1260,34 @@ module m;
         sm.peek("sdf");
     end
 
+    function void vf(); endfunction
+
     mailbox mb2;
     initial begin
         mb2.put(3);
         mb2.put(3.14);
         mb2.put(s);
+        mb2.put(vf());
+        i = mb2.try_put(vf());
     end
+
+    typedef struct { int x; } st_t;
+    int arr[4];
+    int q[$];
+    st_t st;
+    bit [3:0][7:0] parr;
+    initial begin
+        mb2.put(arr);
+        mb2.put(q);
+        mb2.put(st);
+        i = mb2.try_get(arr);
+        mb2.put(parr);
+        i = mb2.try_get(parr);
+        mb2.put(arr[0]);
+    end
+
+    mailbox #(st_t) mb3;
+    initial mb3.put(st);
 endmodule
 )");
 
@@ -1244,8 +1295,14 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
+    REQUIRE(diags.size() == 7);
     CHECK(diags[0].code == diag::InvalidRefArg);
+    CHECK(diags[1].code == diag::VoidAssignment);
+    CHECK(diags[2].code == diag::VoidAssignment);
+    CHECK(diags[3].code == diag::UntypedArgNotSingular);
+    CHECK(diags[4].code == diag::UntypedArgNotSingular);
+    CHECK(diags[5].code == diag::UntypedArgNotSingular);
+    CHECK(diags[6].code == diag::UntypedArgNotSingular);
 }
 
 TEST_CASE("Stochastic tasks") {
@@ -1721,6 +1778,8 @@ module m;
     int i;
     real r;
     logic a;
+    wire [0:3] w;
+    const logic [0:3] cv = 0;
 
     initial begin
         $async$and$plane(mem, in, out);
@@ -1733,6 +1792,9 @@ module m;
         $async$nand$plane(memBadOrder2, in, out); // Bad mem bit ordering
         $sync$nor$array(mem, inBadOrder, out);    // Bad input bit ordering
         $async$and$plane(mem, in, outBadOrder);   // Bad output bit ordering
+        $async$and$array(mem, in, w);             // Output must be a variable
+        $async$and$array(mem, in, cv);            // Output must be a variable
+        $async$and$array(mem, in, out ^ out);     // Output must be a variable
     end
 endmodule
 
@@ -1755,7 +1817,7 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 9);
+    REQUIRE(diags.size() == 12);
     CHECK(diags[0].code == diag::TooManyArguments);
     CHECK(diags[1].code == diag::BadSystemSubroutineArg);
     CHECK(diags[2].code == diag::BadSystemSubroutineArg);
@@ -1765,6 +1827,9 @@ endmodule
     CHECK(diags[6].code == diag::PlaRangeInAscendingOrder);
     CHECK(diags[7].code == diag::PlaRangeInAscendingOrder);
     CHECK(diags[8].code == diag::PlaRangeInAscendingOrder);
+    CHECK(diags[9].code == diag::AssignToNet);
+    CHECK(diags[10].code == diag::AssignmentToConstVar);
+    CHECK(diags[11].code == diag::ExpressionNotAssignable);
 }
 
 TEST_CASE("Non-standard system funcs") {

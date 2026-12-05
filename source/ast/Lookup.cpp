@@ -24,6 +24,7 @@
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/ast/vams/VamsCompilation.h"
+#include "slang/diagnostics/CompilationDiags.h"
 #include "slang/diagnostics/ExpressionsDiags.h"
 #include "slang/diagnostics/GeneralDiags.h"
 #include "slang/diagnostics/LookupDiags.h"
@@ -604,6 +605,28 @@ bool lookupDownward(std::span<const NamePlusLoc> nameParts, NameComponents name,
     return true;
 }
 
+// If the given scope is nested within the body of a virtual interface instance
+// (possibly through other instances), returns that virtual interface instance.
+const InstanceSymbol* getContainingVirtualInstance(const Scope& scope) {
+    for (auto curr = &scope; curr; curr = curr->asSymbol().getHierarchicalParent()) {
+        auto& sym = curr->asSymbol();
+        if (sym.kind == SymbolKind::InstanceBody) {
+            auto& body = sym.as<InstanceBodySymbol>();
+            if (body.flags.has(InstanceFlags::Virtual))
+                return body.parentInstance;
+        }
+    }
+    return nullptr;
+}
+
+// Virtual interface instances aren't part of the design hierarchy, so names
+// within them that reach outside the interface body can't be resolved. [25.9]
+void reportVirtualIfaceHierRef(const InstanceSymbol& virtualInst, SourceRange nameRange,
+                               const ASTContext& context, LookupResult& result) {
+    auto& diag = result.addDiag(*context.scope, diag::VirtualIfaceHierRef, virtualInst.location);
+    diag.addNote(diag::NoteHierarchicalRef, nameRange);
+}
+
 // Returns true if the lookup was ok, or if it failed in a way that allows us to continue
 // looking up in other ways. Returns false if the entire lookup has failed and should be
 // aborted.
@@ -629,6 +652,7 @@ bool lookupUpward(std::span<const NamePlusLoc> nameParts, const NameComponents& 
 
     uint32_t upwardCount = 0;
     bool crossedInstance = false;
+    const InstanceSymbol* virtualInst = nullptr;
     const Scope* scope = context.scope;
     do {
         // Search for a scope or instance target within our current scope.
@@ -698,6 +722,13 @@ bool lookupUpward(std::span<const NamePlusLoc> nameParts, const NameComponents& 
                     return true;
                 }
             }
+
+            // Don't search beyond a virtual interface instance; the scope
+            // it was created in isn't actually its parent in the hierarchy.
+            if (inst->body.flags.has(InstanceFlags::Virtual)) {
+                virtualInst = inst;
+                break;
+            }
             crossedInstance = true;
         }
 
@@ -711,6 +742,11 @@ bool lookupUpward(std::span<const NamePlusLoc> nameParts, const NameComponents& 
         // lookup to provide a real error message.
         result.found = firstMatch;
         lookupDownward(nameParts, name, context, flags, result);
+        return false;
+    }
+
+    if (virtualInst) {
+        reportVirtualIfaceHierRef(*virtualInst, name.range, context, result);
         return false;
     }
     return true;
@@ -2567,6 +2603,11 @@ void Lookup::qualified(const ScopedNameSyntax& syntax, const ASTContext& context
             // Ignore hierarchical lookups that occur inside uninstantiated modules.
             if (scope.isUninstantiated())
                 return;
+
+            if (auto virtualInst = getContainingVirtualInstance(scope)) {
+                reportVirtualIfaceHierRef(*virtualInst, first.range, context, result);
+                return;
+            }
 
             result.found = &compilation.getRoot();
             lookupDownward(nameParts, first, context, flags, result);

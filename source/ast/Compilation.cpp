@@ -2124,6 +2124,14 @@ void Compilation::parseParamOverrides(
     }
 }
 
+// DPI methods with the same C identifier link to the same C symbol and so must
+// have matching signatures, but methods in uninstantiated scopes never get linked
+// and shouldn't participate. Lint mode treats every scope as uninstantiated, so
+// we compare all of them in that case.
+static bool isDPIInDesign(const Scope& scope) {
+    return !scope.isUninstantiated() || scope.getCompilation().hasFlag(CompilationFlags::LintMode);
+}
+
 static bool checkSignaturesMatch(const SubroutineSymbol& a, const SubroutineSymbol& b) {
     if (a.subroutineKind != b.subroutineKind || a.flags != b.flags)
         return false;
@@ -2173,7 +2181,7 @@ void Compilation::checkDPIMethods(std::span<const SubroutineSymbol* const> dpiIm
 
         auto& dis = syntax->as<DPIImportSyntax>();
         std::string_view cId = getCId(*scope, dis.c_identifier, dis.method->name->getLastToken());
-        if (cId.empty())
+        if (cId.empty() || !isDPIInDesign(*scope))
             continue;
 
         auto [it, inserted] = nameMap.emplace(cId, sub);
@@ -2268,11 +2276,13 @@ void Compilation::checkDPIMethods(std::span<const SubroutineSymbol* const> dpiIm
 
         std::string_view cId = getCId(*scope, syntax->c_identifier, syntax->name);
         if (!cId.empty()) {
-            bool shouldRecordResolved = true;
+            // Exports in uninstantiated scopes aren't compared against other
+            // DPI methods and aren't included in the list of resolved exports.
+            bool shouldRecordResolved = isDPIInDesign(*scope);
 
-            auto [nameIt, nameInserted] = nameMap.emplace(cId, &sub);
-            if (!nameInserted) {
-                if (!checkSignaturesMatch(sub, *nameIt->second)) {
+            if (shouldRecordResolved) {
+                auto [nameIt, nameInserted] = nameMap.emplace(cId, &sub);
+                if (!nameInserted && !checkSignaturesMatch(sub, *nameIt->second)) {
                     auto& diag = scope->addDiag(diag::DPISignatureMismatch, syntax->name.range());
                     diag << cId;
                     diag.addNote(diag::NotePreviousDefinition, nameIt->second->location);
