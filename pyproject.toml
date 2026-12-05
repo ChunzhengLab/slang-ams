@@ -4,7 +4,7 @@
 # ~~~
 
 [project]
-name = "pyslang"
+name = "pyslang-ams"
 version = "12.2.0"
 description = "Python bindings for slang-ams, a library for compiling SystemVerilog and Verilog-AMS"
 readme = { file = "README.md", content-type = "text/markdown" }

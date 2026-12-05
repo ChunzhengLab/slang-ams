@@ -2,7 +2,7 @@
 """Parse a corpus of Verilog-A / Verilog-AMS models with slang.
 
 Every .va / .vams file under the corpus directory that declares a module is
-treated as a top-level model and run through `slang --parse-only`; files that
+treated as a top-level model and run through `slang-ams --parse-only`; files that
 only hold macros or code fragments are skipped, since they are parsed through
 the models that include them.
 

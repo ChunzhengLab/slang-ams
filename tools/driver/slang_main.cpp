@@ -295,13 +295,14 @@ int driverMain(int argc, TArgs argv) {
             return 1;
 
         if (showHelp == true) {
-            OS::print(
-                fmt::format("{}", driver.cmdLine.getHelpText("slang SystemVerilog compiler")));
+            OS::print(fmt::format("{}", driver.cmdLine.getHelpText(
+                                            "slang-ams SystemVerilog and Verilog-AMS compiler")));
             return 0;
         }
 
         if (showVersion == true) {
-            OS::print(fmt::format("slang version {}\n", VersionInfo::getVersionString()));
+            OS::print(fmt::format("slang-ams, based on slang version {}\n",
+                                  VersionInfo::getVersionString()));
             return 0;
         }
 

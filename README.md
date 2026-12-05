@@ -36,8 +36,12 @@ cmake --build build -j
 Then point it at your code. The standard headers like `disciplines.vams` are in
 `vams/include`:
 ```
-build/bin/slang -I vams/include top.vams
+build/bin/slang-ams -I vams/include top.vams
 ```
+
+The compiler is called `slang-ams`, to tell it apart from slang. The C++ library and the
+Python module keep slang's names (`slang::slang`, `import pyslang`), so code written
+against slang works unchanged.
 
 Files ending in `.va` or `.vams` are treated as Verilog-AMS automatically. The rest of the
 options, like `--ams-dresolution` for the detailed resolution algorithm, are in the
@@ -59,6 +63,15 @@ Besides the unit tests, it gets checked against real code that nobody wrote for 
 The code is in `source/ast/vams/`, `include/slang/ast/vams/`, and
 `source/parsing/Parser_vams.cpp`, with small hooks into the rest of slang. Tests are in
 `tests/unittests/vams/`.
+
+### Acknowledgments
+
+Almost everything here is slang. Michael Popoloski and the other slang contributors wrote
+the parser, the elaborator, and the diagnostics this builds on, and designed them well
+enough that Verilog-AMS could go in mostly as files of its own. Thanks to all of them.
+
+Problems in this fork are ours, not theirs, so please report them here rather than
+upstream.
 
 ### License
 

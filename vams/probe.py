@@ -4,7 +4,7 @@
 Runs a fixed list of Verilog-AMS constructs through a slang binary and reports,
 for each one, the first stage that rejects it:
 
-  SYNTAX    errors while parsing (slang --parse-only)
+  SYNTAX    errors while parsing (slang-ams --parse-only)
   SEMANTIC  parses, but elaboration reports errors
   CLEAN     no errors
 
