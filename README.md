@@ -1,5 +1,7 @@
 slang-ams - SystemVerilog and Verilog-AMS Language Services
 ============================================================
+[![CI Build](https://github.com/ChunzhengLab/slang-ams/actions/workflows/build.yml/badge.svg)](https://github.com/ChunzhengLab/slang-ams/actions/workflows/build.yml)
+[![Python Build](https://github.com/ChunzhengLab/slang-ams/actions/workflows/python-build.yml/badge.svg)](https://github.com/ChunzhengLab/slang-ams/actions/workflows/python-build.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 slang-ams is a fork of [slang](https://github.com/MikePopoloski/slang) that adds support for
