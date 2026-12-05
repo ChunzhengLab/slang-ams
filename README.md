@@ -46,15 +46,16 @@ Python module keep slang's names (`slang::slang`, `import pyslang`), so code wri
 against slang works unchanged.
 
 Files ending in `.va` or `.vams` are treated as Verilog-AMS automatically. The rest of the
-options, like `--ams-dresolution` for the detailed resolution algorithm, are in the
-Verilog-AMS section of `docs/command-line-ref.dox`. Add `-Wunused` if you also want to hear
-about unused branches, nets, and variables.
+options are in the Verilog-AMS section of `docs/command-line-ref.dox`. Add `-Wunused` if
+you also want to hear about unused branches, nets, and variables.
 
-The Python bindings install with `pip install .`. The Verilog-AMS classes are in
-`pyslang.ast` with the rest, and `ast.getDisciplineResolution` gives the disciplines and
-connect modules. Only the driver goes by file extension, so if you make syntax trees
-yourself, wrap the text in `` `begin_keywords "VAMS-2.3" `` first. There are examples in
-`pyslang/tests/test_vams.py`.
+Verilog-AMS is built on Verilog (IEEE 1364-2005), but slang implements SystemVerilog
+(IEEE 1800), so digital code is checked by SystemVerilog's rules. They're stricter in a
+few places, like declare-before-use, which `--allow-use-before-declare` relaxes.
+
+The Python bindings install with `pip install .`, and the Verilog-AMS classes are in
+`pyslang.ast`; see `pyslang/tests/test_vams.py`. Only the driver goes by file extension,
+so wrap text you parse yourself in `` `begin_keywords "VAMS-2.3" ``.
 
 ### How Well Does It Work?
 
