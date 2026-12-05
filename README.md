@@ -10,7 +10,8 @@ compile and check Verilog-A device models and mixed-signal designs, and Verilog-
 can sit in the same design as SystemVerilog ones. The SystemVerilog side is just upstream
 slang, so the documentation at https://sv-lang.com applies there.
 
-It follows upstream slang, but isn't meant to be merged back into it.
+It follows upstream slang as closely as it can and stays compatible with it, but isn't
+meant to be merged back.
 
 ### Features
 -   Parse and elaborate Verilog-A and Verilog-AMS the way the LRM describes them, from
@@ -84,8 +85,7 @@ upstream.
 
 ### License
 
-Like slang, this is licensed under the MIT license; see [LICENSE](LICENSE). The
-Verilog-AMS support is copyright Chunzheng Wang, and the rest is copyright Michael Popoloski.
+Like slang, it's licensed under the MIT license; see [LICENSE](LICENSE).
 
 The Verilog-AMS standard is copyright Accellera Systems Initiative. The headers in
 `vams/include` are verbatim copies of the ones in the standard, which its license allows to
