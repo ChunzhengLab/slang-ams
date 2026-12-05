@@ -301,7 +301,7 @@ int driverMain(int argc, TArgs argv) {
         }
 
         if (showVersion == true) {
-            OS::print(fmt::format("slang-ams, based on slang version {}\n",
+            OS::print(fmt::format("slang-ams {}, based on slang version {}\n", SLANG_AMS_VERSION,
                                   VersionInfo::getVersionString()));
             return 0;
         }

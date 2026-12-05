@@ -5,14 +5,14 @@
 
 [project]
 name = "pyslang-ams"
-version = "12.2.0"
+dynamic = ["version"]
 description = "Python bindings for slang-ams, a library for compiling SystemVerilog and Verilog-AMS"
 readme = { file = "README.md", content-type = "text/markdown" }
 authors = [{ name = "Mike Popoloski" }, { name = "Chunzheng Wang" }]
 keywords = ["slang", "verilog", "systemverilog", "parsing", "compiler", "eda"]
 license = { file = "LICENSE" }
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Operating System :: MacOS :: MacOS X",
@@ -50,6 +50,9 @@ build-backend = "scikit_build_core.build"
 
 [tool.scikit-build]
 cmake.source-dir = "."
+metadata.version.provider = "scikit_build_core.metadata.regex"
+metadata.version.input = "CMakeLists.txt"
+metadata.version.regex = 'set\(SLANG_AMS_VERSION (?P<value>[0-9.]+)\)'
 install.components = ["pylib"]
 sdist.exclude = [".github", "./build", "./install", "./tests", "./tools"]
 wheel.packages = ["pyslang/pyslang"]

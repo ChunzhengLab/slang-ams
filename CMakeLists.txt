@@ -44,6 +44,12 @@ else()
 endif()
 message(STATUS "slang version: ${SLANG_VERSION_FULL_STRING}")
 
+# slang-ams has its own version, independent of slang's above. Its release tags
+# (ams-vX.Y.Z) don't match the tag pattern gitversion uses for slang's patch
+# number. pyproject.toml reads this line for the Python package version.
+set(SLANG_AMS_VERSION 0.1.0)
+message(STATUS "slang-ams version: ${SLANG_AMS_VERSION}")
+
 # Set the default build type if none is set explicitly, but only for
 # single-config generators.
 get_property(isMultiConfig GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
