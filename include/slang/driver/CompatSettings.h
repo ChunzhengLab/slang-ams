@@ -33,7 +33,7 @@ SLANG_ENUM(CompatMode, COMPAT)
 #undef COMPAT
 
 /// Collected settings for increasing compatibility with other tools.
-class CompatSettings {
+class SLANG_EXPORT CompatSettings {
 public:
     /// Sets the compatibility mode that should be used when calling
     /// other methods on this class.
