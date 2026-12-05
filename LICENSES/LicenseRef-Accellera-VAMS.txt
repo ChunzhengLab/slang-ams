@@ -1,0 +1,6 @@
+The material in these files is an essential part of the Accellera Systems
+Initiative ("Accellera") Verilog-AMS Language Standard. Verbatim copies of
+the material may be used and distributed without restriction.
+All other uses require permission from Accellera IP Committee
+(ipr-chair@lists.accellera.org).
+All other rights reserved.

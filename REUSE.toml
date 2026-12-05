@@ -65,3 +65,15 @@ path = "docs/cppreference-doxygen-web.tag.xml"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "cppreference.com"
 SPDX-License-Identifier = "CC-BY-SA-3.0"
+
+[[annotations]]
+path = ["vams/corpus.py", "vams/probe.py", "tests/regression/all.vams"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Chunzheng Wang"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "vams/include/*.vams"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Accellera Systems Initiative Inc."
+SPDX-License-Identifier = "LicenseRef-Accellera-VAMS"

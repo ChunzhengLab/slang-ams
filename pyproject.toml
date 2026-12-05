@@ -6,9 +6,9 @@
 [project]
 name = "pyslang"
 version = "12.2.0"
-description = "Python bindings for slang, a library for compiling SystemVerilog"
+description = "Python bindings for slang-ams, a library for compiling SystemVerilog and Verilog-AMS"
 readme = { file = "README.md", content-type = "text/markdown" }
-authors = [{ name = "Mike Popoloski" }]
+authors = [{ name = "Mike Popoloski" }, { name = "Chunzheng Wang" }]
 keywords = ["slang", "verilog", "systemverilog", "parsing", "compiler", "eda"]
 license = { file = "LICENSE" }
 classifiers = [
@@ -29,10 +29,10 @@ requires-python = ">=3.11"
 dependencies = ["nanobind-backend >= 1.0"]
 
 [project.urls]
-Homepage = "https://sv-lang.com/"
+Homepage = "https://github.com/ChunzhengLab/slang-ams"
 Documentation = "https://sv-lang.com/pyslang/"
-Repository = "https://github.com/MikePopoloski/slang"
-Issues = "https://github.com/MikePopoloski/slang/issues"
+Repository = "https://github.com/ChunzhengLab/slang-ams"
+Issues = "https://github.com/ChunzhengLab/slang-ams/issues"
 Changelog = "https://github.com/MikePopoloski/slang/blob/master/CHANGELOG.md"
 
 [project.optional-dependencies]
