@@ -35,9 +35,8 @@ ConstantValue BranchAccessExpression::evalImpl(EvalContext& context) const {
 
 bool BranchAccessExpression::isEquivalentImpl(const BranchAccessExpression& rhs) const {
     return &nature == &rhs.nature && quantity == rhs.quantity &&
-           std::ranges::equal(operands, rhs.operands, [](const auto* lhs, const auto* rhs) {
-               return lhs->isEquivalentTo(*rhs);
-           });
+           std::ranges::equal(operands, rhs.operands,
+                              [](const auto* a, const auto* b) { return a->isEquivalentTo(*b); });
 }
 
 void BranchAccessExpression::serializeTo(ASTSerializer& serializer) const {

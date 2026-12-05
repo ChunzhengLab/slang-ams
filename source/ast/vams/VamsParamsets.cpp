@@ -49,8 +49,8 @@ void ParamsetSymbol::serializeTo(ASTSerializer& serializer) const {
     if (!systemParameters.empty()) {
         serializer.writeProperty("systemParameters");
         serializer.startObject();
-        for (auto [name, expr] : systemParameters)
-            serializer.write(name, *expr);
+        for (auto [paramName, expr] : systemParameters)
+            serializer.write(paramName, *expr);
         serializer.endObject();
     }
     if (!outputs.empty()) {

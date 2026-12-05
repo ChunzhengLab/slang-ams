@@ -353,8 +353,8 @@ public:
     const Expression& bindArgument(size_t index, const ASTContext& context,
                                    const ExpressionSyntax& syntax, const Args&) const final {
         auto& comp = context.getCompilation();
-        auto kind = argumentKind(index);
-        if (kind == Port && syntax.kind == SyntaxKind::IdentifierName) {
+        auto argKind = argumentKind(index);
+        if (argKind == Port && syntax.kind == SyntaxKind::IdentifierName) {
             auto identifier = syntax.as<IdentifierNameSyntax>().identifier;
             if (auto instance = context.scope->getContainingInstance()) {
                 auto port = instance->findPort(identifier.valueText());
@@ -369,10 +369,10 @@ public:
         }
         // These arguments name a nature, a function, or the net of a port rather
         // than compute a value.
-        if (auto symbolKind = namedSymbolKind(kind);
+        if (auto symbolKind = namedSymbolKind(argKind);
             symbolKind && syntax.kind == SyntaxKind::IdentifierName) {
-            auto name = syntax.as<IdentifierNameSyntax>().identifier.valueText();
-            auto symbol = Lookup::unqualified(*context.scope, name);
+            auto argName = syntax.as<IdentifierNameSyntax>().identifier.valueText();
+            auto symbol = Lookup::unqualified(*context.scope, argName);
             if (symbol && symbol->kind == *symbolKind) {
                 return *comp.emplace<ArbitrarySymbolExpression>(*context.scope, *symbol,
                                                                 comp.getVoidType(), nullptr,
@@ -380,7 +380,8 @@ public:
             }
         }
 
-        if ((kind == Vector || kind == VectorOrFile || (signature.usage == Table && index != 0)) &&
+        if ((argKind == Vector || argKind == VectorOrFile ||
+             (signature.usage == Table && index != 0)) &&
             isArrayLiteral(syntax)) {
             auto array = comp.emplace<DynamicArrayType>(comp.getRealType());
             return Expression::bindRValue(*array, syntax, {}, context);
