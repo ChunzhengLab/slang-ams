@@ -34,6 +34,14 @@ using namespace syntax;
 
 namespace {
 
+// Looks up a key that is known to be in the map. at() would need exceptions.
+template<typename TMap, typename TKey>
+const auto& lookupExisting(const TMap& map, const TKey& key) {
+    auto it = map.find(key);
+    SLANG_ASSERT(it != map.end());
+    return it->second;
+}
+
 const NetSymbol* getNet(const Symbol* symbol) {
     return symbol ? symbol->as_if<NetSymbol>() : nullptr;
 }
@@ -388,7 +396,7 @@ void visitSegments(const WrealConnections& connections, SmallVector<Segment>& pe
         if (!visit(pending[i]))
             return;
 
-        for (auto& alias : connections.adjacent.at(segment)) {
+        for (auto& alias : lookupExisting(connections.adjacent, segment)) {
             auto lower = std::max(bounds.first, alias.source.first);
             auto upper = std::min(bounds.second, alias.source.second);
             if (lower > upper)
@@ -418,7 +426,7 @@ WrealConnections::WrealConnections(const RootSymbol& root) {
         auto& group = groups.emplace_back();
         group.push_back(seed);
         for (size_t i = 0; i < group.size(); i++) {
-            for (auto& alias : adjacent.at(group[i])) {
+            for (auto& alias : lookupExisting(adjacent, group[i])) {
                 if (grouped.emplace(alias.other).second)
                     group.push_back(alias.other);
             }
@@ -449,7 +457,7 @@ WrealConnections::WrealConnections(const RootSymbol& root) {
     };
     for (auto& [net, ranges] : realRanges) {
         markPath(*net);
-        for (auto& alias : adjacent.at(net)) {
+        for (auto& alias : lookupExisting(adjacent, net)) {
             if (std::ranges::any_of(ranges,
                                     [&](auto range) { return overlaps(range, alias.source); }) &&
                 ports.emplace(alias.port).second) {
@@ -639,11 +647,11 @@ void checkCollapsedWrealDrivers(const Compilation& compilation,
 
         bool reported = false;
         for (auto net : group) {
-            for (auto& driver : drivers.at(net)) {
+            for (auto& driver : lookupExisting(drivers, net)) {
                 SmallVector<Segment> pending{{net, driver.bounds}};
                 visitSegments(*connections, pending, [&](const Segment& current) {
                     auto [segment, bounds] = current;
-                    for (auto& other : drivers.at(segment)) {
+                    for (auto& other : lookupExisting(drivers, segment)) {
                         // The tracker checks directly overlapping drivers on the same segment.
                         if (&other == &driver || !overlaps(bounds, other.bounds) ||
                             (segment == net && overlaps(driver.bounds, other.bounds))) {

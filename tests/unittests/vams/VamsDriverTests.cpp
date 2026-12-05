@@ -76,13 +76,13 @@ endmodule
         REQUIRE(diags.size() == 1);
         CHECK(diags[0].code == diag::SysFuncNotConst);
     }
-    CHECK(calls.at("$driver_state")->type->getBitWidth() == 1);
-    CHECK(calls.at("$driver_state")->type->isFourState());
-    CHECK(calls.at("$driver_next_state")->type->getBitWidth() == 1);
-    CHECK(calls.at("$driver_strength")->type->getBitWidth() == 6);
-    CHECK(calls.at("$driver_delay")->type->isFloating());
+    CHECK(calls["$driver_state"]->type->getBitWidth() == 1);
+    CHECK(calls["$driver_state"]->type->isFourState());
+    CHECK(calls["$driver_next_state"]->type->getBitWidth() == 1);
+    CHECK(calls["$driver_strength"]->type->getBitWidth() == 6);
+    CHECK(calls["$driver_delay"]->type->isFloating());
     for (auto name : {"$driver_count", "$receiver_count", "$driver_next_strength", "$driver_type"})
-        CHECK(calls.at(name)->type->isIntegral());
+        CHECK(calls[name]->type->isIntegral());
 
     CHECK(errorCodes(R"(
 connectmodule monitor;
@@ -162,8 +162,8 @@ endmodule
     auto& body = compilation.getRoot().find<InstanceSymbol>("m").body;
     body.visit(visitor);
     REQUIRE(aliases.size() == 2);
-    auto& nodeAlias = *aliases.at("$analog_node_alias");
-    auto& portAlias = *aliases.at("$analog_port_alias");
+    auto& nodeAlias = *aliases["$analog_node_alias"];
+    auto& portAlias = *aliases["$analog_port_alias"];
     CHECK(nodeAlias.arguments()[0]->kind == ExpressionKind::ArbitrarySymbol);
     CHECK(nodeAlias.arguments()[0]->getSymbolReference() == &body.find<NetSymbol>("node"));
     CHECK(nodeAlias.arguments()[1]->getSymbolReference()->name == "path");

@@ -546,8 +546,8 @@ void DefParamSymbol::resolve() const {
     // We need to know the parameter's type (or lack thereof) in order to
     // correctly bind a value for it.
     auto& exprSyntax = *assignment.setter->expr;
-    if (auto name = vams::implicitSystemParameterName(param); !name.empty()) {
-        initializer = &vams::bindSystemParameterOverride(name, exprSyntax, context);
+    if (auto systemName = vams::implicitSystemParameterName(param); !systemName.empty()) {
+        initializer = &vams::bindSystemParameterOverride(systemName, exprSyntax, context);
         if (!initializer->getConstant())
             makeInvalid();
         return;

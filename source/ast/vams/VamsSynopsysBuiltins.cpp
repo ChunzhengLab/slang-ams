@@ -800,9 +800,11 @@ const SystemSubroutine* findSynopsysEventBuiltin(std::string_view name) {
 }
 
 bool isSynopsysNetArg(const SystemSubroutine& subroutine, size_t index) {
-    if (auto snps = dynamic_cast<const SynopsysBuiltin*>(&subroutine))
-        return snps->isNetTargetArg(index);
-    return false;
+    // The builtins are the static objects above, so one is a SynopsysBuiltin
+    // exactly when looking up its name finds it. This keeps -fno-rtti builds working.
+    if (findSynopsysSystemName(subroutine.name) != &subroutine)
+        return false;
+    return static_cast<const SynopsysBuiltin&>(subroutine).isNetTargetArg(index);
 }
 
 } // namespace slang::ast::vams
