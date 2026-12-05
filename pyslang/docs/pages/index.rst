@@ -5,23 +5,17 @@ The Slang project contains Python bindings, packaged as a library called ``pysla
 
 This library provides a Pythonic interface to the Slang parser and evaluator, allowing you to load SystemVerilog source files, inspect the syntax tree, and evaluate expressions.
 
-.. code-block:: bash
-
-    pip install pyslang
-
-or, to update your installed version to the latest release:
+slang-ams isn't on PyPI; ``pip install pyslang`` gets upstream slang's bindings, which
+don't know Verilog-AMS. Install from a checkout instead:
 
 .. code-block:: bash
 
-    pip install -U pyslang
-
-or, to checkout and install a local build:
-
-.. code-block:: bash
-
-    git clone https://github.com/MikePopoloski/slang.git
-    cd slang
+    git clone https://github.com/ChunzhengLab/slang-ams.git
+    cd slang-ams
     pip install .
+
+The module is still imported as ``pyslang``, so it replaces upstream's in the same
+environment.
 
 Example Python Usage
 ====================
