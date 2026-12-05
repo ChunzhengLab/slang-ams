@@ -455,8 +455,9 @@ private:
                 walk(*item, history);
         }
         else if (auto conditional = node.as_if<ConditionalStatementSyntax>()) {
-            const SyntaxNode* fallback = conditional->elseClause ? conditional->elseClause->clause
-                                                                 : nullptr;
+            const SyntaxNode* fallback = conditional->elseClause
+                                             ? conditional->elseClause->clause.get()
+                                             : nullptr;
             if (!context) {
                 const SyntaxNode* branches[] = {conditional->statement, fallback};
                 walkAlternatives(branches, history);

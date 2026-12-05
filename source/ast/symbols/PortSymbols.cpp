@@ -226,7 +226,7 @@ public:
                 auto& header = syntax.header->as<NetPortHeaderSyntax>();
                 auto discipline = vams::findPortDiscipline(scope, header);
                 return add(decl, getDirection(header.direction),
-                           discipline ? nullptr : header.dataType,
+                           discipline ? nullptr : header.dataType.get(),
                            &comp.getNetType(header.netType.kind), syntax.attributes, false,
                            discipline);
             }
@@ -657,7 +657,8 @@ private:
                 auto net = comp.emplace<NetSymbol>(name, declLoc,
                                                    comp.getNetType(netHeader.netType.kind));
                 auto discipline = vams::findPortDiscipline(scope, netHeader);
-                setInternalSymbol(*net, decl, discipline ? nullptr : netHeader.dataType, info);
+                setInternalSymbol(*net, decl, discipline ? nullptr : netHeader.dataType.get(),
+                                  info);
                 if (discipline)
                     vams::setDiscipline(*net, discipline);
                 break;
