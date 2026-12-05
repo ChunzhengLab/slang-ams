@@ -64,6 +64,7 @@ add_executable(
   vams/VamsWrealTests.cpp
   vams/VamsConformanceTests.cpp
   vams/VamsCornerCaseTests.cpp
+  vams/VamsUpstreamFixTests.cpp
   util/CommandLineTests.cpp
   util/IntervalMapTests.cpp
   util/NumericTests.cpp

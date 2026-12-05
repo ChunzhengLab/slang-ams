@@ -637,8 +637,15 @@ bool lookupUpward(std::span<const NamePlusLoc> nameParts, const NameComponents& 
             // Normally an upward lookup can only match the head of a hierarchical name
             // against a scope or instance target, since those are the only things we can
             // descend into.
+            //
+            // An instance of an unknown module is a target too, so that a reference into it
+            // ends the way it does when declared before use: silently, unless references to
+            // unknown instances are disallowed. Hierarchical names are not subject to
+            // declare-before-use [23.6].
             const bool viable = !symbol->isValue() && !symbol->isType() &&
-                                (symbol->isScope() || symbol->kind == SymbolKind::Instance);
+                                (symbol->isScope() || symbol->kind == SymbolKind::Instance ||
+                                 (symbol->kind == SymbolKind::UninstantiatedDef &&
+                                  !nameParts.empty()));
 
             // If we've walked up into an enclosing class, however, its members are visible
             // throughout the entire class body regardless of textual declaration order. A
