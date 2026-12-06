@@ -21,9 +21,9 @@ Token lexVams(std::string_view text, std::string_view version = "VAMS-2023") {
     return lexToken(withKeywords(version, text));
 }
 
-std::vector<Token> lexAll(std::string_view text) {
+std::vector<Token> lexAll(std::string_view text, const Bag& options = {}) {
     diagnostics.clear();
-    Preprocessor preprocessor(getSourceManager(), alloc, diagnostics);
+    Preprocessor preprocessor(getSourceManager(), alloc, diagnostics, options);
     preprocessor.pushSource(text);
 
     std::vector<Token> tokens;
@@ -429,6 +429,31 @@ x
         withKeywords("VAMS-2023", "module m;\n`default_transition 1n\nendmodule\n"));
     REQUIRE(tree->diagnostics().size() == 1);
     CHECK(tree->diagnostics()[0].code == diag::DirectiveInsideDesignElement);
+}
+
+TEST_CASE("VAMS directives with a space after the grave") {
+    // --allow-directive-space applies to the Verilog-AMS directives too.
+    LexerOptions lexerOptions;
+    lexerOptions.allowDirectiveSpace = true;
+    Bag options;
+    options.set(lexerOptions);
+
+    auto tokens = lexAll(withKeywords("VAMS-2023", R"(
+` default_discipline electrical
+`  default_transition 1
+x
+)"),
+                         options);
+    CHECK_DIAGNOSTICS_EMPTY;
+    REQUIRE(tokens.size() == 1);
+
+    SmallVector<SyntaxKind> kinds;
+    for (auto& trivia : tokens[0].trivia()) {
+        if (auto syntax = trivia.syntax())
+            kinds.push_back(syntax->kind);
+    }
+    CHECK(std::ranges::count(kinds, SyntaxKind::DefaultDisciplineDirective) == 1);
+    CHECK(std::ranges::count(kinds, SyntaxKind::DefaultTransitionDirective) == 1);
 }
 
 TEST_CASE("VAMS standard attribute names") {

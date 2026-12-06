@@ -162,6 +162,25 @@ struct NamePlusLoc {
     SyntaxKind kind;
 };
 
+// Reports a parameter value assignment applied to a symbol that isn't a generic class.
+// An empty assignment, as in C#(), applied to a non-generic class is accepted by other
+// tools so it gets its own downgradable diagnostic. Returns true if the lookup can
+// continue, which is the case only for that empty class form.
+bool reportNotAGenericClass(const Scope& scope, const Symbol& symbol,
+                            const ParameterValueAssignmentSyntax& params, SourceRange range,
+                            LookupResult& result) {
+    const bool isEmptyClassParams = symbol.kind == SymbolKind::ClassType &&
+                                    params.parameters.empty();
+
+    auto& diag = result.addDiag(scope,
+                                isEmptyClassParams ? diag::EmptyClassParamAssignment
+                                                   : diag::NotAGenericClass,
+                                range);
+    diag << symbol.name;
+    diag.addNote(diag::NoteDeclarationHere, symbol.location);
+    return isEmptyClassParams;
+}
+
 // Checks whether the given symbol is a type parameter or a type defined by an
 // interface-based typedef. Either may resolve to a class type, but selecting a
 // type through one with :: is restricted [8.23].
@@ -890,22 +909,34 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
                 // default specialization, so we'll just return the generic class def and let
                 // our caller do that for us.
                 //
-                // Otherwise, the unadorned generic class name here is an error if we're outside
-                // the context of the class itself. If we're within the class, it refers to the
-                // "current" specialization, not the default specialization.
+                // Otherwise, the unadorned generic class name here is not allowed if we're
+                // outside the context of the class itself. If we're within the class, it refers
+                // to the "current" specialization, not the default specialization.
                 auto [parent, _] = Lookup::getContainingClass(*context.scope);
-                if (!parent || parent->genericClass != symbol) {
-                    result.addDiag(*context.scope, diag::GenericClassScopeResolution, name.range);
-                    return false;
+                if (parent && parent->genericClass == symbol) {
+                    symbol = parent;
                 }
-                symbol = parent;
+                else {
+                    // Other tools accept this and use the default specialization,
+                    // so the diagnostic can be downgraded.
+                    auto& genericClass = symbol->as<GenericClassDefSymbol>();
+                    symbol = genericClass.getDefaultSpecialization(*context.scope);
+                    if (!symbol) {
+                        result.addDiag(*context.scope, diag::NoDefaultSpecialization, name.range)
+                            << genericClass.name;
+                        return false;
+                    }
+
+                    result.addDiag(*context.scope, diag::GenericClassScopeResolution, name.range);
+                }
             }
         }
         else if (name.paramAssignments) {
-            auto& diag = result.addDiag(*context.scope, diag::NotAGenericClass, name.range);
-            diag << symbol->name;
-            diag.addNote(diag::NoteDeclarationHere, symbol->location);
-            return false;
+            if (!reportNotAGenericClass(*context.scope, *symbol, *name.paramAssignments, name.range,
+                                        result)) {
+                return false;
+            }
+            name.paramAssignments = nullptr;
         }
 
         // If this is a type alias, check its visibility.
@@ -972,6 +1003,15 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
         }
 
         if (!symbol) {
+            // Don't report missing members of a class whose base class failed
+            // to resolve, since the member may be expected to come from that base.
+            // This is common for classes that inherit from a type parameter,
+            // which is invalid in the uninstantiated version of a generic class.
+            if (savedSymbol->kind == SymbolKind::ClassType &&
+                savedSymbol->as<ClassType>().hasInvalidBaseClass()) {
+                return false;
+            }
+
             DiagCode code = diag::UnknownClassMember;
             const Scope* searchScope;
             if (savedSymbol->kind == SymbolKind::Package) {
@@ -1217,6 +1257,7 @@ bool withinCovergroup(const Symbol& symbol, const Scope& initialScope) {
             case SymbolKind::CovergroupBody:
             case SymbolKind::Coverpoint:
             case SymbolKind::CoverCross:
+            case SymbolKind::CoverCrossBody:
                 if (symbol.getParentScope() == nextScope)
                     return true;
 
@@ -1391,11 +1432,10 @@ void Lookup::name(const NameSyntax& syntax, const ASTContext& context, bitmask<L
 
     if (result.found && name.paramAssignments) {
         if (result.found->kind != SymbolKind::GenericClassDef) {
-            auto& diag = result.addDiag(scope, diag::NotAGenericClass, syntax.sourceRange());
-            diag << result.found->name;
-            diag.addNote(diag::NoteDeclarationHere, result.found->location);
-
-            result.found = nullptr;
+            if (!reportNotAGenericClass(scope, *result.found, *name.paramAssignments,
+                                        syntax.sourceRange(), result)) {
+                result.found = nullptr;
+            }
         }
         else {
             auto& classDef = result.found->as<GenericClassDefSymbol>();
@@ -1726,6 +1766,7 @@ std::pair<const ClassType*, bool> Lookup::getContainingClass(const Scope& scope)
             case SymbolKind::CovergroupType:
             case SymbolKind::Coverpoint:
             case SymbolKind::CoverCross:
+            case SymbolKind::CoverCrossBody:
             case SymbolKind::EnumType:
                 return true;
             default:

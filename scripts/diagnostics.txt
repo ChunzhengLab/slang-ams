@@ -15,6 +15,7 @@ note NoteAssignedHere "also assigned here"
 note NoteDrivenHere "driven here"
 note NoteOriginalAssign "original assignment here"
 note NoteConfigRule "from configuration here"
+note NoteDefInUnsearchedLib "'{}' is defined in library '{}', which is not searched by the active configuration"
 note NoteFromHere2 "from '{}' and '{}'"
 note NoteExpandedHere "expanded here"
 error AttributesNotAllowed "attributes are not allowed here"
@@ -413,7 +414,7 @@ error VirtualArgNoDerivedDefault "virtual method argument '{}' does not provide 
 error VirtualArgDirectionMismatch "direction of virtual method argument '{}' differs from the direction given in its superclass method"
 error BaseConstructorDuplicate "cannot provide both 'super.new' as well as class constructor arguments in 'extends' clause"
 error BaseConstructorNotCalled "class '{}' must provide arguments for constructing base class '{}' via 'super.new' or the 'extends' clause"
-error ConstVarNoInitializer "constant variable must have an initializer"
+warning const-no-initializer ConstVarNoInitializer "constant variable must have an initializer"
 error StaticConstNoInitializer "static constant class properties must have initializers"
 error PureInAbstract "pure virtual methods can only be declared in virtual classes"
 error PureConstraintInAbstract "pure constraints can only be declared in virtual classes"
@@ -443,6 +444,7 @@ error VarDeclWithDelay "cannot specify a net delay for a variable declaration"
 error InvalidRandType "{} is not a valid type for a '{}' property"
 error InvalidMethodOverride "cannot override built-in method '{}'"
 error InvalidRandomizeOverride "override for '{}' should be a public non-static function that returns void and takes no parameters"
+warning randomize-override-visibility NonPublicRandomizeOverride "override for '{}' should be public"
 error MismatchStaticConstraint "mismatch of 'static' keyword between constraint prototype and declaration"
 error MismatchConstraintSpecifiers "mismatch of override specifiers between constraint prototype and declaration"
 error DPIRefArg "DPI subroutines cannot have 'ref' arguments"
@@ -665,6 +667,7 @@ error NotBooleanConvertible "value of type {} is not convertible to a boolean pr
 error EnumValueSizeMismatch "expression width of {} does not exactly match declared enum type width of {}"
 error NoCommonComparisonType "{} expression of type {} is not comparable to common type {}"
 error AssignmentPatternNoContext "assignment pattern target type cannot be deduced in this context"
+warning nonstandard-pattern-context ComparisonPatternInferredType "inferring type {} for an assignment pattern in a comparison is non-standard"
 error BadAssignmentPatternType "invalid target type {} for assignment pattern"
 warning nonstandard-pattern-type NonstandardPatternType "constant expression pattern of non-integral type {} is non-standard"
 warning lhs-pattern-width LValuePatternElemType "left-hand assignment pattern element of type {} should be a bit-stream type with the same number of bits as {}"
@@ -903,6 +906,7 @@ error TaskInConstraint "cannot invoke tasks in constraints"
 error OutRefFuncConstraint "cannot call a function with ref or output arguments in constraints"
 error BadDisableSoft "target of 'disable soft' constraint must be a 'rand' variable"
 error BadSolveBefore "target of 'solve before' constraint must be a random variable"
+warning nonrand-struct-member NonRandStructMember "'{}' is not a random variable because it is an unpacked struct or union member that is not declared 'rand'"
 error BadProceduralAssign "lvalue of procedural assign/deassign must be a variable or concatenation of variables -- bit-selects, part-selects, and references to nets are disallowed"
 error TimingInFuncNotAllowed "statements that pass time are not allowed in this context"
 error AssertionExprType "expression of type {} is not valid in concurrent assertions; type must be cast compatible with an integral type"
@@ -1039,6 +1043,7 @@ error NotAnInterfaceOrPort "'{}' is not an interface instance or interface port 
 error NotAGenvar "'{}' is not a genvar"
 error NotAClass "'{}' is not a class type"
 error NotAGenericClass "'{}' is not a generic class type"
+warning empty-class-params EmptyClassParamAssignment "'{}' is not a generic class type; an empty parameter assignment for it is non-standard"
 error NotASubroutine "'{}' is not a task or function"
 error DotOnType "cannot use dot operator on a type name"
 error UnknownMember "no member named '{}' in {}"
@@ -1065,7 +1070,7 @@ error NestedNonStaticClassMethod "call to non-static member function without obj
 error NonStaticClassPropertyNotDerived "invalid use of non-static class property '{}' from class '{}', which does not derive from '{}'"
 error NonStaticClassMethodNotDerived "call to non-static member function '{}' without object handle from class '{}', which does not derive from '{}'"
 error NoDefaultSpecialization "generic class '{}' does not have a default specialization because some parameters have no default value"
-error GenericClassScopeResolution "cannot refer to generic class with '::' without providing parameter assignments"
+warning generic-class-scope GenericClassScopeResolution "cannot refer to generic class with '::' without providing parameter assignments"
 error InvalidThisHandle "invalid use of 'this' outside of a non-static method"
 error LocalMemberAccess "'{}' is a local member of '{}'"
 error ProtectedMemberAccess "'{}' is a protected member of '{}'"
@@ -1102,9 +1107,9 @@ error UnknownFormatSpecifier "unknown format specifier '%{}'"
 error FormatSpecifierWidthNotAllowed "field width not allowed on '%{}' format specifiers"
 error FormatSpecifierInvalidWidth "field width is invalid"
 error FormatSpecifierNotFloat "floating point format specifier options used on non-floating point field"
-error FormatUnspecifiedType "cannot format values of type {} without a specification string"
-error FormatMismatchedType "value of type {} is invalid for '%{}' format specifier"
-error FormatNoArgument "no argument provided for '%{}' format specifier"
+warning format-unspecified-type FormatUnspecifiedType "cannot format values of type {} without a specification string"
+warning format-type FormatMismatchedType "value of type {} is invalid for '%{}' format specifier"
+warning format-no-arg FormatNoArgument "no argument provided for '%{}' format specifier"
 warning format-empty-arg FormatEmptyArg "empty argument not allowed -- expecting value for '%{}' format specifier"
 warning format-too-many-args FormatTooManyArgs "too many arguments provided for format string"
 error InvalidStringArg "value of type {} is not a valid string argument"
@@ -1225,7 +1230,7 @@ error MissingExternImpl "no implementation found for extern {} {}.{}"
 error MissingExportImpl "no implementation for modport export '{}' provided by '{}'"
 error InvalidBindTarget "'{}' is not a valid bind target; only modules and interfaces are allowed"
 error WrongBindTargetDef "bind target '{}' is not an instance of '{}'"
-error BindTypeParamNotFound "bind type parameter '{}' resolves to {} which cannot be found in source scope"
+warning bind-type-not-found BindTypeParamNotFound "bind type parameter '{}' resolves to {} which cannot be found in source scope"
 error BindTypeParamMismatch "bind type parameter '{}' resolves to {} in source scope but {} in target scope"
 error MissingTimeScale "design element does not have a time scale defined but others in the design do"
 error MissingExternModuleImpl "missing implementation for extern {} '{}'"
@@ -1534,7 +1539,11 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   missing-global-clocking qualified-pure-virtual-call const-reassign
                   automatic-class-property nonprocedural-assign blocking-in-always-ff
                   lhs-pattern-width lhs-pattern-rhs-width type-ref-var coverage-bin-value coverage-bin-count
-                  qualifier-not-first undef-vams-macro
+                  qualifier-not-first empty-class-params
+                  const-no-initializer generic-class-scope nonstandard-pattern-context
+                  randomize-override-visibility bind-type-not-found format-type
+                  format-unspecified-type format-no-arg nonrand-struct-member
+                  undef-vams-macro
                   vams-port-direction vams-port-range vams-paramset-reassignment
                   vams-continuous-assign vams-paramset-declaration vams-floating-node
                   vams-self-branch vams-nodeset-race
@@ -1599,13 +1608,17 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          redefinition redefinition-different-type nonstandard-instance-array-query
                          missing-global-clocking qualified-pure-virtual-call
                          automatic-class-property nonprocedural-assign blocking-in-always-ff
-                         lhs-pattern-width lhs-pattern-rhs-width type-ref-var qualifier-not-first }
+                         lhs-pattern-width lhs-pattern-rhs-width type-ref-var qualifier-not-first
+                         empty-class-params const-no-initializer generic-class-scope
+                         nonstandard-pattern-context randomize-override-visibility
+                         bind-type-not-found format-type format-unspecified-type format-no-arg
+                         nonrand-struct-member }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
                      multiple-always-assigns misplaced-trailing-separator initializer-required
                      string-int-concat nonstandard-instance-array-query missing-global-clocking
-                     nonprocedural-assign }
+                     nonprocedural-assign nonstandard-pattern-context nonrand-struct-member }
 
 compat Vcs ignored = { explicit-static implicit-conv finish-num nonstandard-sys-func nonstandard-foreach
                        foreach-call-expr nonstandard-dist nested-comment automatic-class-property }

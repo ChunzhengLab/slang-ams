@@ -559,6 +559,18 @@ bool Type::isMatching(const Type& rhs) const {
                 return false;
             }
         }
+        else if (l->kind == SymbolKind::QueueType) {
+            // The standard doesn't say whether the bounds of bounded queues need to
+            // be the same for the types to match, but the bound affects behavior
+            // so we require them to be the same.
+            if (l->as<QueueType>().maxBound != r->as<QueueType>().maxBound)
+                return false;
+        }
+        else if (l->kind == SymbolKind::DPIOpenArrayType) {
+            // Packed and unpacked open arrays don't match.
+            if (l->as<DPIOpenArrayType>().isPacked != r->as<DPIOpenArrayType>().isPacked)
+                return false;
+        }
         else if (l->kind == SymbolKind::AssociativeArrayType) {
             // If associative, index types must match.
             auto li = l->getAssociativeIndexType();
@@ -849,6 +861,11 @@ bool Type::isMatchingAcrossElaborations(const Type& rhs) const {
         if (lt.hasFixedRange() && lt.getFixedRange() != rt.getFixedRange())
             return false;
 
+        if (lt.kind == SymbolKind::QueueType &&
+            lt.as<QueueType>().maxBound != rt.as<QueueType>().maxBound) {
+            return false;
+        }
+
         auto li = lt.getAssociativeIndexType();
         auto ri = rt.getAssociativeIndexType();
         if (bool(li) != bool(ri) || (li && !li->isMatchingAcrossElaborations(*ri)))
@@ -908,6 +925,10 @@ bool Type::isIdenticalStructUnion(const Type& rhs) const {
         return false;
 
     if (!lt.isStruct() && !lt.isUnion())
+        return false;
+
+    // Packed structs and unions can be declared signed.
+    if (lt.isIntegral() && lt.isSigned() != rt.isSigned())
         return false;
 
     auto lr = lt.as<Scope>().membersOfType<FieldSymbol>();
@@ -1199,9 +1220,13 @@ std::string Type::toString() const {
 }
 
 size_t Type::hash() const {
-    size_t h = size_t(kind);
     auto& ct = getCanonicalType();
+    size_t h = size_t(ct.kind);
     if (ct.isIntegral()) {
+        // Don't include the kind for integral types; predefined integers
+        // and packed vectors can be matching types (e.g. int and bit signed [31:0]),
+        // so they must hash the same.
+        h = 0;
         auto& it = ct.as<IntegralType>();
         hash_combine(h, it.isSigned, it.isFourState, it.bitWidth);
     }
