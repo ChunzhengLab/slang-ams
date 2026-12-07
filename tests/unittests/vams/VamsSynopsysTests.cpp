@@ -903,6 +903,12 @@ endmodule
         auto& netA = top.find<NetSymbol>("net_a");
         auto& drvO = top.find<InstanceSymbol>("u").body.find<NetSymbol>("o");
         CHECK(&netA.netType == &drvO.netType);
+
+        // The built-in package is gone, not just hidden behind the user's.
+        auto pkg = comp.getPackage("snps_msv_nettype_pkg");
+        REQUIRE(pkg);
+        CHECK(pkg != comp.getSynopsysMsvPackage());
+        CHECK(comp.getPackage("snps_msv_nettype_pkg", top) == pkg);
     }
 
     // String variable passed to $snps_get_volt is treated as read by unused-variable analysis.

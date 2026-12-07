@@ -325,6 +325,7 @@ warning foreach-call-expr ForeachCallExpr "foreach array expression is not a nam
 warning lifetime-prototype LifetimeForPrototype "lifetime specifier is not allowed on prototype declaration"
 warning nonstandard-dist NonstandardDist "use of parentheses around 'dist' expression is non-standard"
 warning nonstandard-inside NonstandardInside "use of 'inside' without braces is non-standard"
+warning nonstandard-config-select NonstandardConfigInstanceSelect "selecting a generate loop iteration in a config instance path is non-standard"
 warning nonstandard-constraint-block NonstandardConstraintBlock "use of nested constraint block as a constraint item is non-standard"
 warning empty-body EmptyBody "{} has empty body (put the semicolon on a separate line to silence this warning)"
 warning dangling-else DanglingElse "ambiguous dangling 'else'; add begin/end to clarify which 'if' the 'else' belongs to"
@@ -561,6 +562,7 @@ error NetAliasCommonNetType "all nets in a net alias statement must have a commo
 error MissingExternWildcardPorts "could not find extern declaration for '{}' from which to take port list"
 error ExternIfaceArrayMethod "cannot connect extern subroutine to interface array"
 error ConfigInstanceWrongTop "config instance path must start with one of the cells named in the 'design' statement"
+error ConfigInstanceRangeSelect "only a single generate loop iteration can be selected in a config instance path"
 error ConfigDupTop "config design specifies more than one top cell named '{}'"
 error ConfigOverrideTop "config rule can't override a top cell with a different target"
 error ConfigInstanceUnderOtherConfig "config instance rule applies to an instance that is within a hierarchy specified by another config"
@@ -723,6 +725,7 @@ error BadStreamSourceType "source type {} of streaming concatenation is not a bi
 error BadStreamContext "streaming operator can only be used in an assignment or bit-stream cast argument"
 error BadStreamSize "streaming operator target size {} does not fit source size {}"
 error BadStreamCast "streaming concatenation cannot be converted to type {}"
+warning nonstandard-stream-size-cast NonstandardStreamSizeCast "size cast of a streaming concatenation is non-standard"
 error BadStreamWithType "stream expression type before 'with' must be a one-dimensional unpacked array"
 error BadStreamWithOrder "'with' expression cannot appear after unconstrained dynamically sized stream expression"
 error NewVirtualClass "cannot create instance of virtual class '{}'"
@@ -975,6 +978,7 @@ warning empty-stmt EmptyStatement "extra ';' has no effect"
 warning pointless-void-cast PointlessVoidCast "cast to void for void-returning function '{}' has no effect"
 warning unused-result UnusedResult "ignoring return value of '{}', cast to void to suppress"
 warning bad-procedural-force BadProceduralForce "lvalue of force/release must be a net, a variable, a constant select of a net, or a concatenation of these"
+warning nonstandard-null-edge NonstandardNullEdge "use of 'null' as an edge event expression is non-standard; it will never trigger"
 warning multibit-edge MultiBitEdge "edge of expression of type {} will only trigger on changes to the first bit"
 warning vacuous-cover VacuousCover "cover property can succeed vacuously, which can cause confusing coverage results"
 note NoteWhileExpanding "while expanding {} '{}'"
@@ -1542,7 +1546,8 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   qualifier-not-first empty-class-params
                   const-no-initializer generic-class-scope nonstandard-pattern-context
                   randomize-override-visibility bind-type-not-found format-type
-                  format-unspecified-type format-no-arg nonrand-struct-member
+                  format-unspecified-type format-no-arg nonrand-struct-member nonstandard-config-select
+                  nonstandard-null-edge nonstandard-stream-size-cast
                   undef-vams-macro
                   vams-port-direction vams-port-range vams-paramset-reassignment
                   vams-continuous-assign vams-paramset-declaration vams-floating-node
@@ -1612,13 +1617,15 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          empty-class-params const-no-initializer generic-class-scope
                          nonstandard-pattern-context randomize-override-visibility
                          bind-type-not-found format-type format-unspecified-type format-no-arg
-                         nonrand-struct-member }
+                         nonrand-struct-member nonstandard-config-select nonstandard-null-edge
+                         nonstandard-stream-size-cast }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
                      multiple-always-assigns misplaced-trailing-separator initializer-required
                      string-int-concat nonstandard-instance-array-query missing-global-clocking
-                     nonprocedural-assign nonstandard-pattern-context nonrand-struct-member }
+                     nonprocedural-assign nonstandard-pattern-context nonrand-struct-member
+                     nonstandard-null-edge }
 
 compat Vcs ignored = { explicit-static implicit-conv finish-num nonstandard-sys-func nonstandard-foreach
                        foreach-call-expr nonstandard-dist nested-comment automatic-class-property }

@@ -2522,6 +2522,27 @@ function automatic int get_value();
 endfunction
 ```
 
+-Wnonstandard-null-edge
+Using 'null' as the expression of an edge event is non-standard, since edge expressions must
+be integral. Some tools accept it and treat it as a constant that never triggers.
+```
+module m(input a);
+    property p;
+        @(posedge null) a;
+    endproperty
+endmodule
+```
+
+-Wnonstandard-stream-size-cast
+A size cast of a streaming concatenation is non-standard, since a streaming concatenation has
+no integral type of its own. Some tools accept it and treat it as an assignment of the stream to
+a packed vector of the given width, so the stream is left justified and zero filled on the right.
+```
+module m(input [3:0] x, output [15:0] y);
+    assign y = 16'({>>{x}});
+endmodule
+```
+
 @category Macros
 
 -Wignored-macro-paste
@@ -3332,6 +3353,26 @@ endconfig
 
 module top;
 endmodule
+```
+
+-Wnonstandard-config-select
+Selecting an iteration of a generate loop in a config instance path is non-standard, but
+some tools allow it as an extension. The rule applies only to instances within the selected
+loop iteration.
+@options --top=cfg
+```
+module leaf; endmodule
+module alt; endmodule
+module top;
+    for (genvar i = 0; i < 2; i++) begin : g
+        leaf u ();
+    end
+endmodule
+
+config cfg;
+    design top;
+    instance top.g[1].u use alt;
+endconfig
 ```
 
 @category String Formatting
