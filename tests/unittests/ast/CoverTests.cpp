@@ -689,6 +689,25 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Coverpoint crossed with itself") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    covergroup cg with function sample(int x);
+        cp: coverpoint x;
+        cr: cross cp, cp;
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::DuplicateCrossTarget);
+    CHECK(diags[0].location != SourceLocation::NoLocation);
+}
+
 TEST_CASE("Cover cross filter bin selections") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1717,4 +1736,123 @@ endclass
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Void values and coverage members as display arguments") {
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    rand int a;
+    constraint c1 { a > 0; }
+endclass
+
+module m;
+    int i, j;
+    covergroup cg;
+        cp: coverpoint i { bins b0 = {0}; }
+        crs: cross cp, j { bins xb = binsof(cp.nosuch); }
+    endgroup
+
+    cg c = new;
+    C obj = new;
+    initial begin
+        $display(c.cp.get_coverage(), c.crs.get_inst_coverage());
+        $display(c.cp.b0);
+        $display("%d", 1, c.cp);
+        $write(c.crs);
+        $display(obj.c1);
+        c.cp.sample();
+        c.crs.set_inst_name("x");
+        $display(f(), , i);
+        $display("%d", i, f());
+        $info(f());
+    end
+
+    function void f(); endfunction
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    std::string result = "\n" + report(diags);
+    CHECK(result == R"(
+source:11:48: error: no member named 'nosuch' in coverpoint 'cp'
+        crs: cross cp, j { bins xb = binsof(cp.nosuch); }
+                                            ~~ ^~~~~~
+source:18:18: error: 'b0' cannot be used in an expression
+        $display(c.cp.b0);
+                 ^~~~~~~
+source:19:27: error: 'cp' cannot be used in an expression
+        $display("%d", 1, c.cp);
+                          ^~~~
+source:20:16: error: 'crs' cannot be used in an expression
+        $write(c.crs);
+               ^~~~~
+source:21:18: error: 'c1' cannot be used in an expression
+        $display(obj.c1);
+                 ^~~~~~
+source:22:14: error: no member named 'sample' in coverpoint 'cp'
+        c.cp.sample();
+        ~~~~ ^~~~~~
+source:23:15: error: no member named 'set_inst_name' in cross 'crs'
+        c.crs.set_inst_name("x");
+        ~~~~~ ^~~~~~~~~~~~~
+source:24:18: error: 'f' does not return a value and cannot be used in an expression
+        $display(f(), , i);
+                 ^~~
+source:25:27: error: 'f' does not return a value and cannot be used in an expression
+        $display("%d", i, f());
+                          ^~~
+source:26:15: error: 'f' does not return a value and cannot be used in an expression
+        $info(f());
+              ^~~
+)");
+}
+
+TEST_CASE("Definition-only coverage options via ref args and whole structs") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    bit clk;
+    int a;
+    covergroup cg @(posedge clk);
+        option.per_instance = 1;
+        type_option.strobe = 1;
+        cp: coverpoint a { option.auto_bin_max = 4; }
+        cp2: coverpoint clk;
+        cr: cross cp, cp2;
+    endgroup
+    cg c = new, d = new;
+
+    task automatic setbit(ref bit x); x = 1; endtask
+    task automatic setint(ref int x); x = 90; endtask
+    task automatic rdbit(const ref bit x); endtask
+
+    initial begin
+        setbit(c.option.per_instance);
+        setbit(cg::type_option.strobe);
+        c.option = d.option;
+        c.cp.option = d.cp.option;
+
+        setint(c.option.goal);
+        rdbit(c.option.per_instance);
+        c.option.goal = d.option.goal;
+        c.option.goal++;
+        c.cp.option.goal = 3;
+        setint(cg::type_option.goal);
+        c.cr.option = d.cr.option;
+        c.cr.type_option = d.cr.type_option;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::CoverOptionImmutable);
+    CHECK(diags[1].code == diag::CoverOptionImmutable);
+    CHECK(diags[2].code == diag::CoverOptionStructImmutable);
+    CHECK(diags[3].code == diag::CoverOptionStructImmutable);
 }

@@ -236,6 +236,12 @@ void DiagnosticEngine::issue(const Diagnostic& diagnostic) {
     if (severity == DiagnosticSeverity::Ignored)
         return;
 
+    // A diagnostic suppressed by path or waived is never shown,
+    // so it must not count toward the error limit.
+    auto info = getReportedDiag(diagnostic);
+    if (!info)
+        return;
+
     const bool isError = severity == DiagnosticSeverity::Error ||
                          severity == DiagnosticSeverity::Fatal;
     if (isError && errorLimit && numErrors >= errorLimit) {
@@ -248,10 +254,6 @@ void DiagnosticEngine::issue(const Diagnostic& diagnostic) {
         issuedOverLimitErr = true;
         return;
     }
-
-    auto info = getReportedDiag(diagnostic);
-    if (!info)
-        return;
 
     ReportedDiagnostic report(std::move(*info), severity);
 
@@ -558,18 +560,19 @@ std::string DiagnosticEngine::reportAll(const SourceManager& sourceManager,
     return client->getString();
 }
 
-// What is known of one diagnostic when a set of -W options is applied.
+// The state of a single diagnostic while a set of -W options is being applied.
 struct DiagnosticOptionState {
-    // The severity it had before these options, set through the API or by the baseline.
+    // The severity it had before these options were applied, from either the API or the baseline.
     std::optional<DiagnosticSeverity> initial;
     std::optional<bool> isOn;
     std::optional<bool> isErrorByName;
     std::optional<bool> isErrorByGroup;
     bool onByDefault = false;
 
-    // Whether it is on and whether it is an error are answered apart. One that
-    // starts as an error stays one, even with all warnings off, unless it is
-    // downgraded by name; it is then a warning like any other.
+    // Whether the diagnostic is enabled and whether it's an error are computed
+    // separately. A diagnostic that starts as an error stays enabled as an error,
+    // even with -Wnone, unless it's downgraded by name with -Wno-error=, in which
+    // case it's treated like any other warning.
     std::optional<DiagnosticSeverity> resolve(bool warningsAsErrors) const {
         const bool startsAsError = initial == DiagnosticSeverity::Error;
         const bool isError = isErrorByName.value_or(startsAsError ||
@@ -676,9 +679,9 @@ void DiagnosticEngine::parseWarningOptions(std::span<const std::string> options,
     for (auto& [code, set] : codeErrors)
         states[code].isErrorByName = set;
 
-    // The global options own the default set and add an entry for each of its
-    // diagnostics. Per-unit options only adjust the global ones, so they mark
-    // the diagnostics they already name and leave the rest to the global table.
+    // The global options mark everything in the default group as on by default.
+    // Per-buffer options only modify the global settings, so they only mark the
+    // diagnostics they explicitly mention and leave the rest to the global table.
     if (!results.ignoreAll) {
         auto group = findDiagGroup("default"sv);
         SLANG_ASSERT(group);
@@ -839,8 +842,16 @@ Diagnostics DiagnosticEngine::setBufferWarningOptions(
     const flat_hash_map<BufferID, std::vector<std::string>>& options) {
     Diagnostics diags;
     for (auto& [buffer, opts] : options) {
+        // Seed the buffer's table with the baseline diagnostics, taking the severity
+        // from the global options if they changed it, so that the per-buffer options
+        // apply on top of the global ones.
         auto& bws = perBufferSeverity[buffer];
-        bws.overrides.insert(baselineSeverityTable.begin(), baselineSeverityTable.end());
+        for (auto& [code, severity] : baselineSeverityTable) {
+            if (auto it = severityTable.find(code); it != severityTable.end())
+                bws.overrides.emplace(code, it->second);
+            else
+                bws.overrides.emplace(code, severity);
+        }
         parseWarningOptions(opts, diags, /* includeDefault */ false, bws);
     }
     return diags;
@@ -882,10 +893,18 @@ std::optional<DiagnosticSeverity> DiagnosticEngine::findPerBufferSeverity(
     if (perBufferSeverity.empty())
         return std::nullopt;
 
-    auto fileLoc = sourceManager.getFullyExpandedLoc(location);
-    auto bwsIt = perBufferSeverity.find(fileLoc.buffer());
-    if (bwsIt == perBufferSeverity.end())
-        return std::nullopt;
+    // An included file's text is part of the unit that includes it, so a buffer
+    // without options of its own takes those of the buffer that included it.
+    auto buffer = sourceManager.getFullyExpandedLoc(location).buffer();
+    auto bwsIt = perBufferSeverity.find(buffer);
+    while (bwsIt == perBufferSeverity.end()) {
+        auto includedFrom = sourceManager.getIncludedFrom(buffer);
+        if (!includedFrom.buffer())
+            return std::nullopt;
+
+        buffer = sourceManager.getFullyExpandedLoc(includedFrom).buffer();
+        bwsIt = perBufferSeverity.find(buffer);
+    }
 
     const auto& bws = bwsIt->second;
     if (auto it = bws.overrides.find(code); it != bws.overrides.end())

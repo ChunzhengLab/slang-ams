@@ -15,6 +15,7 @@
 #include "slang/ast/symbols/MemberSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
+#include "slang/ast/symbols/SpecifySymbols.h"
 #include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/NetType.h"
@@ -2116,7 +2117,7 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 18);
+    REQUIRE(diags.size() == 19);
     CHECK(diags[0].code == diag::InvalidSpecifyDest);
     CHECK(diags[1].code == diag::SpecifyBlockParam);
     CHECK(diags[2].code == diag::InvalidSpecifyPath);
@@ -2124,17 +2125,118 @@ endmodule
     CHECK(diags[4].code == diag::InvalidSpecifyType);
     CHECK(diags[5].code == diag::InvalidSpecifySource);
     CHECK(diags[6].code == diag::InvalidSpecifyDest);
-    CHECK(diags[7].code == diag::InvalidSpecifyPath);
-    CHECK(diags[8].code == diag::ParallelPathWidth);
-    CHECK(diags[9].code == diag::DelayNotNumeric);
-    CHECK(diags[10].code == diag::SpecifyPathBadReference);
-    CHECK(diags[11].code == diag::SpecifyPathConditionExpr);
+    CHECK(diags[7].code == diag::SpecifyTerminalRef);
+    CHECK(diags[8].code == diag::InvalidSpecifyPath);
+    CHECK(diags[9].code == diag::ParallelPathWidth);
+    CHECK(diags[10].code == diag::DelayNotNumeric);
+    CHECK(diags[11].code == diag::SpecifyPathBadReference);
     CHECK(diags[12].code == diag::SpecifyPathConditionExpr);
     CHECK(diags[13].code == diag::SpecifyPathConditionExpr);
     CHECK(diags[14].code == diag::SpecifyPathConditionExpr);
     CHECK(diags[15].code == diag::SpecifyPathConditionExpr);
-    CHECK(diags[16].code == diag::InvalidSpecifySource);
-    CHECK(diags[17].code == diag::InvalidSpecifyDest);
+    CHECK(diags[16].code == diag::SpecifyPathConditionExpr);
+    CHECK(diags[17].code == diag::InvalidSpecifySource);
+    CHECK(diags[18].code == diag::InvalidSpecifyDest);
+}
+
+TEST_CASE("Module parameter in state-dependent path condition") {
+    auto tree = SyntaxTree::fromText(R"(
+module m #(parameter P = 1) (input a, output [1:0] b, output c);
+    localparam int L = 2;
+    specify
+        if (P) (a *> b) = 1;
+        if (L == 2 && a) (a => c) = 2;
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::SpecifyBlockParam);
+    CHECK(diags[1].code == diag::SpecifyBlockParam);
+}
+
+TEST_CASE("Ref ports cannot be specify terminals") {
+    auto tree = SyntaxTree::fromText(R"(
+interface itf;
+    logic c, r;
+    wire w, o;
+    modport flop (input c, ref r);
+    modport flopin (input c, input r);
+endinterface
+
+module m1 (itf.flop ch);
+    specify
+        $setup(ch.r, posedge ch.c, 1);
+    endspecify
+endmodule
+
+module m2 (itf ch);
+    specify
+        (ch.w => ch.r) = 1;
+        $hold(posedge ch.w, ch.r, 1);
+        (ch.w => ch.o) = 1;
+    endspecify
+endmodule
+
+module m3 (ref logic r, input logic c);
+    specify
+        $setup(r, posedge c, 1);
+    endspecify
+endmodule
+
+module m4 (itf.flopin ch);
+    specify
+        $setup(ch.r, posedge ch.c, 1);
+    endspecify
+endmodule
+
+module top;
+    itf i();
+    logic r, c;
+    m1 u1(i);
+    m2 u2(i);
+    m3 u3(r, c);
+    m4 u4(i);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 4);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::SpecifyTerminalRef);
+}
+
+TEST_CASE("Specify path terminal selects must be constant") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input [3:0] a, input [1:0] i, output z, output [3:0] y);
+    specparam P = 1;
+    assign z = a[0];
+    assign y = a;
+    specify
+        (a[i] => z) = 1;
+        (a *> y[i]) = 1;
+        (a[i+:2] *> y[3:i]) = 1;
+        (a[1] => z) = 1;
+        (a[P] *> y[0]) = 1;
+        (a[2:1] *> y[P+:2]) = 1;
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 4);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::ConstEvalNonConstVariable);
 }
 
 TEST_CASE("Pathpulse specparams") {
@@ -2278,6 +2380,49 @@ endmodule
     CHECK(diags[12].code == diag::NoChangeEdgeRequired);
 }
 
+TEST_CASE("System timing check invalid event terminals") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input a);
+    real p;
+    specify
+        $setup(posedge p &&& a, negedge a, 1);
+        $period(edge [01, x1] p, 1);
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InvalidSpecifyType);
+    CHECK(diags[1].code == diag::InvalidSpecifyType);
+
+    auto& block =
+        compilation.getRoot().topInstances[0]->body.membersOfType<SpecifyBlockSymbol>().front();
+    size_t numChecks = 0;
+    for (auto& check : block.membersOfType<SystemTimingCheckSymbol>()) {
+        numChecks++;
+        auto args = check.getArguments();
+        REQUIRE_FALSE(args.empty());
+        CHECK(args[0].expr == nullptr);
+        CHECK(args[0].condition == nullptr);
+        CHECK(args[0].edge == EdgeKind::None);
+        CHECK(args[0].edgeDescriptors.empty());
+        if (check.timingCheckKind == SystemTimingCheckKind::Setup) {
+            REQUIRE(args.size() == 3);
+            CHECK(args[1].expr != nullptr);
+            CHECK(args[1].edge == EdgeKind::NegEdge);
+            CHECK(args[2].expr != nullptr);
+        }
+        else {
+            REQUIRE(args.size() == 2);
+            CHECK(args[1].expr != nullptr);
+        }
+    }
+    CHECK(numChecks == 2);
+}
+
 TEST_CASE("System timing check delayed signal arguments") {
     // A delayed reference or delayed data argument names a delayed signal [31.9].
     // Selects and hierarchical names are accepted, but concatenations are not.
@@ -2380,6 +2525,38 @@ endmodule
     CHECK(diags[3].code == diag::DupTimingPath);
     CHECK(diags[4].code == diag::DupTimingPath);
     CHECK(diags[5].code == diag::DupTimingPath);
+}
+
+TEST_CASE("Duplicate timing paths with parallel bit pairing") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input [3:0] a, input [0:3] c, output [3:0] b);
+    specify
+        (a => b) = 1;
+        (a[3] => b[0]) = 2;
+        (a[1] *> b[1]) = 2;
+        (a[2:1] => b[2:1]) = 2;
+        (a[2:1] => b[1:0]) = 2;
+        (c => b) = 1;
+        (c[0] => b[3]) = 1;
+        (c[3] => b[3]) = 1;
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::DupTimingPath);
+    CHECK(diags[1].code == diag::DupTimingPath);
+    CHECK(diags[2].code == diag::DupTimingPath);
+
+    // Only the paths whose bits actually coincide are duplicates.
+    auto& sm = *compilation.getSourceManager();
+    CHECK(sm.getLineNumber(diags[0].location) == 6);
+    CHECK(sm.getLineNumber(diags[1].location) == 7);
+    CHECK(sm.getLineNumber(diags[2].location) == 10);
 }
 
 TEST_CASE("Invalid pulse style warning") {
@@ -3000,4 +3177,101 @@ endmodule
     CHECK(pp.getPulseErrorLimit().integer() == 4);
     CHECK(pp.getPathSource());
     CHECK(pp.getPathDest());
+}
+
+TEST_CASE("Repeated time units declarations cannot add values") {
+    auto tree = SyntaxTree::fromText(R"(
+module a;
+    timeunit 1ns;
+    timeunit 1ns/1ps;
+endmodule
+
+module b;
+    timeprecision 1ps;
+    timeunit 1ns/1ps;
+endmodule
+
+module c;
+    timeunit 1ns;
+    timeprecision 1ps;
+    timeunit 1ns;
+    timeprecision 1ps;
+endmodule
+
+module d;
+    timeunit 1ns/1ps;
+    timeunit 1ns/1ps;
+    timeprecision 1ps;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::TimeScaleRepeatAdds);
+    CHECK(diags[1].code == diag::TimeScaleRepeatAdds);
+}
+
+TEST_CASE("Timing check notifier type and location") {
+    auto tree = SyntaxTree::fromText(R"(
+logic unit_n;
+package p;
+    logic pn;
+endpackage
+
+module m(input data, clk);
+    import p::*;
+    reg [3:0] nv;
+    real nr;
+    bit nb;
+    reg n1;
+    logic n2;
+    specify
+        $setup(data, posedge clk, 10, nv);
+        $setup(data, posedge clk, 10, nr);
+        $setup(data, posedge clk, 10, unit_n);
+        $setup(data, posedge clk, 10, pn);
+        $hold(posedge clk, data, 10, nb);
+        $hold(posedge clk, data, 10, n1);
+        $width(posedge clk, 10, 0, n2);
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    SmallVector<DiagCode> codes;
+    for (auto& diag : compilation.getAllDiagnostics()) {
+        if (diag.code == diag::NotifierWidth || diag.code == diag::NotifierType ||
+            diag.code == diag::NotifierNotLocal || diag.isError()) {
+            codes.push_back(diag.code);
+        }
+    }
+
+    REQUIRE(codes.size() == 4);
+    CHECK(codes[0] == diag::NotifierWidth);
+    CHECK(codes[1] == diag::NotifierType);
+    CHECK(codes[2] == diag::NotifierNotLocal);
+    CHECK(codes[3] == diag::NotifierNotLocal);
+}
+
+TEST_CASE("Timing check notifier that is a net") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input data, clk);
+    wire nw;
+    specify
+        $setup(data, posedge clk, 10, nw);
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::NotifierType);
 }

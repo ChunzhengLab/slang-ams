@@ -1405,6 +1405,53 @@ endmodule
     CHECK(diags[0].code == diag::ConstEvalDynamicToFixedSize);
 }
 
+TEST_CASE("Fixed / dynamic array assignments with inner dimensions") {
+    // The example from [7.6]: A = D[2], with dynamic inner dimensions.
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic int func(int n);
+        int A[2][3:1];
+        int D[3][][];
+        int row[] = new[n];
+        foreach (row[j]) row[j] = 10 + j;
+        D[2] = new[2];
+        D[2][0] = row;
+        D[2][1] = row;
+        A = D[2];
+        return A[1][1];
+    endfunction
+
+    localparam int ok = func(3);
+    localparam int bad = func(4);
+
+    int B[2][3];
+    int C[2][];
+    int E[2][4];
+    byte F[][];
+    int G[$][3];
+    initial begin
+        B = C;
+        C = B;
+        G = C;
+        B = E;
+        B = F;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& ok = compilation.getRoot().lookupName<ParameterSymbol>("m.ok");
+    CHECK(ok.getValue().integer() == 12);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::ConstEvalDynamicToFixedSize);
+    CHECK(diags[1].code == diag::BadAssignment);
+    CHECK(diags[2].code == diag::NoImplicitConversion);
+}
+
 TEST_CASE("New array expression") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1511,7 +1558,7 @@ endmodule
     CHECK(diags[3].code == diag::EmptyAssignmentPattern);
     CHECK(diags[4].code == diag::WrongNumberAssignmentPatterns);
     CHECK(diags[5].code == diag::EmptyAssignmentPattern);
-    CHECK(diags[6].code == diag::AssignmentPatternAssociativeType);
+    CHECK(diags[6].code == diag::EmptyAssociativePattern);
     CHECK(diags[7].code == diag::EmptyAssignmentPattern);
     CHECK(diags[8].code == diag::WrongNumberAssignmentPatterns);
     CHECK(diags[9].code == diag::EmptyAssignmentPattern);
@@ -4136,6 +4183,31 @@ endmodule
     CHECK(r.getValue().toString() == "4'b1");
 }
 
+TEST_CASE("Streaming concatenation nested in lvalue assignment pattern") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct { int a; int b; } S;
+    S s;
+    int a, b;
+    int arr[2];
+    initial begin
+        '{ {>>{a}}, b } = s;
+        '{ a, {<<8{b}} } = arr;
+        '{ a, b } = s;
+        {>>{a, b}} = s;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::NestedStreamingLValue);
+    CHECK(diags[1].code == diag::NestedStreamingLValue);
+}
+
 TEST_CASE("Empty queue assignment to unknown type placeholder -- GH #1146") {
     auto tree = SyntaxTree::fromText(R"(
 class cls#(type T = int);
@@ -4628,8 +4700,8 @@ function RT f2;
     return '{0:8, 1:9, default:'{-1{foo}}};
 endfunction
 
-$static_assert($sformatf("%p", f1()) == "'{8'd8, 8'd9}");
-$static_assert($sformatf("%p", f2()) == "'{8'd8, 8'd9}");
+$static_assert($sformatf("%p", f1()) == "'{8, 9}");
+$static_assert($sformatf("%p", f2()) == "'{8, 9}");
 )");
 
     Compilation compilation;
@@ -5657,4 +5729,47 @@ endmodule
     auto& root = compilation.getRoot();
     CHECK(root.lookupName<ParameterSymbol>("m.p").getValue().integer() == 0xA000);
     CHECK(root.lookupName<ParameterSymbol>("m.q").getValue().integer() == 0x5A);
+}
+
+TEST_CASE("Void calls used as values") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function void f(); endfunction
+    task t; endtask
+
+    int a, q[$];
+    string s;
+    logic clk;
+    initial begin
+        s = $typename(f());
+        $cast(a, f());
+        a = $isunbounded(q.delete());
+        $finish(f());
+        a = $stable(f(), @(posedge clk));
+        $display(t());
+        case (f()) default: ; endcase
+        a = f() inside {1};
+
+        // These are fine.
+        f();
+        void'(q.pop_back());
+        $display(a,,a);
+        case (a) default: ; endcase
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 8);
+    CHECK(diags[0].code == diag::VoidCallValue);
+    CHECK(diags[1].code == diag::VoidCallValue);
+    CHECK(diags[2].code == diag::VoidCallValue);
+    CHECK(diags[3].code == diag::VoidCallValue);
+    CHECK(diags[4].code == diag::VoidCallValue);
+    CHECK(diags[5].code == diag::VoidCallValue);
+    CHECK(diags[6].code == diag::BadSetMembershipType);
+    CHECK(diags[7].code == diag::BadSetMembershipType);
 }

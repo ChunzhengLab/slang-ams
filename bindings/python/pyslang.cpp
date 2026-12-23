@@ -58,10 +58,7 @@ NB_MODULE(pyslang, m) {
     registerTypes(ast);
     registerVams(ast);
 
-    // nanobind exception translators take a `(const std::exception_ptr&,
-    // void*)` callback (a non-capturing lambda convertible to a function
-    // pointer). If this translator does not handle the exception it simply lets
-    // it propagate, and nanobind falls back to the next (default) translator.
+    // Exceptions not handled here fall through to nanobind's default translator.
     nb::register_exception_translator([](const std::exception_ptr& p, void* /*payload*/) {
         try {
             if (p)

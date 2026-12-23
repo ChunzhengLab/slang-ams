@@ -297,6 +297,52 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Modport export prototypes only need an implementation when connected") {
+    auto tree = SyntaxTree::fromText(R"(
+interface I;
+    modport t(export task Read(input int x));
+endinterface
+module mem(I.t p); endmodule
+module top;
+    I i1();
+    I i2();
+    mem m(i1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::MissingExportImpl);
+}
+
+TEST_CASE("Mismatched modport import prototypes don't cascade to access errors") {
+    auto tree = SyntaxTree::fromText(R"(
+interface I;
+    modport u(import task D(input int a, input int b));
+    modport v(import task D(input int x, input int y, input int z));
+    task D(input int x, input int y); endtask
+endinterface
+module user1(I.u b); initial b.D(1, 2); endmodule
+module user2(I.v b); initial b.D(1, 2, 3); endmodule
+module top;
+    I i();
+    user1 u1(i.u);
+    user2 u2(i.v);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(
+        std::ranges::none_of(diags, [](auto& d) { return d.code == diag::InvalidModportAccess; }));
+}
+
 TEST_CASE("Modport export followed by a modport without exports") {
     auto tree = SyntaxTree::fromText(R"(
 interface I;
@@ -428,7 +474,7 @@ endmodule
     CHECK(diags[0].code == diag::InOutVarPortConn);
     CHECK(diags[1].code == diag::InvalidRefArg);
     CHECK(diags[2].code == diag::UndeclaredIdentifier);
-    CHECK(diags[3].code == diag::BadAssignment);
+    CHECK(diags[3].code == diag::EmptyModportPortRef);
 }
 
 TEST_CASE("Modport import subroutine consteval rules") {
@@ -1619,4 +1665,115 @@ endmodule
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Member select on an expression of virtual interface type") {
+    auto tree = SyntaxTree::fromText(R"(
+interface sub_ifc;
+    int x;
+endinterface
+
+interface ifc;
+    int value = 5;
+    sub_ifc sub();
+    sub_ifc arr[2] ();
+    sub_ifc arr2[2][3] ();
+    function int f; return value; endfunction
+    modport mp(input value);
+endinterface
+
+class Cfg;
+    virtual ifc vif;
+    function virtual ifc get(); return vif; endfunction
+endclass
+
+module m;
+    ifc inst ();
+    virtual ifc h = inst;
+    Cfg c;
+
+    function virtual ifc get();
+        return inst;
+    endfunction
+
+    function virtual ifc.mp getmp();
+        return inst;
+    endfunction
+
+    function Cfg get_cfg();
+        return c;
+    endfunction
+
+    int i;
+    virtual sub_ifc va[2] = h.arr;
+    initial begin
+        va = get().arr;
+        i = get().arr[0].x;
+        i = h.arr[1].x;
+        get().arr[1].x = 4;
+        i = get().arr2[1][2].x;
+        i = get().value;
+        i = get().f();
+        get().value = 3;
+        i = c.get().value;
+        i = get_cfg().vif.value;
+        i = (h).value;
+        i = get().sub.x;
+        i = getmp().value;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.empty());
+}
+
+TEST_CASE("Member select on an expression of virtual interface type -- errors") {
+    auto tree = SyntaxTree::fromText(R"(
+interface sub_ifc;
+    int x;
+endinterface
+
+interface ifc;
+    int value = 5;
+    int other;
+    sub_ifc arr2[2][3] ();
+    modport mp(input value);
+endinterface
+
+module m;
+    ifc inst ();
+
+    function virtual ifc get();
+        return inst;
+    endfunction
+
+    function virtual ifc.mp getmp();
+        return inst;
+    endfunction
+
+    int i;
+    initial begin
+        i = get().foo;
+        i = getmp().other;
+        i = get().value();
+        i = get().arr2[0][1].y;
+        i = get().arr2[1].x;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 5);
+    CHECK(diags[0].code == diag::CouldNotResolveHierarchicalPath);
+    CHECK(diags[1].code == diag::InvalidModportAccess);
+    CHECK(diags[2].code == diag::ExpressionNotCallable);
+    CHECK(diags[3].code == diag::CouldNotResolveHierarchicalPath);
+    CHECK(diags[4].code == diag::InvalidMemberAccess);
 }

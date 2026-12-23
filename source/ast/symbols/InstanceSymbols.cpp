@@ -394,8 +394,6 @@ InstanceSymbol& InstanceSymbol::createDefault(Compilation& comp, const Definitio
 
     if (configBlock) {
         auto rc = comp.emplace<ResolvedConfig>(*configBlock, result);
-        rc->configRule = configRule;
-
         if (configRule) {
             configRule->isUsed = true;
             if (configRule->liblist)
@@ -411,11 +409,11 @@ const InstanceSymbol* InstanceSymbol::createVirtual(
     const ASTContext& context, SourceLocation loc, const DefinitionSymbol& definition,
     const ParameterValueAssignmentSyntax* paramAssignments) {
 
-    // A virtual interface type written inside an instance, such as a parameter
-    // defaulting to a virtual instance of its own interface or a class property
-    // whose parameters grow by one each time, can make another instance that
-    // does the same, without end. A virtual instance is one deeper than the
-    // instance that declares it, so such a chain stops at the hierarchy's limit.
+    // A virtual interface type inside an instance can create another instance
+    // that does the same thing, recursing forever (e.g. a parameter that defaults
+    // to a virtual instance of its own interface, or a class property whose type
+    // parameter increments each time). Virtual instances count as one level deeper
+    // than the instance that declares them, so the max instance depth stops this.
     auto& comp = context.getCompilation();
     uint32_t instanceDepth = 0;
     for (const Scope* scope = context.scope; scope;
@@ -539,7 +537,7 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
     // If this instance is not instantiated then we'll just fill in a placeholder
     // and move on. This is likely inside an untaken generate branch.
     if (flags.has(InstanceFlags::Uninstantiated) &&
-        !comp.hasFlag(CompilationFlags::CheckUninstantiated)) {
+        !comp.hasFlag(CompilationFlags::ElaborateUninstantiated)) {
         UninstantiatedDefSymbol::fromSyntax(comp, syntax, context, results, implicitNets);
         return;
     }
@@ -552,6 +550,7 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
     // in the local scope before doing a global definition lookup.
     if (auto sym = Lookup::unqualified(*context.scope, defName, LookupFlags::AllowDeclaredAfter)) {
         if (sym->kind == SymbolKind::Checker) {
+            comp.noteReference(*sym);
             CheckerInstanceSymbol::fromSyntax(sym->as<CheckerSymbol>(), syntax, context, results,
                                               implicitNets, flags);
             return;
@@ -696,12 +695,14 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
         if (confRule) {
             SLANG_ASSERT(resolvedConfig);
             auto rc = comp.emplace<ResolvedConfig>(*resolvedConfig);
-            rc->configRule = confRule;
-
             confRule->isUsed = true;
             if (confRule->liblist)
                 rc->liblist = *confRule->liblist;
             localConfig = rc;
+
+            // Let the instances above know that a config rule changed something inside
+            // them, which matters if one of them gets assigned to a virtual interface.
+            comp.noteNestedConfigRule(*context.scope, *confRule);
 
             if (confRule->paramOverrides) {
                 paramBuilder.setConfigScope(rc->useConfig);
@@ -2144,12 +2145,45 @@ std::span<const Expression* const> PrimitiveInstanceSymbol::getPortConnections()
                     ASTContext argCtx = context;
                     argCtx.flags &= ~ASTFlags::DisallowUDNT;
                     argCtx.flags |= ASTFlags::LAndRValue;
-                    results.push_back(
-                        &Expression::bindLValue(*conns[i], argCtx, AssignFlags::InOutPort));
+
+                    // In an array of instances the connections are sliced
+                    // per instance, as for the other terminals.
+                    if (arrayPath.empty()) {
+                        results.push_back(
+                            &Expression::bindLValue(*conns[i], argCtx, AssignFlags::InOutPort));
+                    }
+                    else {
+                        results.push_back(&Expression::bindLValue(*conns[i], logic_t, argCtx,
+                                                                  /* isInout */ true));
+                    }
                 }
                 else {
                     results.push_back(
                         &Expression::bindArgument(logic_t, dir, {}, *conns[i], context));
+                }
+            }
+
+            // The bidirectional terminals of the resistive switches can only
+            // connect to scalar nets or bit-selects of vector nets.
+            if (primitiveType.name.starts_with("rtran")) {
+                for (size_t i = 0; i < 2 && i < results.size(); i++) {
+                    auto expr = results[i];
+                    if (expr->kind == ExpressionKind::Assignment)
+                        expr = &expr->as<AssignmentExpression>().left();
+
+                    // Non-integral connections (e.g. user-defined nettypes)
+                    // are diagnosed elsewhere.
+                    if (expr->bad() || !expr->type->isIntegral())
+                        continue;
+
+                    if (!expr->type->isScalar() ||
+                        (expr->kind != ExpressionKind::NamedValue &&
+                         expr->kind != ExpressionKind::HierarchicalValue &&
+                         expr->kind != ExpressionKind::ElementSelect)) {
+                        auto& diag = context.addDiag(diag::RTranTerminalNotScalar,
+                                                     expr->sourceRange);
+                        diag << primitiveType.name;
+                    }
                 }
             }
 

@@ -700,6 +700,33 @@ static bool isSameUnboundGenericClass(const Type& left, const Type& right) {
     return false;
 }
 
+// Fixed size unpacked arrays, dynamic arrays, and queues can be assignment
+// compatible with each other, provided the elements are compatible and, if both
+// are fixed size, the ranges are the same width. A dynamically sized source
+// assigned to a fixed size target can only be checked at runtime.
+//
+// [7.6] says faster-varying dimensions must be equivalent, but its own example
+// (A = D[2], assigning int[][] to int[2][100:1]) mixes fixed and dynamic inner
+// dimensions, and other tools accept that, so the same rule applies to each
+// dimension in turn.
+static bool areUnpackedArraysCompatible(const Type& l, const Type& r) {
+    if (l.isEquivalent(r))
+        return true;
+
+    if (!l.isUnpackedArray() || !r.isUnpackedArray() || l.isAssociativeArray() ||
+        r.isAssociativeArray()) {
+        return false;
+    }
+
+    if (l.hasFixedRange() && r.hasFixedRange() &&
+        l.getFixedRange().width() != r.getFixedRange().width()) {
+        return false;
+    }
+
+    return areUnpackedArraysCompatible(l.getArrayElementType()->getCanonicalType(),
+                                       r.getArrayElementType()->getCanonicalType());
+}
+
 bool Type::isAssignmentCompatible(const Type& rhs) const {
     // See [6.22.3] for Assignment Compatible
     const Type* l = &getCanonicalType();
@@ -721,15 +748,7 @@ bool Type::isAssignmentCompatible(const Type& rhs) const {
             return false;
         }
 
-        // Fixed size unpacked arrays, dynamic arrays, and queues can be assignment
-        // compatible with each other, provided element types are equivalent and,
-        // if the target is fixed size, the ranges are the same width. We don't
-        // need to check the fixed size condition here, since the only way it would
-        // matter is if the source (rhs) is dynamically sized, which can't be checked
-        // until runtime.
-        if (l->kind == r->kind && l->kind == SymbolKind::FixedSizeUnpackedArrayType)
-            return false; // !isEquivalent implies unequal widths or non-equivalent elements
-        return l->getArrayElementType()->isEquivalent(*r->getArrayElementType());
+        return areUnpackedArraysCompatible(*l, *r);
     }
 
     if (l->isClass()) {
@@ -1065,6 +1084,9 @@ bool Type::isValidForDPIReturn() const {
             return true;
         case SymbolKind::PredefinedIntegerType:
             return !isFourState();
+        case SymbolKind::EnumType:
+            // The base type determines whether an enum is a small value [H.7.3].
+            return getCanonicalType().as<EnumType>().baseType.isValidForDPIReturn();
         default:
             return false;
     }
@@ -1362,18 +1384,9 @@ const Type& Type::fromSyntax(Compilation& compilation, const DataTypeSyntax& nod
             return compilation.getType(node.kind);
         case SyntaxKind::EnumType:
             return EnumType::fromSyntax(compilation, node.as<EnumTypeSyntax>(), context);
-        case SyntaxKind::StructType: {
-            const auto& structUnion = node.as<StructUnionTypeSyntax>();
-            return structUnion.packed
-                       ? PackedStructType::fromSyntax(compilation, structUnion, context)
-                       : UnpackedStructType::fromSyntax(context, structUnion);
-        }
-        case SyntaxKind::UnionType: {
-            const auto& structUnion = node.as<StructUnionTypeSyntax>();
-            return (structUnion.packed || structUnion.taggedOrSoft.kind == TokenKind::SoftKeyword)
-                       ? PackedUnionType::fromSyntax(compilation, structUnion, context)
-                       : UnpackedUnionType::fromSyntax(context, structUnion);
-        }
+        case SyntaxKind::StructType:
+        case SyntaxKind::UnionType:
+            return compilation.getStructUnionType(node.as<StructUnionTypeSyntax>(), context);
         case SyntaxKind::NamedType:
             return lookupNamedType(compilation, *node.as<NamedTypeSyntax>().name, context,
                                    typedefTarget != nullptr);

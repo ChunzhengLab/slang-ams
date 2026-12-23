@@ -132,8 +132,8 @@ enum class SLANG_EXPORT CompilationFlags {
     /// Allow unnamed generate blocks (e.g. genblk) to be referenced.
     AllowUnnamedGenerate = 1 << 13,
 
-    /// Allow interface instances that are bind/defparam targets to be assigned
-    /// to virtual interfaces.
+    /// Allow interface instances that are bind/defparam targets, or that have
+    /// config rules applied inside them, to be assigned to virtual interfaces.
     AllowVirtualIfaceWithOverride = 1 << 14,
 
     /// Allow assignment pattern expressions to be used in unpacked array concatenations.
@@ -145,8 +145,11 @@ enum class SLANG_EXPORT CompilationFlags {
     /// subsequent ones, but only when the conflicting definition comes from a library file.
     AllowLibModuleRedefinition = 1 << 16,
 
-    /// Don't instantiate unreferenced modules to perform semantic checking on them.
-    IgnoreUninstantiatedModules = 1 << 17,
+    /// Skip semantic checking of code that is never used by the elaborated design:
+    /// modules, interfaces, and programs that are never instantiated, and generic
+    /// classes that are never specialized. Normally slang creates a default instance
+    /// or specialization of these so that errors in them are reported anyway.
+    IgnoreUnusedCode = 1 << 17,
 
     /// Allow the legacy `cross_auto_bin_max` coverage option to be set on covergroups
     /// and crosses. This option was part of SystemVerilog 3.1a but is not in IEEE 1800;
@@ -162,10 +165,11 @@ enum class SLANG_EXPORT CompilationFlags {
     /// Allow top-level modules to be selected even when their parameters have no defaults.
     AllowInvalidTop = 1 << 20,
 
-    /// Elaborate code that would normally be skipped because it is uninstantiated
-    /// (untaken generate branches and uninstantiated module instances) so that
-    /// additional lints, like port and parameter name checks, can run on it.
-    CheckUninstantiated = 1 << 21,
+    /// Fully elaborate code in uninstantiated contexts -- untaken generate blocks and
+    /// the bodies of modules that are only checked because nothing instantiates them --
+    /// which would otherwise only be partially checked, so that additional lints, like
+    /// port and parameter name checks, can run on it.
+    ElaborateUninstantiated = 1 << 21,
 
     /// Allow assignments between unpacked arrays whose element types are
     /// equivalent except for four-statedness, converting each element.
@@ -549,6 +553,15 @@ public:
         std::string_view name, const Scope& scope, SourceRange sourceRange, DiagCode code,
         std::span<syntax::AttributeInstanceSyntax* const> attributes = {}) const;
 
+    /// Gets the definition with the given name as if no configuration applied to the scope,
+    /// or nullptr if there is no such definition. This is for references to definitions
+    /// that aren't instantiations, such as the interface named by a virtual interface type,
+    /// since config rules only choose definitions for instances.
+    /// If no definition is found an appropriate diagnostic will be issued.
+    DefinitionLookupResult getDefinitionIgnoringConfig(std::string_view name, const Scope& scope,
+                                                       SourceRange sourceRange,
+                                                       DiagCode code) const;
+
     /// Gets the definition indicated by the given config rule, or nullptr if it does not exist.
     /// If no definition is found an appropriate diagnostic will be issued.
     DefinitionLookupResult getDefinition(std::string_view name, const Scope& scope,
@@ -807,6 +820,17 @@ public:
     /// or if it matches an already existing instance returns that one instead.
     const InstanceSymbol& getOrAddVirtualIface(const InstanceSymbol& instance);
 
+    /// Notes that a config rule chose the definition or parameters of an instance
+    /// being created in the given scope, so that the instances above it can tell
+    /// that a config rule changed something inside them.
+    void noteNestedConfigRule(const Scope& scope, const ConfigRule& rule);
+
+    /// Notes that an interface instance within a configuration is being assigned to a
+    /// virtual interface. Once the hierarchy beneath the instance has been elaborated
+    /// this gets checked for config rules that changed something inside it.
+    void noteConfiguredVirtualIfaceAssignment(const InstanceBodySymbol& iface, const Scope& scope,
+                                              SourceRange range);
+
     /// Adds a set of diagnostics to the compilation's list of semantic diagnostics.
     void addDiagnostics(const Diagnostics& diagnostics);
 
@@ -843,6 +867,11 @@ public:
     /// Gets the type represented by the given data type syntax node.
     const Type& getType(const syntax::DataTypeSyntax& node, const ASTContext& context,
                         const Type* typedefTarget = nullptr);
+
+    /// Gets the struct or union type represented by the given syntax node.
+    /// All declarators of one declaration share the same type.
+    const Type& getStructUnionType(const syntax::StructUnionTypeSyntax& syntax,
+                                   const ASTContext& context);
 
     /// Gets an array type created from the given element type and dimensions.
     const Type& getType(const Type& elementType,
@@ -984,6 +1013,7 @@ public:
     /// @}
 
 private:
+    friend class FmtHelpers;
     friend class Lookup;
     friend class Scope;
     friend struct DiagnosticVisitor;
@@ -1032,8 +1062,11 @@ private:
     void checkBindTargetParams(const syntax::BindDirectiveSyntax& syntax, const Scope& scope,
                                const ResolvedBind& resolvedBind);
     void checkVirtualIfaceInstance(const InstanceSymbol& instance);
+    void checkConfiguredVirtualIfaceAssignments();
     InstanceSideEffects& getOrAddSideEffects(const Symbol& instanceBody);
     void noteCannotCache(const Scope& scope);
+    DefinitionLookupResult lookupDefinition(std::string_view name, const Scope& scope,
+                                            const ResolvedConfig* resolvedConfig) const;
     std::pair<DefinitionLookupResult, bool> resolveConfigRule(const Scope& scope,
                                                               const ConfigRule& rule) const;
     std::pair<DefinitionLookupResult, bool> resolveConfigRules(
@@ -1089,6 +1122,12 @@ private:
 
     // A cache of vector types, keyed on various properties such as bit width.
     flat_hash_map<uint32_t, const Type*> vectorTypeCache;
+
+    // A cache of struct and union types, keyed on their syntax and the scope
+    // that declares them, so that all declarators of one declaration share the
+    // same type. A null value means the type is being created.
+    flat_hash_map<std::tuple<const syntax::SyntaxNode*, const Scope*>, const Type*>
+        structUnionTypeCache;
 
     // Map from syntax kinds to the built-in types.
     flat_hash_map<syntax::SyntaxKind, const Type*> knownTypes;
@@ -1172,6 +1211,19 @@ private:
     // A map of instances that have been created by virtual interface type declarations.
     flat_hash_map<InstanceCacheKey, const InstanceSymbol*> virtualIfaceCache;
     std::vector<const InstanceSymbol*> virtualIfaceInstances;
+
+    // Interface instances within configurations that were assigned to virtual interfaces,
+    // along with the scope and source range of each assignment.
+    struct ConfiguredVirtualIfaceAssignment {
+        not_null<const InstanceBodySymbol*> iface;
+        not_null<const Scope*> scope;
+        SourceRange range;
+    };
+    std::vector<ConfiguredVirtualIfaceAssignment> configuredVirtualIfaceAssignments;
+
+    // A map from instance bodies to a config rule that chose the definition or
+    // parameters of some instance beneath them. Only bodies with such a rule are present.
+    flat_hash_map<const InstanceBodySymbol*, const ConfigRule*> nestedConfigRules;
 
     // A list of assignments via hierarchical reference.
     std::vector<const HierarchicalReference*> hierarchicalAssignments;

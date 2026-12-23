@@ -237,6 +237,16 @@ TEST_CASE("DPI integer/time return type invalid") {
 module m;
     import "DPI-C" function integer f1();
     import "DPI-C" function time f2();
+
+    // Enums are small values if their base type is [H.7.3].
+    typedef enum {A, B} e_int;
+    typedef enum bit {C, D} e_bit;
+    typedef enum integer {E, F} e_integer;
+    typedef enum bit [7:0] {G, H} e_byte;
+    import "DPI-C" function e_int f3();
+    import "DPI-C" function e_bit f4();
+    import "DPI-C" function e_integer f5();
+    import "DPI-C" function e_byte f6();
 endmodule
 )");
 
@@ -244,9 +254,11 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 2);
+    REQUIRE(diags.size() == 4);
     CHECK(diags[0].code == diag::InvalidDPIReturnType);
     CHECK(diags[1].code == diag::InvalidDPIReturnType);
+    CHECK(diags[2].code == diag::InvalidDPIReturnType);
+    CHECK(diags[3].code == diag::InvalidDPIReturnType);
 }
 
 TEST_CASE("DPI import with unnamed formal arguments missing values") {
@@ -822,6 +834,55 @@ endmodule
     CHECK(diags[1].code == diag::MissingExportImpl);
     CHECK(diags[2].code == diag::ExternIfaceArrayMethod);
     CHECK(diags[3].code == diag::ExternIfaceArrayMethod);
+}
+
+TEST_CASE("Missing modport export impl with modport given by connection") {
+    auto tree = SyntaxTree::fromText(R"(
+interface I;
+    extern forkjoin task Read(input int x);
+    extern forkjoin task Write(input int x);
+    modport t(export Read);
+    modport w(export Write);
+endinterface
+
+module m1(interface a);
+endmodule
+
+module m2(I a);
+endmodule
+
+module m3(interface a);
+    task a.Read(input int x);
+    endtask
+endmodule
+
+module m4(interface a);
+endmodule
+
+module m5(I.w a);
+    task a.Write(input int x);
+    endtask
+endmodule
+
+module top;
+    I i1();
+    I i2();
+    m1 u1(i1.t);
+    m2 u2(i1.t);
+    m3 u3(i1.t);
+    m4 u4(i2.w);
+    m5 u5(i2.w);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::MissingExportImpl);
+    CHECK(diags[1].code == diag::MissingExportImpl);
+    CHECK(diags[2].code == diag::MissingExportImpl);
 }
 
 TEST_CASE("Function non-ansi port defaults are illegal") {

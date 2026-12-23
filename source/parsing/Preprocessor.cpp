@@ -67,7 +67,7 @@ Preprocessor::Preprocessor(SourceManager& sourceManager, BumpAllocator& alloc,
         { "digest_public_key", &Preprocessor::handleProtectKey },
         { "digest_decrypt_key", &Preprocessor::handleProtectKey },
         { "digest_method", &Preprocessor::handleProtectSingleArgIgnore },
-        { "digest_block", &Preprocessor::handleProtectBlock },
+        { "digest_block", &Preprocessor::handleProtectDigestBlock },
         { "key_keyowner", &Preprocessor::handleProtectSingleArgIgnore },
         { "key_method", &Preprocessor::handleProtectSingleArgIgnore },
         { "key_keyname", &Preprocessor::handleProtectSingleArgIgnore },
@@ -728,21 +728,26 @@ Trivia Preprocessor::handleIncludeDirective(Token directive) {
         fileName = expect(TokenKind::IncludeFileName);
     }
 
-    // path should be at least three chars: "a" or <a>
+    // path should be at least three chars: "a" or <a>, or two if the
+    // closing quote is missing (the lexer has already diagnosed that).
     std::string_view path = fileName.valueText();
+    const bool hasClosingDelim = path.length() >= 2 && path.back() == (path[0] == '<' ? '>' : '"');
     auto syntax = alloc.emplace<IncludeDirectiveSyntax>(directive, fileName);
-    if (path.length() < 3) {
+    if (path.length() < (hasClosingDelim ? 3u : 2u)) {
         if (!fileName.isMissing())
             addDiag(diag::ExpectedIncludeFileName, fileName.range());
     }
     else {
         // remove delimiters
         bool isSystem = path[0] == '<';
-        path = path.substr(1, path.length() - 2);
+        path = path.substr(1, path.length() - (hasClosingDelim ? 2 : 1));
 
         SourceBuffer sourceBuffer;
         if (includeDepth >= options.maxIncludeDepth) {
             addDiag(diag::ExceededMaxIncludeDepth, fileName.range());
+        }
+        else if (!isValidPathString(path)) {
+            addDiag(diag::InvalidFileNameEncoding, fileName.range());
         }
         else {
             auto buffer = sourceManager.readHeader(path, directive.location(), getCurrentLibrary(),
@@ -1231,6 +1236,9 @@ Trivia Preprocessor::handleLineDirective(Token directive) {
             // We don't actually use the level for anything, but the spec allows
             // only the values 0,1,2
             addDiag(diag::InvalidLineDirectiveLevel, level.range());
+        }
+        else if (!isValidPathString(fileName.valueText())) {
+            addDiag(diag::InvalidFileNameEncoding, fileName.range());
         }
         else if (lineNum) {
             // We should only notify the source manager about the line directive if it

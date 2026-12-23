@@ -48,5 +48,16 @@ inline constexpr DiagCode StructFieldsInSameProcess(DiagSubsystem::Tidy, 33);
 inline constexpr DiagCode ConcurrentAssertHasFailAction(DiagSubsystem::Tidy, 34);
 inline constexpr DiagCode ConditionalOperatorPrecedence(DiagSubsystem::Tidy, 35);
 inline constexpr DiagCode UserClassDerivesFromUVMBase(DiagSubsystem::Tidy, 36);
+inline constexpr DiagCode ArraySumOverflow(DiagSubsystem::Tidy, 37);
+inline constexpr DiagCode RandDynamicArrayHasSizeConstraint(DiagSubsystem::Tidy, 38);
+inline constexpr DiagCode NoRandomSystemFunctionInConstraint(DiagSubsystem::Tidy, 39);
+inline constexpr DiagCode DistItemsOverlap(DiagSubsystem::Tidy, 40);
+inline constexpr DiagCode NoVoidCastOfRandomize(DiagSubsystem::Tidy, 41);
+inline constexpr DiagCode NoFourStateDpiArgs(DiagSubsystem::Tidy, 42);
+inline constexpr DiagCode NoFourStateDpiReturn(DiagSubsystem::Tidy, 43);
+inline constexpr DiagCode RoseFellOnMultiBitExpression(DiagSubsystem::Tidy, 44);
+inline constexpr DiagCode DpiCallInClockedBlock(DiagSubsystem::Tidy, 45);
+inline constexpr DiagCode CovergroupNotConstructed(DiagSubsystem::Tidy, 46);
+inline constexpr DiagCode DpiFourStateToTwoStateArg(DiagSubsystem::Tidy, 47);
 
 } // namespace slang::diag

@@ -122,8 +122,10 @@ warning unknown-protect-option UnknownProtectOption "unknown protect {} option '
 warning invalid-pragma-number InvalidPragmaNumber "expected a 32-bit integer value for pragma option"
 warning invalid-pragma-viewport InvalidPragmaViewport "pragma protect viewport requires options to be specified in the form (object = <string>, access = <string>)"
 warning protected-envelope ProtectedEnvelope "protected envelopes cannot be decrypted and will be skipped entirely"
+error InvalidFileNameEncoding "file name is not valid UTF-8"
 
 subsystem Parser
+error ExpectedFilePath "expected a file path"
 error ExpectedIdentifier "expected identifier"
 error ExpectedStringLiteral "expected string literal"
 error ExpectedIntegerLiteral "expected integer literal"
@@ -236,6 +238,8 @@ error PullStrengthHighZ "pullup and pulldown strengths cannot be 'highz0' or 'hi
 error InvalidPullStrength "invalid strength for '{}' gate"
 error DriveStrengthNotAllowed "drive strengths are not allowed on '{}' gates"
 error DelaysNotAllowed "delays are not allowed on '{}' gates"
+error StrengthAfterDelay "strength must be specified before the delay"
+error TooManyDelayValues "at most three delay values can be specified"
 error Delay3NotAllowed "'{}' gates can have a maximum of two delay values"
 error Delay3UdpNotAllowed "instances of user-defined primitives can have a maximum of two delay values"
 error RandOnPackedMember "packed members cannot have random modifiers"
@@ -258,6 +262,7 @@ error RandJoinProdItem "rand join list can only contain simple references to oth
 error RandJoinNotEnough "rand join list must contain at least two productions"
 error InvalidDistExpression "cannot use a 'dist' expression in this context"
 error InvalidForInitializer "for loop initializer must be an assignment expression"
+error MixedForInitializer "for loop initializers must either all declare variables or all assign existing ones"
 error CoverCrossItems "cover cross declaration requires at least two coverage items"
 error CoverCrossSelectNotAllowed "element selects are not allowed in implicit coverpoints; extract expression to a named coverpoint"
 error InvalidCoverageOption "invalid coverage option assignment"
@@ -268,10 +273,11 @@ error CoverageBinTransSize "transition coverage bins cannot have an explicit siz
 error InterconnectTypeSyntax "interconnect nets cannot have an explicit type"
 error InterconnectDelaySyntax "interconnect net delays can only be a single value"
 error InterconnectInitializer "interconnect nets cannot have initializers"
+error InterconnectStrength "interconnect nets cannot have a drive or charge strength"
+error InterconnectExpansionHint "interconnect nets cannot be declared '{}'"
 error InvalidEdgeDescriptor "invalid edge descriptor (expected 01, 10, or x/z transitions)"
 error MultipleParallelTerminals "cannot specify multiple terminals for parallel path connection"
 error WrongSpecifyDelayCount "expected one, two, three, six, or twelve delay values assigned to module path"
-error IfNoneEdgeSensitive "ifnone specify path cannot be an edge-sensitive path"
 error PulseControlSpecifyParent "pulse control specparams can only be declared in specify blocks"
 error PulseControlPATHPULSE "pulse control specparam names must start with 'PATHPULSE$'"
 error TooManyEdgeDescriptors "cannot have more than six pairs of edge transitions in list"
@@ -340,6 +346,8 @@ warning misplaced-trailing-separator MisplacedTrailingSeparator "misplaced trail
 warning qualifiers-on-out-of-block QualifiersOnOutOfBlock "qualifiers are not allowed on out-of-block method definitions"
 warning initializer-required InitializerRequired "initializer expression required"
 warning package-import-in-class PackageImportInClass "package import not allowed in class declaration"
+warning ifnone-edge-sensitive IfNoneEdgeSensitive "ifnone specify path cannot be an edge-sensitive path"
+warning edge-path-no-data-source EdgePathNoDataSource "edge-sensitive specify path requires a data source expression"
 note NoteToMatchThis "to match this '{}'"
 note NoteLastBlockStarted "last complete block started here"
 note NoteLastBlockEnded "and ended here"
@@ -355,7 +363,7 @@ error DuplicateParamAssignment "duplicate assignment for parameter '{}'"
 error ParamHasNoValue "instance of '{}' does not provide a value for parameter '{}' and it does not have a default value"
 error TooManyParamAssignments "too many parameter assignments given for '{}' ({} given, expected {})"
 error AssignedToLocalPortParam "can't assign a value to a localparam"
-error AssignedToLocalBodyParam "can't assign a value to a localparam (parameters in the body of a module are implicitly local when you have a parameter port list)"
+error AssignedToLocalBodyParam "can't assign a value to a localparam (parameters in the body are implicitly local when there is a parameter port list)"
 error BadTypeParamExpr "invalid initializer for type parameter '{}'"
 error PortTypeNotInterfaceOrData "port type '{}' is neither an interface nor a data type"
 error VarWithInterfacePort "'var' keyword may not be used with an interface port"
@@ -417,6 +425,7 @@ error BaseConstructorDuplicate "cannot provide both 'super.new' as well as class
 error BaseConstructorNotCalled "class '{}' must provide arguments for constructing base class '{}' via 'super.new' or the 'extends' clause"
 warning const-no-initializer ConstVarNoInitializer "constant variable must have an initializer"
 error StaticConstNoInitializer "static constant class properties must have initializers"
+warning iface-method-default-not-const IfaceMethodDefaultNotConst "default value for argument '{}' of an interface class method must be a constant expression"
 error PureInAbstract "pure virtual methods can only be declared in virtual classes"
 error PureConstraintInAbstract "pure constraints can only be declared in virtual classes"
 error BodyForPure "pure virtual methods cannot have a function body defined"
@@ -522,11 +531,14 @@ error InvalidSpecifyPath "specify path must be a simple reference to a module po
 error SpecifyPathMultiDim "specify path references can only have a single select dimension"
 error InvalidSpecifyType "specify path terminal '{}' has non-integral type {}"
 error InvalidSpecifySource "specify path source '{}' must be an 'input' or 'inout' net or modport port"
+error SpecifyTerminalRef "'{}' has ref access and cannot be used as a terminal in a specify block"
 error InvalidSpecifyDest "specify path destination '{}' must be an 'output' or 'inout' net, variable, or modport port"
 error ParallelPathWidth "parallel specify path source type {} has different width than destination type {}"
 error UnknownSystemTimingCheck "unknown system timing check '{}'"
 error TimingCheckEventNotAllowed "timing check event expression not allowed for this argument"
 error InvalidTimingCheckNotifierArg "invalid timing check argument; expecting a notifier variable name"
+error NotifierType "timing check notifier '{}' must be an integral variable, not {}"
+error NotifierNotLocal "timing check notifier '{}' must be declared in the module containing the timing check"
 error InvalidTimingCheckDelayedArg "invalid timing check argument; expecting a delayed signal name, not a concatenation"
 error TimingCheckEventEdgeRequired "'{}' event argument requires an edge trigger"
 error NoChangeEdgeRequired "trigger for first argument to '$nochange' must be posedge or negedge only"
@@ -537,7 +549,6 @@ error BindTargetPrimitive "cannot bind a primitive"
 error BindUnderBind "cannot bind an instance underneath the scope of another bind instance"
 error DuplicateBind "bind directive targeting the same scope instantiated more than once"
 error UdpWrongInputCount "incorrect number of input fields in table row; have {} but expect {}"
-error UdpDupDiffOutput "primitive table row duplicates a set of inputs with a different specified output value"
 error UdpAllX "primitive table row has all 'x' inputs so its output must also be 'x'"
 error UdpEdgeInComb "edge transition can only be used in a sequential primitive -- are you missing a 'reg' specifier on the output port?"
 error UdpCombState "combinational primitive row should not have a current state field"
@@ -584,6 +595,7 @@ error RealCoverpointTransBins "coverpoints of real expressions cannot specify tr
 error RealCoverpointWildcardBins "coverpoints of real expressions cannot be marked 'wildcard'"
 error RealCoverpointImplicit "cannot declare implicit coverpoint for real value '{}'"
 error BiDiSwitchNetTypes "bidirectional switch cannot connect nets of two different user-defined net types or a user-defined net type and a built-in net type ('{}' and '{}')"
+error RTranTerminalNotScalar "bidirectional terminals of '{}' must be scalar nets or bit-selects of vector nets"
 error FatalTask "$fatal encountered{}"
 error ErrorTask "$error encountered{}"
 error StaticAssert "static assertion failed{}"
@@ -614,7 +626,7 @@ warning dup-attr DuplicateAttribute "duplicate attribute definition '{}'; taking
 warning empty-member EmptyMember "extra ';' has no effect"
 warning ineffective-sign SignednessNoEffect "'{}' on I/O declaration has no effect on type {}"
 warning constraint-missing NoConstraintBody "no body for implicit constraint block '{}'"
-warning dpi-spec DPISpecDisallowed "'DPI' specified subroutines are not supported and will be treated as 'DPI-C'. Note that this may require changes to the application's C code."
+warning dpi-spec DPISpecDisallowed "'DPI' specified subroutines are deprecated and will be treated as 'DPI-C'; use 'DPI-C' instead. Note that this may require changes to the application's C code."
 warning udp-port-empty EmptyUdpPort "primitive port connection is empty"
 warning dup-timing-path DupTimingPath "duplicate timing path"
 warning invalid-pulsestyle InvalidPulseStyle "invalid use of {} for '{}' since it has previously appeared in a path declaration"
@@ -632,6 +644,10 @@ warning ref-arg-automatic RefArgAutomaticFunc "'ref' arguments can only be used 
 warning prefer-localparam PreferLocalparam "prefer 'localparam' because parameter cannot be overridden in this context"
 warning const-reassign ConstVarReassign "instance constant '{}' is assigned more than once in the constructor"
 warning automatic-class-property AutomaticClassProperty "class properties cannot be declared 'automatic'"
+warning timescale-repeat-adds TimeScaleRepeatAdds "repeated time scale declaration must match a previous declaration and cannot add a time {}"
+warning udp-row-conflict UdpDupDiffOutput "primitive table row duplicates a set of inputs with a different specified output value"
+warning udp-init-val-form PrimitiveInitValForm "initial value for a primitive output must be written as 1'b0, 1'b1, 1'bx, 1, or 0"
+warning notifier-width NotifierWidth "timing check notifier '{}' of type {} is wider than one bit"
 
 subsystem Expressions
 error BadUnaryExpression "invalid operand type {} to unary expression"
@@ -684,6 +700,7 @@ error AssignmentPatternMissingElements "assignment pattern does not cover all el
 error AssignmentPatternMissingDynamicElements "assignment pattern does not cover all elements in an array of length {} of type {}"
 error AssignmentPatternDynamicType "assignment patterns for dynamic arrays, associative arrays, and queues cannot have type keys"
 error AssignmentPatternAssociativeType "assignment pattern for associative array must specify key:value pairs"
+warning nonstandard-empty-assoc-pattern EmptyAssociativePattern "empty assignment patterns are not allowed for associative arrays"
 error EmptyArgNotAllowed "empty argument not allowed"
 error NamedArgNotAllowed "named argument not allowed"
 error DuplicateArgAssignment "duplicate assignment for argument '{}'"
@@ -705,6 +722,8 @@ error PortConnArrayMismatch "cannot connect {} to each port of type {} in '{}'"
 error AutoFromStaticInit "cannot refer to automatic variable '{}' from static initializer"
 error NonblockingAssignmentToAuto "nonblocking assignment to automatic variable '{}' is not allowed"
 error AutoVarModifiedInActionBlock "automatic variable '{}' cannot be modified in the action block of a concurrent assertion"
+error EmptyModportPortRef "modport port '{}' has an empty port expression and cannot be referenced"
+error AutoInAssertionClock "cannot refer to automatic variable '{}' in the clocking event of an assertion or sampled value function"
 error AutoFromNonProcedural "cannot refer to automatic variable '{}' from non-procedural context"
 error AutoFromNonBlockingTiming "cannot refer to automatic variable '{}' from intra-assignment event control of nonblocking assignment"
 error CantModifyConst "constant '{}' is not modifiable"
@@ -722,12 +741,14 @@ error BadStreamSlice "streaming operator slice size cannot be a dynamically size
 error BadStreamExprType "stream expression type {} is not a bit-stream type"
 error BadStreamTargetType "target type {} of streaming concatenation is not a bit-stream type"
 error BadStreamSourceType "source type {} of streaming concatenation is not a bit-stream type"
+error NestedStreamingLValue "streaming concatenation cannot be nested inside another assignment target"
 error BadStreamContext "streaming operator can only be used in an assignment or bit-stream cast argument"
 error BadStreamSize "streaming operator target size {} does not fit source size {}"
 error BadStreamCast "streaming concatenation cannot be converted to type {}"
 warning nonstandard-stream-size-cast NonstandardStreamSizeCast "size cast of a streaming concatenation is non-standard"
 error BadStreamWithType "stream expression type before 'with' must be a one-dimensional unpacked array"
 error BadStreamWithOrder "'with' expression cannot appear after unconstrained dynamically sized stream expression"
+error NewProcessClass "objects of type 'process' cannot be created with new; they are created internally when processes are spawned"
 error NewVirtualClass "cannot create instance of virtual class '{}'"
 error NewInterfaceClass "cannot create instance of interface class '{}'"
 error AssignToCHandle "cannot assign to a chandle outside of a procedural context"
@@ -747,7 +768,6 @@ error DynamicFromChecker "cannot refer to an element or member of a dynamic type
 error CheckerForkJoinRef "checkers cannot refer to members of fork-join blocks from their enclosing scopes"
 error CheckerAutoVarRef "cannot refer to automatic variable '{}' from procedural code in a checker"
 error CheckerConstCast "checker arguments containing a const cast can only be used in assertions within the checker body"
-error CheckerCovergroupProc "checker procedures cannot reference covergroups"
 error SpecparamInConstant "specparams cannot be used in general constant expressions"
 error TaskFromFunction "cannot invoke a task from within a function"
 error TaskFromFinal "cannot invoke a task from within a final block"
@@ -773,6 +793,7 @@ error EventExprAssertionArg "argument of type 'event' can only be used in places
 error AssertionDelayFormalType "a typed formal argument used in a cycle delay or sequence repetition must be of type 'shortint', 'int', or 'longint', not {}"
 error AssertionOutputLocalVar "an argument bound to an 'inout' or 'output' local variable formal argument must itself be a reference to a local variable"
 error LocalVarOutputEmptyMatch "sequence '{}' cannot have an 'inout' or 'output' local variable formal argument because it admits an empty match"
+error CheckerInputModified "input checker formal argument '{}' cannot be modified"
 error AssertionPortTypedLValue "typed formal argument '{}' cannot be modified because it is not marked 'local'"
 error RecursivePropTimeAdvance "recursive property instance must occur after a positive advance in time to avoid infinite recursion"
 error RecursivePropNegation "recursive property instance cannot have the operators 'not', 's_nexttime', 's_eventually', 's_always', 's_until', or 's_until_with' applied to it"
@@ -781,8 +802,10 @@ error LetHierarchical "hierarchical references to let declarations are not allow
 error TaggedUnionTarget "tagged union expression can only be used in an assignment to a tagged union type"
 error TaggedUnionMissingInit "missing initializer expression for non-void tagged union member '{}'"
 error CoverOptionImmutable "the '{}' option cannot be modified outside of the covergroup definition"
+error CoverOptionStructImmutable "the '{}' struct cannot be assigned as a whole outside of the covergroup definition"
 error ValueRangeUnbounded "value range cannot be unbounded on both sides"
 error CoverageSampleFormal "sample formal argument '{}' can only be referenced in a coverpoint, cross, or conditional guard expression"
+error DuplicateCrossTarget "coverpoint '{}' appears more than once in this cross"
 error InvalidBinsTarget "binsof target '{}' is not a coverpoint or coverpoint bin"
 error BinsTargetNotInCross "binsof target coverpoint '{}' is not one of the items of the enclosing cross"
 error InvalidBinsMatches "'matches' expression is invalid here"
@@ -808,8 +831,9 @@ error InvalidSuperNewDefault "cannot use 'default' in super.new since the contai
 error InvalidExtendsDefault "constructor must use 'default' in its argument list since 'extends' specifies 'default' for its argument list"
 error NonblockingDynamicAssign "nonblocking assignments to elements of dynamically sized arrays are not allowed"
 error VoidAssignment "expression of type 'void' cannot be used in assignments"
+error VoidCallValue "'{}' does not return a value and cannot be used in an expression"
 error VirtualIfaceDefparam "interface instance cannot be assigned to a virtual interface because it is the target of a defparam or bind directive"
-error VirtualIfaceConfigRule "interface instance cannot be assigned to a virtual interface because it is the target of config rule"
+error VirtualIfaceConfigRule "interface instance cannot be assigned to a virtual interface because a config rule changes an instance inside it"
 error MultipleDefaultDistWeight "'default' cannot be used more than once in dist item list"
 error DistRealRangeWeight "'dist' for a range of real values must include an explicit weight and must use the ':/' operator"
 warning cannot-index-scalar CannotIndexScalar "scalar type cannot be indexed"
@@ -903,7 +927,7 @@ error RandCInSolveBefore "'randc' variables cannot be used in 'solve before' con
 error RandCInSoft "'randc' variables cannot be used in 'soft' constraints"
 error RandNeededInDist "'dist' expression must reference at least one 'rand' variable"
 error BadUniquenessType "{} is not a valid type for a uniqueness constraint"
-error InvalidUniquenessExpr "uniqueness constraints can only contain references to random variables"
+error InvalidUniquenessExpr "uniqueness constraints can only contain references to variables"
 error InequivalentUniquenessTypes "type of '{}' is {} which is not equivalent to the type of other variables in the constraint (previously saw {})"
 error TaskInConstraint "cannot invoke tasks in constraints"
 error OutRefFuncConstraint "cannot call a function with ref or output arguments in constraints"
@@ -1014,11 +1038,12 @@ error InvalidArrayElemType "cannot declare an array with elements of type {}"
 error InvalidCoverageExpr "{} is not a valid type for a coverage expression"
 error TypeRefHierarchical "'type' expression cannot contain hierarchical references"
 error ClassInheritanceCycle "circular dependency in inheritance chain for class '{}'"
-error NTResolveSingleArg "resolution function for nettype '{}' should have a single input argument of type {}"
+error NTResolveSingleArg "resolution function for nettype '{}' should have a single input argument that is a dynamic array of {}"
 error NTResolveReturn "resolution function for nettype '{}' should have a return type of {}"
 error NTResolveTask "resolution function for nettype '{}' cannot be a task"
 error NTResolveClass "resolution function for nettype '{}' cannot be a non-static class method"
 error NTResolveUserDef "resolution function for nettype '{}' must be a normal user-defined function"
+error NetTypeAliasWithFunction "a nettype alias cannot specify a resolution function"
 error MultiplePackedOpenArrays "cannot declare more than one packed dimension when using an open array"
 error RecursiveClassSpecialization "potentially infinitely recursive specialization of class '{}'"
 error RecursiveVirtualInterface "potentially infinitely recursive virtual instance of interface '{}'"
@@ -1076,6 +1101,7 @@ error NonStaticClassMethodNotDerived "call to non-static member function '{}' wi
 error NoDefaultSpecialization "generic class '{}' does not have a default specialization because some parameters have no default value"
 warning generic-class-scope GenericClassScopeResolution "cannot refer to generic class with '::' without providing parameter assignments"
 error InvalidThisHandle "invalid use of 'this' outside of a non-static method"
+error InvalidSuperHandle "invalid use of 'super' outside of a non-static method"
 error LocalMemberAccess "'{}' is a local member of '{}'"
 error ProtectedMemberAccess "'{}' is a protected member of '{}'"
 error InvalidConstructorAccess "cannot create instance of class '{}' because its constructor is declared '{}'"
@@ -1094,6 +1120,7 @@ error InstanceArrayOrderMismatch "order of selection [{}:{}] must match declared
 error IfaceImportExportTarget "could not find target for {} of '{}'"
 error UnexpectedNameToken "unexpected use of '{}' keyword"
 error IllegalReferenceToProgramItem "cannot reference program item from outside of a program"
+error AnonProgramHierarchicalRef "anonymous programs cannot contain hierarchical references to other program scopes"
 error HierarchicalFromPackage "cannot use hierarchical reference from within a package"
 error CompilationUnitFromPackage "cannot reference compilation unit item from within a package"
 error InvalidHierarchicalIfacePortConn "cannot connect interface port hierarchically through a generate block or instance array"
@@ -1116,6 +1143,8 @@ warning format-type FormatMismatchedType "value of type {} is invalid for '%{}' 
 warning format-no-arg FormatNoArgument "no argument provided for '%{}' format specifier"
 warning format-empty-arg FormatEmptyArg "empty argument not allowed -- expecting value for '%{}' format specifier"
 warning format-too-many-args FormatTooManyArgs "too many arguments provided for format string"
+error PlusArgsInvalidFormat "'%{}' is not a valid format specifier for $value$plusargs"
+warning plusargs-format PlusArgsFormatCount "$value$plusargs format string should contain exactly one format specifier"
 error InvalidStringArg "value of type {} is not a valid string argument"
 error ArrayMethodIntegral "array method '{}' can only be called on unpacked arrays of integral values"
 error ArrayMethodComparable "array method '{}' can only be called on unpacked arrays of comparable values"
@@ -1147,11 +1176,12 @@ error SampledValueMatched "'matched' method cannot be used in sampled value syst
 error GlobalSampledValueAssertionExpr "global clocking future sampled value functions may be invoked only in sequence and property expressions"
 error SequenceMethodLocalVar "local variables can only be passed to sequences on which '{}' is called if they are the entire argument and not a sub-expression"
 error SequenceMatchedOutsideAssertion "'matched' method can only be called from a sequence expression"
-error PlaRangeInAscendingOrder "must specify dimensions in ascending order for PLA input type {}"
+error PlaRangeInAscendingOrder "PLA {} must be declared with ascending ranges, but has type {}"
 error SysFuncHierarchicalNotAllowed "hierarchical references are not allowed in calls to '{}'"
 error TypeIsNotAClass "{} is not a class type"
 error ExpectedNetRef "expected a reference to a net"
 error ExpectedScalarNetRef "expected a scalar net or a bit-select of a vector net"
+error ExpectedMemoryElement "expected an element of a memory"
 warning nonstandard-randomize NonstandardScopeRandomize "element select or member access in std::randomize argument is non-standard"
 warning format-real FormatRealInt "real value provided for integer format specifier '%{}'"
 warning finish-num BadFinishNum "finish argument must have value of 0, 1, or 2"
@@ -1169,6 +1199,7 @@ note NoteSkippingFrames "(skipping {} calls in backtrace; use --constexpr-backtr
 error ConstEvalNonConstVariable "reference to non-constant variable '{}' is not allowed in a constant expression"
 error ConstEvalBitstreamCastSize "bit-stream casting argument size {} cannot fit casting type {} in a constant expression"
 error ConstEvalReplicationCountInvalid "string replication count {} is invalid in a constant expression"
+error ConstEvalConfigParamFunction "parameter overrides in a configuration cannot call user-defined function '{}'"
 error ConstEvalHierarchicalName "reference to '{}' by hierarchical name is not allowed in a constant expression"
 error ConstEvalFunctionIdentifiersMustBeLocal "all identifiers that are not parameters or enums must be declared locally to a constant function"
 error ConstEvalIdUsedInCEBeforeDecl "identifier '{}' is declared after the invocation of the current constant function"
@@ -1233,6 +1264,7 @@ error MultipleDefaultDisable "scope already has a default disable declaration"
 error MissingExternImpl "no implementation found for extern {} {}.{}"
 error MissingExportImpl "no implementation for modport export '{}' provided by '{}'"
 error InvalidBindTarget "'{}' is not a valid bind target; only modules and interfaces are allowed"
+error BindIntoInterface "cannot bind a program into interface '{}'; only interfaces and checkers are allowed"
 error WrongBindTargetDef "bind target '{}' is not an instance of '{}'"
 warning bind-type-not-found BindTypeParamNotFound "bind type parameter '{}' resolves to {} which cannot be found in source scope"
 error BindTypeParamMismatch "bind type parameter '{}' resolves to {} in source scope but {} in target scope"
@@ -1242,11 +1274,11 @@ error ExternDeclMismatchImpl "extern {} '{}' does not match implementation"
 error ExternDeclMismatchPrev "extern {} '{}' does not match previous extern definition"
 error UnknownLibrary "unknown library '{}'"
 error NestedConfigMultipleTops "non-top config '{}' has more than one top cell specified"
-error ConfigParamsIgnored "parameter overrides provided by config rule are ignored because the target instance is using a different nested config '{}'"
+error ConfigParamsIgnored "parameter overrides provided by config rule are ignored because nested config '{}' has its own overrides for its top cell"
 error MultipleTopDupName "more than one top module specified with the name '{}'"
 error NetAliasSelf "cannot alias a net to itself"
 error MultipleNetAlias "cannot specify an alias between the same bits of the same nets more than once"
-error VirtualIfaceHierRef "interface containing hierarchical reference to object outside its body cannot be used in a virtual interface"
+warning virtual-iface-hier-ref VirtualIfaceHierRef "interface containing hierarchical reference to object outside its body cannot be used in a virtual interface"
 error VirtualIfaceIfacePort "interface with ports that reference other interfaces cannot be used in a virtual interface"
 note NoteAliasedTo "which is aliased to"
 note NoteAliasDeclaration "previous alias declaration here"
@@ -1341,7 +1373,7 @@ warning case-too-complex CaseComplex "'{}' statement is too complex to analyze; 
 warning case-incomplete CaseIncomplete "'{}' statement does not handle all possible inputs (for example, {})"
 warning case-none CaseNone "'{}' does not match any item in '{}' statement and no default item is provided"
 warning port-coercion InputPortCoercion "input net port '{}' coerced to 'inout'"
-warning port-coercion OutputPortCoercion "output net port '{}' coerced to 'inout'"
+warning port-coercion OutputPortCoercion "output port connected to net '{}' coerced to 'inout' because the net has other drivers"
 warning net-inconsistent NetInconsistent "net type '{}' of connection is inconsistent with net type '{}' of port"
 warning net-inconsistent NetRangeInconsistent "net type '{}' of connection bits [{}:{}] is inconsistent with net type '{}' of corresponding port range"
 warning multi-write MultiWriteExpr "'{}' is modified more than once in the same expression; the order of evaluation is undefined"
@@ -1527,6 +1559,8 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   negative-timing-limit bad-procedural-force duplicate-defparam implicit-port-type-mismatch
                   split-distweight-op dpi-pure-task multibit-edge unknown-sys-name unknown-library
                   dup-config-rule unused-config-cell unused-config-instance specify-condition-expr
+                  ifnone-edge-sensitive edge-path-no-data-source timescale-repeat-adds
+                  udp-row-conflict udp-init-val-form notifier-width
                   seq-no-match case-too-complex dynamic-non-procedural
                   nonstandard-string-concat nested-comment multi-write read-write mixed-var-assigns
                   multiple-cont-assigns multiple-always-assigns misplaced-trailing-separator
@@ -1547,7 +1581,8 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   const-no-initializer generic-class-scope nonstandard-pattern-context
                   randomize-override-visibility bind-type-not-found format-type
                   format-unspecified-type format-no-arg nonrand-struct-member nonstandard-config-select
-                  nonstandard-null-edge nonstandard-stream-size-cast
+                  nonstandard-null-edge nonstandard-stream-size-cast plusargs-format virtual-iface-hier-ref
+                  iface-method-default-not-const nonstandard-empty-assoc-pattern
                   undef-vams-macro
                   vams-port-direction vams-port-range vams-paramset-reassignment
                   vams-continuous-assign vams-paramset-declaration vams-floating-node
@@ -1618,14 +1653,17 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          nonstandard-pattern-context randomize-override-visibility
                          bind-type-not-found format-type format-unspecified-type format-no-arg
                          nonrand-struct-member nonstandard-config-select nonstandard-null-edge
-                         nonstandard-stream-size-cast }
+                         nonstandard-stream-size-cast ifnone-edge-sensitive
+                         edge-path-no-data-source timescale-repeat-adds udp-row-conflict
+                         udp-init-val-form virtual-iface-hier-ref iface-method-default-not-const
+                         nonstandard-empty-assoc-pattern }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
                      multiple-always-assigns misplaced-trailing-separator initializer-required
                      string-int-concat nonstandard-instance-array-query missing-global-clocking
                      nonprocedural-assign nonstandard-pattern-context nonrand-struct-member
-                     nonstandard-null-edge }
+                     nonstandard-null-edge timescale-repeat-adds iface-method-default-not-const }
 
 compat Vcs ignored = { explicit-static implicit-conv finish-num nonstandard-sys-func nonstandard-foreach
                        foreach-call-expr nonstandard-dist nested-comment automatic-class-property }

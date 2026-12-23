@@ -519,6 +519,37 @@ TEST_CASE("DiagnosticEngine stuff") {
     CHECK(client->count == 10); // includes 2 warnings and 1 fatal
 }
 
+TEST_CASE("Warnings suppressed by path do not reach the error limit") {
+    class TestClient : public DiagnosticClient {
+    public:
+        std::vector<DiagCode> codes;
+
+        void report(const ReportedDiagnostic& diag) final {
+            codes.push_back(diag.originalDiagnostic.code);
+        }
+    };
+
+    SourceManager sourceManager;
+    auto shown = sourceManager.assignText("shown.sv", "x");
+    auto suppressed = sourceManager.assignText("suppressed-by-path.sv", "x");
+
+    DiagnosticEngine engine(sourceManager);
+    CHECK(!engine.addIgnorePaths(".../suppressed-by-path.sv"));
+    engine.setWarningsAsErrors(true);
+    engine.setErrorLimit(1);
+
+    auto client = std::make_shared<TestClient>();
+    engine.addClient(client);
+
+    engine.issue(Diagnostic(diag::ExpectedClosingQuote, SourceLocation(shown.id, 0)));
+    engine.issue(Diagnostic(diag::EmptyMember, SourceLocation(suppressed.id, 0)));
+    CHECK(client->codes == std::vector<DiagCode>{diag::ExpectedClosingQuote});
+    CHECK(engine.getNumErrors() == 1);
+
+    engine.issue(Diagnostic(diag::EmptyMember, SourceLocation(shown.id, 0)));
+    CHECK(client->codes == std::vector<DiagCode>{diag::ExpectedClosingQuote, diag::TooManyErrors});
+}
+
 TEST_CASE("DiagnosticClient receives notes with their parent") {
     class TestClient : public DiagnosticClient {
     public:
@@ -597,10 +628,7 @@ TEST_CASE("DiagnosticEngine::setWarningOptions") {
 }
 
 TEST_CASE("DiagnosticEngine::setWarningOptions disables default group") {
-    // Regression test: -Wno-<group> should disable warnings included in the
-    // default group. Previously, the default group was processed first via
-    // try_emplace, and subsequent user group disables were silently ignored
-    // because try_emplace won't overwrite existing entries.
+    // -Wno-<group> should disable warnings that are also in the default group.
     DiagnosticEngine engine(getSourceManager());
     auto diags = engine.setWarningOptions(std::vector{"no-unconnected-port"s});
     CHECK(diags.empty());
@@ -1253,7 +1281,19 @@ TEST_CASE("DiagnosticEngine::setBaselineSeverity -- per-unit path") {
     CHECK(diags3.empty());
     CHECK(engine3.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Warning);
 
-    // Unless that unit also turns all warnings off.
+    // A file the unit's file includes, however deeply, is read under the unit's options,
+    // and a file it does not include is not.
+    auto header = sm.assignText("dummy.svh", "", loc);
+    auto nested = sm.assignText("nested.svh", "", SourceLocation(header.id, 0));
+    auto other = sm.assignText("other.sv", "");
+    CHECK(engine3.getSeverity(diag::UnknownSystemName, SourceLocation(header.id, 0)) ==
+          DiagnosticSeverity::Warning);
+    CHECK(engine3.getSeverity(diag::UnknownSystemName, SourceLocation(nested.id, 0)) ==
+          DiagnosticSeverity::Warning);
+    CHECK(engine3.getSeverity(diag::UnknownSystemName, SourceLocation(other.id, 0)) ==
+          DiagnosticSeverity::Error);
+
+    // A per-buffer -Wnone still turns it off.
     bufOpts[buf.id] = {"no-error=unknown-sys-name"s, "none"s};
     DiagnosticEngine engine4(sm);
     engine4.setBaselineSeverity(diag::UnknownSystemName, DiagnosticSeverity::Error);
@@ -1261,4 +1301,26 @@ TEST_CASE("DiagnosticEngine::setBaselineSeverity -- per-unit path") {
     auto diags4 = engine4.setBufferWarningOptions(bufOpts);
     CHECK(diags4.empty());
     CHECK(engine4.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Ignored);
+
+    // A global -Wno-error= still applies to a buffer whose own options don't mention it.
+    bufOpts[buf.id] = {"no-unconnected-port"s};
+    DiagnosticEngine engine5(sm);
+    engine5.setBaselineSeverity(diag::UnknownSystemName, DiagnosticSeverity::Error);
+    auto diags5 = engine5.setWarningOptions(std::vector{"no-error=unknown-sys-name"s});
+    CHECK(diags5.empty());
+
+    diags5 = engine5.setBufferWarningOptions(bufOpts);
+    CHECK(diags5.empty());
+    CHECK(engine5.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Warning);
+
+    // A per-buffer -Werror= takes precedence over the global -Wno-error=.
+    bufOpts[buf.id] = {"error=unknown-sys-name"s};
+    DiagnosticEngine engine6(sm);
+    engine6.setBaselineSeverity(diag::UnknownSystemName, DiagnosticSeverity::Error);
+    auto diags6 = engine6.setWarningOptions(std::vector{"no-error=unknown-sys-name"s});
+    CHECK(diags6.empty());
+
+    diags6 = engine6.setBufferWarningOptions(bufOpts);
+    CHECK(diags6.empty());
+    CHECK(engine6.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Error);
 }

@@ -666,10 +666,8 @@ TEST_CASE("Slicing") {
 }
 
 TEST_CASE("SVInt set promoting a known value to 4-state preserves high words") {
-    // Assigning an x/z into a bit/part-select of a known (2-state) value promotes
-    // it to 4-state; the promotion must copy every word of the old value, not just
-    // its low byte. Regression: the copy used a word count as a byte count, so any
-    // bit set above bit 7 was dropped when the value was widened.
+    // Setting x or z bits in a 2-state value promotes it to 4-state,
+    // which must keep all of the existing bits.
     SVInt v1 = "16'hff00"_si;
     v1.set(0, 0, "1'bx"_si);
     CHECK_THAT(v1, exactlyEquals("16'b111111110000000x"_si));
@@ -926,4 +924,20 @@ value = value >> 1
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     compilation.getAllDiagnostics();
+}
+
+TEST_CASE("Unpacked union constant ordering") {
+    SVUnion lhs, rhs;
+    lhs.value = ConstantValue(SVInt(32, 1, false));
+    rhs.value = ConstantValue(SVInt(32, 2, false));
+    CHECK(ConstantValue(lhs) < ConstantValue(rhs));
+    CHECK((ConstantValue(lhs) <=> ConstantValue(lhs)) == std::partial_ordering::equivalent);
+    lhs.activeMember = 1;
+    rhs.activeMember = 0;
+    CHECK(ConstantValue(lhs) > ConstantValue(rhs));
+    rhs.activeMember.reset();
+    CHECK(ConstantValue(lhs) > ConstantValue(rhs));
+    lhs.activeMember.reset();
+    lhs.value = ConstantValue{};
+    CHECK((ConstantValue(lhs) <=> ConstantValue(rhs)) == std::partial_ordering::unordered);
 }

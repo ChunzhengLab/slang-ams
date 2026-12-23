@@ -230,7 +230,7 @@ like any other form of whitespace. Some important features are as follows:
    three styles: $VAR, \$\(VAR), and ${VAR}.
 -  Command files can further include other command files by using -f or -F.
 -  Arguments set in a command file are overridden by anything set on the command line if they would
-   otherwise conflict.
+   otherwise conflict, whether the command file comes before or after them.
 
 @section compilation-units Compilation Units
 
@@ -359,8 +359,8 @@ is not provided, the compilation unit is assumed to be in the default library.
 
 Controls warning diagnostics for the files that make up this compilation unit. The flag uses the
 same syntax as the top-level `-W` flag (see @ref clr-warnings "Warning Control"), but applies only
-to the source files listed in this unit listing file. Per-unit warning flags take precedence over
-any matching global `-W` flags supplied on the command line.
+to the source files listed in this unit listing file and the files they include. Per-unit warning
+flags take precedence over any matching global `-W` flags supplied on the command line.
 
 The following forms are supported:
 

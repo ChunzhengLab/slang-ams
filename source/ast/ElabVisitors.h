@@ -86,20 +86,20 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
             return;
         symbol.getDeclaredRange();
 
-        if (symbol.interfaceDef) {
+        if (symbol.interfaceDef)
             usedIfacePorts.emplace(symbol.interfaceDef);
 
-            // If this interface port specifies a modport and that
-            // modport has export methods, store it in a list for later
-            // processing and checking.
-            if (!symbol.modport.empty()) {
-                auto [_, modport] = symbol.getConnection();
-                if (modport) {
-                    for (auto& method : modport->membersOfType<MethodPrototypeSymbol>()) {
-                        if (method.flags.has(MethodFlags::ModportExport)) {
-                            modportsWithExports.push_back({&symbol, modport});
-                            break;
-                        }
+        if (symbol.interfaceDef || symbol.isGeneric) {
+            // If this interface port is connected to a modport that has
+            // export methods, store it in a list for later processing and
+            // checking. The modport can come from either the port declaration
+            // or the connection [25.7].
+            auto [_, modport] = symbol.getConnection();
+            if (modport) {
+                for (auto& method : modport->membersOfType<MethodPrototypeSymbol>()) {
+                    if (method.flags.has(MethodFlags::ModportExport)) {
+                        modportsWithExports.push_back({&symbol, modport});
+                        break;
                     }
                 }
             }
@@ -455,7 +455,6 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
         // For all hierarchical assignments, make sure we actually visited their
         // target instances and didn't skip them due to caching.
         while (!compilation.hierarchicalAssignments.empty()) {
-            disableCache = true;
             auto hierarchicalAssignments = std::move(compilation.hierarchicalAssignments);
             compilation.hierarchicalAssignments.clear();
 
@@ -470,7 +469,12 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
                         auto& inst = sym->as<InstanceSymbol>();
                         if (inst.getCanonicalBody() != nullptr) {
                             inst.setCanonicalBody(nullptr);
+
+                            // Only this instance must skip the cache; instances below it
+                            // that are not on the path can still share a cached body.
+                            forceVisit = &inst;
                             inst.visit(*this);
+                            forceVisit = nullptr;
                         }
                     }
                 }
@@ -494,7 +498,8 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
         //
         // We also go back over and find generic classes that were never instantiated
         // and force an empty one to make sure we collect all diagnostics that
-        // don't depend on parameter values. Visiting one of those can itself create
+        // don't depend on parameter values (unless the user asked us to skip
+        // uninstantiated code). Visiting one of those can itself create
         // new specializations (e.g. a nested class that extends a specialization of
         // its enclosing class) so those need to be part of the same loop.
         //
@@ -514,7 +519,7 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
                 }
             }
 
-            if (!didSomething) {
+            if (!didSomething && !compilation.hasFlag(CompilationFlags::IgnoreUnusedCode)) {
                 for (size_t i = 0; i < genericClasses.size(); i++) {
                     auto symbol = genericClasses[i];
                     if (symbol->numSpecializations() == 0 &&
@@ -533,6 +538,10 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
             for (auto attr : attrList)
                 attr->getValue();
         }
+
+        // Everything has been created by now, so we can see which interface
+        // instances assigned to virtual interfaces have config rules inside them.
+        compilation.checkConfiguredVirtualIfaceAssignments();
     }
 
     static bool isWithinInterface(const InstanceSymbol& symbol) {
@@ -551,7 +560,7 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
     }
 
     bool tryApplyFromCache(const InstanceSymbol& symbol) {
-        if (disableCache || vams::requiresUniqueWrealBody(symbol.body))
+        if (&symbol == forceVisit || vams::requiresUniqueWrealBody(symbol.body))
             return false;
 
         // We can use a cached version of this instance's body if we have already
@@ -643,8 +652,8 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
     bool replayingWrealBodies = false;
     flat_hash_set<const InstanceBodySymbol*> visitedWrealBodies;
     bool visitInstances = true;
-    bool disableCache = false;
     bool hierarchyProblem = false;
+    const InstanceSymbol* forceVisit = nullptr;
     flat_hash_map<InstanceCacheKey, InstanceCacheEntry> instanceCache;
     flat_hash_set<const InstanceBodySymbol*> activeInstanceBodies;
     flat_hash_set<const DefinitionSymbol*> usedIfacePorts;

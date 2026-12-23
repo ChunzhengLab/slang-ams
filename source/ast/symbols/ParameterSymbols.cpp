@@ -158,6 +158,7 @@ void ParameterSymbol::fromSyntax(const Scope& scope, const ParameterDeclarationS
         auto loc = decl->name.location();
         auto param = scope.getCompilation().emplace<ParameterSymbol>(decl->name.valueText(), loc,
                                                                      isLocal, isPort);
+        param->defaultValSyntax = decl;
         param->setDeclaredType(*syntax.type);
         param->setFromDeclarator(*decl);
 
@@ -236,7 +237,10 @@ bool ParameterSymbol::isImplicitString(SourceRange referencingRange) const {
 }
 
 bool ParameterSymbol::isOverridden() const {
-    return getDeclaredType()->getFlags().has(DeclaredTypeFlags::InitializerOverridden);
+    // A command-line value replaces the initializer but is still looked up where
+    // the declaration stands, so it doesn't mark the initializer as overridden.
+    return isFromCmdLine ||
+           getDeclaredType()->getFlags().has(DeclaredTypeFlags::InitializerOverridden);
 }
 
 void ParameterSymbol::setValue(Compilation& compilation, ConstantValue newValue,
@@ -442,6 +446,11 @@ static const Symbol* checkDefparamHierarchy(const Scope& targetScope, const Scop
     scope = &defparamScope;
     do {
         if (auto it = targetChain.find(scope); it != targetChain.end()) {
+            // If the common ancestor is an instance array, the defparam and the
+            // target are in different elements of the array, which is not allowed.
+            if (scope->asSymbol().kind == SymbolKind::InstanceArray)
+                return &scope->asSymbol();
+
             // If the defparam is inside a bind instantiation we need
             // to check whether our common ancestor also is.
             if (isInsideBind) {
@@ -504,8 +513,10 @@ void DefParamSymbol::resolve() const {
     if (vams::checkParamsetDefparam(context, assignment.name->sourceRange())) {
         if (!vams::lookupSystemParameterDefparam(*assignment.name, context, result)) {
             paramsetInstance = vams::lookupParamsetDefparam(*assignment.name, context, result);
-            if (!paramsetInstance)
-                Lookup::name(*assignment.name, context, LookupFlags::NoSelectors, result);
+            if (!paramsetInstance) {
+                Lookup::name(*assignment.name, context,
+                             LookupFlags::NoSelectors | LookupFlags::DefParamTarget, result);
+            }
         }
         result.reportDiags(context);
         target = result.found;
@@ -530,6 +541,7 @@ void DefParamSymbol::resolve() const {
     auto& param = target->as<ParameterSymbol>();
     if (param.isLocalParam()) {
         context.addDiag(diag::DefParamLocal, assignment.name->sourceRange()) << param.name;
+        target = nullptr;
         makeInvalid();
         return;
     }
@@ -539,6 +551,8 @@ void DefParamSymbol::resolve() const {
         auto& diag = context.addDiag(diag::DefparamBadHierarchy, assignment.name->sourceRange());
         diag.addNote(diag::NoteCommonAncestor, invalidParent->location);
 
+        // Don't let this defparam participate in overriding the target's value.
+        target = nullptr;
         makeInvalid();
         return;
     }

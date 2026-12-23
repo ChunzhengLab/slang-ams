@@ -21,7 +21,9 @@ namespace slang {
     x(Style)      \
     x(Assertion)  \
     x(Constraint) \
-    x(UVM)
+    x(UVM)        \
+    x(DPI)        \
+    x(Coverage)
 SLANG_ENUM(TidyKind, KIND)
 #undef KIND
 // clang-format on
@@ -38,6 +40,10 @@ inline std::optional<slang::TidyKind> tidyKindFromStr(std::string str) {
         return slang::TidyKind::Constraint;
     if (str == "uvm")
         return slang::TidyKind::UVM;
+    if (str == "dpi")
+        return slang::TidyKind::DPI;
+    if (str == "coverage")
+        return slang::TidyKind::Coverage;
     return {};
 }
 

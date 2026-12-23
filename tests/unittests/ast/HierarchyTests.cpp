@@ -87,8 +87,8 @@ endmodule
 }
 
 TEST_CASE("Duplicate module as auto-top -- only one instance created") {
-    // Regression test: when duplicate module definitions both qualify as valid top
-    // modules, only one top-level instance should be created (not one per definition).
+    // When duplicate module definitions both qualify as top modules,
+    // only one top-level instance should be created.
     auto tree = SyntaxTree::fromText(R"(
 module foo;
 endmodule
@@ -1113,6 +1113,36 @@ endmodule
     CHECK((it++)->getExternalName() == "genblk02");
 }
 
+TEST_CASE("Wildcard imports of names matching unnamed generate blocks") {
+    auto tree = SyntaxTree::fromText(R"(
+package p;
+    int genblk1 = 7;
+endpackage
+
+module top;
+    import p::*;
+    if (1) begin
+        logic a;
+    end
+    int v;
+    initial v = genblk1;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& top = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    auto& block = *top.membersOfType<GenerateBlockSymbol>().begin();
+    CHECK(block.getExternalName() == "genblk1");
+
+    auto& init = *top.membersOfType<ProceduralBlockSymbol>().begin();
+    auto& assign = init.getBody().as<ExpressionStatement>().expr.as<AssignmentExpression>();
+    CHECK(assign.right().as<NamedValueExpression>().symbol.getParentScope()->asSymbol().name ==
+          "p");
+}
+
 TEST_CASE("Error checking in uninstantiated modules") {
     auto tree = SyntaxTree::fromText(R"(
 interface I;
@@ -1625,7 +1655,7 @@ endmodule
     CHECK(diags[0].code == diag::IllegalReferenceToProgramItem);
 }
 
-TEST_CASE("Non-signal program items can be referenced from modules") {
+TEST_CASE("Program items cannot be referenced from modules, except by defparams") {
     auto tree = SyntaxTree::fromText(R"(
 program worker #(parameter int LIMIT = 2) ();
     localparam int L = LIMIT * 2;
@@ -1635,11 +1665,18 @@ program worker #(parameter int LIMIT = 2) ();
         logic q;
         localparam int K = 3;
     end
+    function int f; return 5; endfunction
+    task t; endtask
     initial $display("%0d", LIMIT);
+endprogram
+
+program reader;
+    int r = top.w.LIMIT + top.w.f();
 endprogram
 
 module top;
     worker w();
+    reader r();
     defparam w.LIMIT = 7;
     int x = w.LIMIT;
     int y = w.L;
@@ -1647,6 +1684,10 @@ module top;
     wire signed [31:0] a = w.v;
     wire b = w.w;
     wire c = w.blk.q;
+    initial begin
+        $display("%0d", w.f());
+        w.t();
+    end
 endmodule
 )");
 
@@ -1654,10 +1695,9 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
-    REQUIRE(diags.size() == 3);
-    CHECK(diags[0].code == diag::IllegalReferenceToProgramItem);
-    CHECK(diags[1].code == diag::IllegalReferenceToProgramItem);
-    CHECK(diags[2].code == diag::IllegalReferenceToProgramItem);
+    REQUIRE(diags.size() == 8);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::IllegalReferenceToProgramItem);
 
     auto& w = compilation.getRoot().lookupName<InstanceSymbol>("top.w").body;
     CHECK(w.find<ParameterSymbol>("LIMIT").getValue().integer() == 7);
@@ -1713,14 +1753,46 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
-    REQUIRE(diags.size() == 7);
+    REQUIRE(diags.size() == 8);
     CHECK(diags[0].code == diag::NotAllowedInAnonymousProgram);
     CHECK(diags[1].code == diag::Redefinition);
-    CHECK(diags[2].code == diag::IllegalReferenceToProgramItem);
+    CHECK(diags[2].code == diag::AnonProgramHierarchicalRef);
     CHECK(diags[3].code == diag::IllegalReferenceToProgramItem);
     CHECK(diags[4].code == diag::IllegalReferenceToProgramItem);
     CHECK(diags[5].code == diag::IllegalReferenceToProgramItem);
     CHECK(diags[6].code == diag::IllegalReferenceToProgramItem);
+    CHECK(diags[7].code == diag::IllegalReferenceToProgramItem);
+}
+
+TEST_CASE("Anonymous programs cannot hierarchically reference other programs") {
+    auto tree = SyntaxTree::fromText(R"(
+program;
+    function int f; return top.pi.v; endfunction
+    task t2; top.pi.t(); endtask
+    function int g; return top.pi.LIMIT; endfunction
+    function int h; return 1; endfunction
+endprogram
+
+program p #(parameter int LIMIT = 2);
+    int v;
+    task t; endtask
+    initial $display(top.pi2.v);
+endprogram
+
+module top;
+    p pi();
+    p pi2();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::AnonProgramHierarchicalRef);
+    CHECK(diags[1].code == diag::AnonProgramHierarchicalRef);
+    CHECK(diags[2].code == diag::AnonProgramHierarchicalRef);
 }
 
 TEST_CASE("Untaken generate block instantiation") {
@@ -1786,7 +1858,7 @@ endmodule
     // With the flag the branch is elaborated and structural / lookup errors surface.
     {
         CompilationOptions options;
-        options.flags |= CompilationFlags::CheckUninstantiated;
+        options.flags |= CompilationFlags::ElaborateUninstantiated;
 
         Compilation compilation(options);
         compilation.addSyntaxTree(SyntaxTree::fromText(text));
@@ -1801,7 +1873,7 @@ endmodule
 TEST_CASE("Check uninstantiated still suppresses dead-code-only diagnostics") {
     // Diagnostics that would be false positives in never-taken code (e.g. an out
     // of bounds index that is only reachable in the untaken branch) stay
-    // suppressed even when CheckUninstantiated is enabled.
+    // suppressed even when ElaborateUninstantiated is enabled.
     auto text = R"(
 module top;
     logic [3:0] arr;
@@ -1817,7 +1889,7 @@ endmodule
 
     {
         CompilationOptions options;
-        options.flags |= CompilationFlags::CheckUninstantiated;
+        options.flags |= CompilationFlags::ElaborateUninstantiated;
 
         Compilation compilation(options);
         compilation.addSyntaxTree(SyntaxTree::fromText(text));
@@ -1905,6 +1977,40 @@ endmodule
     CHECK(diags[5].code == diag::UnknownModule);
     CHECK(diags[6].code == diag::BindTargetPrimitive);
     CHECK(diags[7].code == diag::InvalidInstanceForParent);
+}
+
+TEST_CASE("Bind targets must be modules or interfaces; programs cannot be bound into interfaces") {
+    auto tree = SyntaxTree::fromText(R"(
+program p(input logic a); endprogram
+program pg; endprogram
+checker ck(logic a); endchecker
+interface tif; logic a = 0; endinterface
+interface other; endinterface
+
+module top;
+    tif t1();
+    pg pi();
+endmodule
+
+bind tif p bp1(a);
+bind top.t1 p bp2(a);
+bind tif: top.t1 p bp3(a);
+bind pg ck c1(1'b0);
+
+bind tif ck bc(a);
+bind tif other o();
+bind top p bp4(1'b0);
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::BindIntoInterface);
+    CHECK(diags[1].code == diag::BindIntoInterface);
+    CHECK(diags[2].code == diag::BindIntoInterface);
+    CHECK(diags[3].code == diag::InvalidBindTarget);
 }
 
 TEST_CASE("Bind underneath another bind") {
@@ -3186,6 +3292,151 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Hierarchical call through cached instances keeps caching off the path") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf;
+    task automatic poke; endtask
+endmodule
+
+module mid;
+    leaf l1();
+    leaf l2();
+endmodule
+
+module top;
+    mid m1();
+    mid m2();
+    initial m2.l1.poke();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<InstanceSymbol>("top.m2").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<InstanceSymbol>("top.m2.l1").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<InstanceSymbol>("top.m2.l2").getCanonicalBody() != nullptr);
+}
+
+TEST_CASE("%m in constant evaluation prevents instance caching") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf;
+    localparam string s = $sformatf("%m");
+    function automatic string f; return $sformatf("%m"); endfunction
+    localparam string t = f();
+    if (s == "top.m1.a") begin : g1
+    end
+    else begin : g2
+    end
+endmodule
+
+module elab;
+    $info("%m");
+    function automatic int f; $info("fn %m"); return 1; endfunction
+    localparam int t = f();
+endmodule
+
+module mid;
+    leaf a();
+    elab e();
+endmodule
+
+module other;
+    function automatic string f; return $sformatf("%l"); endfunction
+    localparam string t = f();
+endmodule
+
+module proc;
+    int i;
+    initial if ($sformatf("%m") == "top.p1") i = 1;
+endmodule
+
+module top;
+    mid m1();
+    mid m2();
+    other o1();
+    other o2();
+    proc p1();
+    proc p2();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    std::string result = "\n" + report(diags);
+    CHECK(result == R"(
+  in instance: top.m1.e
+source:13:5: note: $info encountered: top.m1.e
+    $info("%m");
+    ^
+  in instance: top.m2.e
+source:13:5: note: $info encountered: top.m2.e
+    $info("%m");
+    ^
+  in instance: top.m1.e
+source:14:31: note: $info encountered: fn top.m1.e.f
+    function automatic int f; $info("fn %m"); return 1; endfunction
+                              ^~~~~~~~~~~~~~
+source:15:24: note: in call to 'f()'
+    localparam int t = f();
+                       ^
+  in instance: top.m2.e
+source:14:31: note: $info encountered: fn top.m2.e.f
+    function automatic int f; $info("fn %m"); return 1; endfunction
+                              ^~~~~~~~~~~~~~
+source:15:24: note: in call to 'f()'
+    localparam int t = f();
+                       ^
+)");
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<InstanceSymbol>("top.m2").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<InstanceSymbol>("top.m2.a").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<ParameterSymbol>("top.m2.a.s").getValue().str() == "top.m2.a");
+    CHECK(root.lookupName<ParameterSymbol>("top.m2.a.t").getValue().str() == "top.m2.a.f");
+    CHECK(root.lookupName("top.m1.a.g1"));
+    CHECK(root.lookupName("top.m2.a.g2"));
+
+    // %l depends only on the definition, so caching is still fine.
+    CHECK(root.lookupName<InstanceSymbol>("top.o2").getCanonicalBody() != nullptr);
+
+    // Speculative evaluation of %m fails instead of preventing caching.
+    CHECK(root.lookupName<InstanceSymbol>("top.p2").getCanonicalBody() != nullptr);
+}
+
+TEST_CASE("%m in uninstantiated generate blocks doesn't prevent instance caching") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf #(parameter int W = 4);
+    if (W == 4) begin : g_ok
+    end
+    else begin : g_bad
+        $error("%m: invalid width");
+        localparam string s = $sformatf("%m");
+    end
+endmodule
+
+module mid;
+    leaf a();
+endmodule
+
+module top;
+    mid m1();
+    mid m2();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<InstanceSymbol>("top.m2").getCanonicalBody() != nullptr);
+}
+
 TEST_CASE("Incorrect generate loop regress -- GH #1328") {
     auto tree = SyntaxTree::fromText(R"(
 module Test;
@@ -3565,22 +3816,170 @@ endmodule
     CHECK(exprOf("top.h4").kind == ExpressionKind::Streaming);
 }
 
-TEST_CASE("Ignore uninstantiated modules") {
+TEST_CASE("Ignore uninstantiated modules and generic classes") {
     auto tree = SyntaxTree::fromText(R"(
+package example_pkg;
+  typedef struct packed {
+    bit valid;
+  } message_t;
+
+  class expected_type #(type T = int);
+  endclass
+
+  class sink #(type OWNER = int);
+    function new(OWNER owner);
+    endfunction
+  endclass
+
+  class unused_class #(type T = int);
+    sink #(expected_type #(T)) port;
+    function new();
+      port = new(this);
+    endfunction
+  endclass
+endpackage
+
 module unused;
-  initial undeclared = 1; // normally an error
+  example_pkg::message_t message;
+  initial message.missing_field = 1'b0;
+  initial undeclared = 1;
 endmodule
 
 module top;
 endmodule
 )");
     CompilationOptions options;
-    options.flags |= CompilationFlags::IgnoreUninstantiatedModules;
+    options.flags |= CompilationFlags::IgnoreUnusedCode;
     options.topModules.insert("top");
 
     Compilation compilation(options);
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Ignore uninstantiated still checks used generic classes") {
+    auto tree = SyntaxTree::fromText(R"(
+class sink #(type OWNER = int);
+  function new(OWNER owner);
+  endfunction
+endclass
+
+class C #(type T = int);
+  sink #(int) port;
+  function new();
+    port = new(this);
+  endfunction
+endclass
+
+module top;
+  C #(int) value;
+  initial value = new();
+endmodule
+)");
+    CompilationOptions options;
+    options.flags |= CompilationFlags::IgnoreUnusedCode;
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::BadAssignment);
+}
+
+TEST_CASE("Ignore uninstantiated generic class with out-of-block methods") {
+    auto tree = SyntaxTree::fromText(R"(
+package example_pkg;
+  class unused_class #(type T = int);
+    extern function new();
+  endclass
+  function unused_class::new();
+  endfunction
+
+  class used_class #(type T = int);
+    extern function void foo();
+  endclass
+  function void used_class::bar();
+  endfunction
+endpackage
+
+module top;
+  example_pkg::used_class #(int) c;
+endmodule
+)");
+    CompilationOptions options;
+    options.flags |= CompilationFlags::IgnoreUnusedCode;
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::MemberImplNotFound);
+    CHECK(diags[1].code == diag::NoDeclInClass);
+}
+
+TEST_CASE("Ignore uninstantiated generic class elaborated via wildcard port connection") {
+    auto tree = SyntaxTree::fromText(R"(
+package constants_pkg;
+    localparam int data = 0;
+    localparam int other = 1;
+endpackage
+
+import constants_pkg::*;
+
+package example_pkg;
+    class receiver #(type T = int, type U = T);
+    endclass
+
+    class endpoint #(type Owner = int);
+        function new(string name, Owner owner);
+        endfunction
+    endclass
+
+    class sender #(type T = int, type U = T);
+        endpoint #(receiver #(T, U)) link;
+
+        function new();
+            link = new("example", this);
+        endfunction
+    endclass
+endpackage
+
+module sink(input int data);
+endmodule
+
+module sink2(input int other);
+endmodule
+
+module top;
+    int copy = data;
+    sink instance_1(.data(copy));
+    sink instance_2(.*);
+endmodule
+
+module top2;
+    import constants_pkg::*;
+    class C #(int N);
+        int x = other;
+        string s = 1.0;
+    endclass
+    C #(1) c;
+    sink2 instance_3(.*);
+endmodule
+)");
+    CompilationOptions options;
+    options.flags |= CompilationFlags::IgnoreUnusedCode;
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    // The reference to 'other' in the used generic class should still be
+    // found by the wildcard port connection, and the used class should
+    // still report its errors.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::BadAssignment);
 }
 
 TEST_CASE("Nested modules instantiated in generate blocks or other nested modules") {

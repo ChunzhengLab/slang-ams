@@ -226,14 +226,17 @@ enum class SLANG_EXPORT ASTFlags : uint64_t {
     /// behave as inputs that shall not be modified [16.14.6.1].
     AssertActionBlockInputs = 1ull << 50,
 
+    /// AST binding is for the condition of an immediate or deferred assertion.
+    ImmediateAssertionCond = 1ull << 51,
+
     /// Binding an analog procedural block or analog function.
-    Analog = 1ull << 51,
+    Analog = 1ull << 52,
 
     /// Binding an analog initial block.
-    AnalogInitial = 1ull << 52,
+    AnalogInitial = 1ull << 53,
 
     /// Binding an expression required to have a value during elaboration.
-    ElaborationConstant = 1ull << 53,
+    ElaborationConstant = 1ull << 54,
 };
 SLANG_BITMASK(ASTFlags, ElaborationConstant)
 
@@ -300,6 +303,9 @@ struct SLANG_EXPORT AssertionInstanceDetails {
     /// argument was originally being created (as opposed to where it is being
     /// expanded now).
     const AssertionInstanceDetails* argDetails = nullptr;
+
+    /// True while binding this instance's arguments.
+    bool isBindingArgs = false;
 
     /// Indicates whether this particular instance has already been seen
     /// previously in the stack of assertion instances being expanded.

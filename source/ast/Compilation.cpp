@@ -19,6 +19,7 @@
 #include "slang/ast/vams/VamsCompilation.h"
 #include "slang/diagnostics/DiagnosticEngine.h"
 #include "slang/diagnostics/Diagnostics.h"
+#include "slang/diagnostics/ExpressionsDiags.h"
 #include "slang/diagnostics/LookupDiags.h"
 #include "slang/parsing/Parser.h"
 #include "slang/parsing/Preprocessor.h"
@@ -683,7 +684,7 @@ const RootSymbol& Compilation::getRoot(bool skipDefParamsAndBinds) {
 
     // For unreferenced definitions, go through and instantiate them with all empty
     // parameter values so that we get at least some semantic checking of the contents.
-    if (!hasFlag(CompilationFlags::IgnoreUninstantiatedModules)) {
+    if (!hasFlag(CompilationFlags::IgnoreUnusedCode)) {
         for (auto def : unreferencedDefs)
             root->addMember(InstanceSymbol::createInvalid(*this, *def));
     }
@@ -713,6 +714,11 @@ Compilation::DefinitionLookupResult Compilation::tryGetDefinition(std::string_vi
     if (auto inst = scope.getContainingInstance(); inst && inst->parentInstance)
         resolvedConfig = inst->parentInstance->resolvedConfig;
 
+    return lookupDefinition(lookupName, scope, resolvedConfig);
+}
+
+Compilation::DefinitionLookupResult Compilation::lookupDefinition(
+    std::string_view lookupName, const Scope& scope, const ResolvedConfig* resolvedConfig) const {
     // Always search in the root scope to start. Most definitions are global.
     auto it = definitionMap.find({lookupName, root.get()});
     if (it == definitionMap.end()) {
@@ -772,6 +778,15 @@ Compilation::DefinitionLookupResult Compilation::getDefinition(
                 return {};
         }
     }
+
+    errorMissingDef(name, scope, sourceRange, code);
+    return {};
+}
+
+Compilation::DefinitionLookupResult Compilation::getDefinitionIgnoringConfig(
+    std::string_view name, const Scope& scope, SourceRange sourceRange, DiagCode code) const {
+    if (auto result = lookupDefinition(name, scope, nullptr); result.definition)
+        return result;
 
     errorMissingDef(name, scope, sourceRange, code);
     return {};
@@ -1594,6 +1609,24 @@ const InstanceSymbol& Compilation::getOrAddVirtualIface(const InstanceSymbol& sy
     return *it->second;
 }
 
+void Compilation::noteNestedConfigRule(const Scope& scope, const ConfigRule& rule) {
+    // Walk up until we find an instance that already knows about a rule beneath it,
+    // since everything above that one will know too.
+    for (auto body = scope.getContainingInstance(); body;) {
+        if (!nestedConfigRules.emplace(body, &rule).second)
+            break;
+
+        auto parentScope = body->parentInstance ? body->parentInstance->getParentScope() : nullptr;
+        body = parentScope ? parentScope->getContainingInstance() : nullptr;
+    }
+}
+
+void Compilation::noteConfiguredVirtualIfaceAssignment(const InstanceBodySymbol& iface,
+                                                       const Scope& scope, SourceRange range) {
+    SLANG_ASSERT(!isFrozen());
+    configuredVirtualIfaceAssignments.push_back({&iface, &scope, range});
+}
+
 const Expression* Compilation::getDefaultDisable(const Scope& scope) const {
     auto curr = &scope;
     while (true) {
@@ -1785,6 +1818,15 @@ void Compilation::elaborate() {
                                                  classRange);
 
                 if (sym && !declName.empty() && !className.empty()) {
+                    // If we're ignoring unused code, generic classes that were never
+                    // specialized were never elaborated, so we can't know whether
+                    // the definition matches a declaration.
+                    if (sym->kind == SymbolKind::GenericClassDef &&
+                        hasFlag(CompilationFlags::IgnoreUnusedCode) &&
+                        sym->as<GenericClassDefSymbol>().numSpecializations() == 0) {
+                        continue;
+                    }
+
                     if (sym->kind == SymbolKind::ClassType ||
                         sym->kind == SymbolKind::GenericClassDef) {
                         auto& diag = scope->addDiag(diag::NoDeclInClass, name->sourceRange());
@@ -1980,10 +2022,20 @@ Diagnostic& Compilation::addDiag(Diagnostic diag) {
     if (diagsDisabled && !activeCapture)
         return suppressDiag();
 
-    auto isInstantiated = [](const Symbol* symbol) {
+    // If we're ignoring unused code, uninstantiated class specializations (such as
+    // the invalid one created to force lookups in generic classes when a wildcard
+    // import lookup forces elaboration) are never otherwise elaborated, so treat
+    // them as uninstantiated here too.
+    const bool ignoreUnused = hasFlag(CompilationFlags::IgnoreUnusedCode);
+    auto isInstantiated = [ignoreUnused](const Symbol* symbol) {
         while (symbol) {
             if (symbol->kind == SymbolKind::GenerateBlock)
                 return !symbol->as<GenerateBlockSymbol>().isUninstantiated;
+
+            if (ignoreUnused && symbol->kind == SymbolKind::ClassType &&
+                symbol->as<ClassType>().isUninstantiated) {
+                return false;
+            }
 
             auto scope = symbol->getParentScope();
             symbol = scope ? &scope->asSymbol() : nullptr;
@@ -1996,7 +2048,7 @@ Diagnostic& Compilation::addDiag(Diagnostic diag) {
     SLANG_ASSERT(diag.location);
 
     if (!isInstantiated(diag.symbol)) {
-        if (!hasFlag(CompilationFlags::CheckUninstantiated) ||
+        if (!hasFlag(CompilationFlags::ElaborateUninstantiated) ||
             !shouldReportUninstantiatedDiag(diag.code)) {
             return suppressDiag();
         }
@@ -2058,6 +2110,44 @@ const Type& Compilation::getType(const DataTypeSyntax& node, const ASTContext& c
                                  const Type* typedefTarget) {
     SLANG_ASSERT(!isFrozen());
     return Type::fromSyntax(*this, node, context, typedefTarget);
+}
+
+static const Type& createStructUnionType(Compilation& comp, const StructUnionTypeSyntax& syntax,
+                                         const ASTContext& context) {
+    if (syntax.kind == SyntaxKind::StructType) {
+        return syntax.packed ? PackedStructType::fromSyntax(comp, syntax, context)
+                             : UnpackedStructType::fromSyntax(context, syntax);
+    }
+
+    return (syntax.packed || syntax.taggedOrSoft.kind == TokenKind::SoftKeyword)
+               ? PackedUnionType::fromSyntax(comp, syntax, context)
+               : UnpackedUnionType::fromSyntax(context, syntax);
+}
+
+const Type& Compilation::getStructUnionType(const StructUnionTypeSyntax& syntax,
+                                            const ASTContext& context) {
+    SLANG_ASSERT(!isFrozen());
+
+    // Every declarator of a declaration with an anonymous struct or union type
+    // has the same type, so they get the same system-generated name [6.22.1, 20.6.1].
+    // A typedef declares only one name, so there's no need to cache those.
+    if (syntax.parent && syntax.parent->kind == SyntaxKind::TypedefDeclaration)
+        return createStructUnionType(*this, syntax, context);
+
+    auto key = std::make_tuple(static_cast<const SyntaxNode*>(&syntax), context.scope);
+    if (auto it = structUnionTypeCache.find(key); it != structUnionTypeCache.end()) {
+        // If the type is still being created, one of its members refers to another
+        // declarator of the same declaration; create a separate type so that the
+        // resulting cycle gets reported as usual.
+        if (it->second)
+            return *it->second;
+        return createStructUnionType(*this, syntax, context);
+    }
+
+    structUnionTypeCache.emplace(key, nullptr);
+    auto& result = createStructUnionType(*this, syntax, context);
+    structUnionTypeCache[key] = &result;
+    return result;
 }
 
 const Type& Compilation::getType(const Type& elementType,
@@ -2358,6 +2448,14 @@ void Compilation::checkExternIfaceMethods(std::span<const MethodPrototypeSymbol*
             if (parent.kind == SymbolKind::GenerateBlock)
                 continue;
 
+            // Prototypes declared implicitly by a modport export only need an
+            // implementation in modules connected to that modport [25.7],
+            // which checkModportExports handles.
+            if (auto syntax = proto->getSyntax();
+                syntax && syntax->kind == SyntaxKind::ModportSubroutinePort) {
+                continue;
+            }
+
             if (!parent.name.empty() && !proto->name.empty()) {
                 auto& diag = scope->addDiag(diag::MissingExternImpl, proto->location);
                 diag << SemanticFacts::getSubroutineKindStr(proto->subroutineKind);
@@ -2500,8 +2598,18 @@ void Compilation::resolveBindTargets(const BindDirectiveSyntax& syntax, const Sc
                 if (!def)
                     return;
 
-                if (def->kind == SymbolKind::Definition)
-                    resolvedBind.defTarget = &def->as<DefinitionSymbol>();
+                if (def->kind == SymbolKind::Definition) {
+                    // A bind target scope shall be a module or an interface [23.11].
+                    auto& defSym = def->as<DefinitionSymbol>();
+                    if (defSym.definitionKind != DefinitionKind::Module &&
+                        defSym.definitionKind != DefinitionKind::Interface) {
+                        auto& diag = scope.addDiag(diag::InvalidBindTarget, name.range());
+                        diag << defSym.name;
+                        diag.addNote(diag::NoteDeclarationHere, defSym.location);
+                        return;
+                    }
+                    resolvedBind.defTarget = &defSym;
+                }
             }
         }
 
@@ -2522,6 +2630,32 @@ void Compilation::resolveBindTargets(const BindDirectiveSyntax& syntax, const Sc
         if (!resolvedBind.instanceDef.configRoot) {
             if (auto inst = scope.getContainingInstance(); inst && inst->parentInstance)
                 resolvedBind.resolvedConfig = inst->parentInstance->resolvedConfig;
+        }
+
+        // If the bind target is an interface, the instantiation must be
+        // an interface or a checker [23.11]. Modules can't be instantiated
+        // in interfaces at all, which is diagnosed elsewhere, so we only
+        // need to check for programs here.
+        auto instDef = resolvedBind.instanceDef.definition;
+        if (instDef && instDef->kind == SymbolKind::Definition &&
+            instDef->as<DefinitionSymbol>().definitionKind == DefinitionKind::Program) {
+            const DefinitionSymbol* ifaceTarget = nullptr;
+            if (resolvedBind.defTarget &&
+                resolvedBind.defTarget->definitionKind == DefinitionKind::Interface) {
+                ifaceTarget = resolvedBind.defTarget;
+            }
+
+            for (auto target : resolvedBind.instTargets) {
+                auto& def = target->as<InstanceSymbol>().getDefinition();
+                if (def.definitionKind == DefinitionKind::Interface)
+                    ifaceTarget = &def;
+            }
+
+            if (ifaceTarget) {
+                auto& diag = scope.addDiag(diag::BindIntoInterface, his.type.range());
+                diag << ifaceTarget->name;
+                diag.addNote(diag::NoteDeclarationHere, ifaceTarget->location);
+            }
         }
     }
 }
@@ -2674,6 +2808,19 @@ void Compilation::checkVirtualIfaceInstance(const InstanceSymbol& instance) {
     }
 }
 
+void Compilation::checkConfiguredVirtualIfaceAssignments() {
+    // A virtual interface type elaborates its interface from source, without
+    // any config rules, so an interface instance can't be assigned to one if
+    // a config rule changed an instance somewhere inside it.
+    for (auto& assignment : configuredVirtualIfaceAssignments) {
+        if (auto it = nestedConfigRules.find(assignment.iface); it != nestedConfigRules.end()) {
+            auto& diag = assignment.scope->addDiag(diag::VirtualIfaceConfigRule, assignment.range);
+            diag.addNote(diag::NoteConfigRule, it->second->syntax->sourceRange());
+        }
+    }
+    configuredVirtualIfaceAssignments.clear();
+}
+
 Compilation::InstanceSideEffects& Compilation::getOrAddSideEffects(const Symbol& instanceBody) {
     auto& entry = instanceSideEffectMap[&instanceBody];
     if (!entry)
@@ -2757,12 +2904,29 @@ std::pair<Compilation::DefinitionLookupResult, bool> Compilation::resolveConfigR
                 return {{}, true};
             }
 
+            // Parameter overrides in this rule apply to the nested config's top cell,
+            // unless the nested config has its own overrides for it.
+            auto topRule = topCells[0].rule;
             if (rule.paramOverrides) {
-                scope.addDiag(diag::ConfigParamsIgnored, rule.paramOverrides->sourceRange())
-                    << result->name;
+                if (topRule && topRule->paramOverrides) {
+                    scope.addDiag(diag::ConfigParamsIgnored, rule.paramOverrides->sourceRange())
+                        << result->name;
+                }
+                else {
+                    ConfigRule* merged;
+                    if (topRule) {
+                        topRule->isUsed = true;
+                        merged = scope.getCompilation().emplace<ConfigRule>(*topRule);
+                    }
+                    else {
+                        merged = scope.getCompilation().emplace<ConfigRule>(*rule.syntax);
+                    }
+                    merged->paramOverrides = rule.paramOverrides;
+                    topRule = merged;
+                }
             }
 
-            return {{&topCells[0].definition, result, topCells[0].rule}, true};
+            return {{&topCells[0].definition, result, topRule}, true};
         }
     }
 
@@ -2848,7 +3012,7 @@ std::pair<Compilation::DefinitionLookupResult, bool> Compilation::resolveConfigR
 Diagnostic* Compilation::errorMissingDef(std::string_view name, const Scope& scope,
                                          SourceRange sourceRange, DiagCode code) const {
     if (hasFlag(CompilationFlags::IgnoreUnknownModules) || name.empty() ||
-        (scope.isUninstantiated() && !hasFlag(CompilationFlags::CheckUninstantiated))) {
+        (scope.isUninstantiated() && !hasFlag(CompilationFlags::ElaborateUninstantiated))) {
         return nullptr;
     }
 

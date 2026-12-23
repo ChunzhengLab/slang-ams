@@ -519,6 +519,28 @@ endmodule
     CHECK(diags[4].code == diag::UndeclaredIdentifier);
 }
 
+TEST_CASE("Param defaults overridden from the command line or by defparam are still checked") {
+    auto tree = SyntaxTree::fromText(R"(
+module top #(parameter int P = foo);
+    initial begin : nb
+        parameter Q = bar;
+    end
+    defparam nb.Q = 1;
+endmodule
+)");
+
+    CompilationOptions options;
+    options.paramOverrides.push_back("P=1");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::UndeclaredIdentifier);
+    CHECK(diags[1].code == diag::UndeclaredIdentifier);
+}
+
 TEST_CASE("Inferred parameter type with range specification -- assignment-like context") {
     auto tree = SyntaxTree::fromText(R"(
 localparam [1:0][7:0] VALUES_0 = '{1, 2};
@@ -1142,6 +1164,48 @@ endmodule
     auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::DefparamBadHierarchy);
+}
+
+TEST_CASE("defparam targeting another element of the same instance array") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf; parameter Q = 0; endmodule
+
+module elem1;
+    leaf l();
+    defparam top.arr1[1].l.Q = 6;
+endmodule
+
+module elem2;
+    leaf l();
+    defparam l.Q = 7;
+endmodule
+
+module elem3;
+    leaf l();
+    defparam top.arr3[0][1].l.Q = 8;
+endmodule
+
+module top;
+    elem1 arr1[1:0] ();
+    elem2 arr2[1:0] ();
+    elem3 arr3[1:0][1:0] ();
+    defparam arr1[0].l.Q = 5;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::DefparamBadHierarchy);
+    CHECK(diags[1].code == diag::DefparamBadHierarchy);
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("top.arr1[0].l.Q").getValue().integer() == 5);
+    CHECK(root.lookupName<ParameterSymbol>("top.arr1[1].l.Q").getValue().integer() == 6);
+    CHECK(root.lookupName<ParameterSymbol>("top.arr2[0].l.Q").getValue().integer() == 7);
+    CHECK(root.lookupName<ParameterSymbol>("top.arr3[0][1].l.Q").getValue().integer() == 8);
 }
 
 TEST_CASE("defparam with cached target") {
@@ -2463,4 +2527,23 @@ endmodule
     CHECK(getParam("top.u.L") == 3);
     CHECK(getParam("top.v.P") == 7);
     CHECK(getParam("top.w.P") == 1);
+}
+
+TEST_CASE("Overriding explicit and implicit body localparams") {
+    auto tree = SyntaxTree::fromText(R"(
+module a; localparam q = 1; endmodule
+module b #(p = 1); parameter q = 2; endmodule
+module top;
+    a #(.q(2)) u1();
+    b #(.q(3)) u2();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::AssignedToLocalPortParam);
+    CHECK(diags[1].code == diag::AssignedToLocalBodyParam);
 }

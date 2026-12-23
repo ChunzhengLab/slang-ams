@@ -524,12 +524,14 @@ const Type& EnumType::create(const EnumDeclaration& decl, const ASTContext& type
         }
 
         ev.getValue();
-        if (!initExpr->getConstant())
+        // Failed evaluation can cache ConstantValue::Invalid on the initializer.
+        auto constant = initExpr->getConstant();
+        if (!constant || !constant->isInteger())
             return;
 
         // An enumerated name with x or z assignments assigned to an enum with no explicit data type
         // or an explicit 2-state declaration shall be a syntax error.
-        auto& value = initExpr->getConstant()->integer();
+        auto& value = constant->integer();
         if (!base->isFourState() && value.hasUnknown()) {
             context.addDiag(diag::EnumValueUnknownBits, previousRange) << value << *base;
             return;
@@ -1327,8 +1329,10 @@ const Type& VirtualInterfaceType::fromSyntax(const ASTContext& context,
     if (ifaceName.empty())
         return comp.getErrorType();
 
-    auto def = comp.getDefinition(ifaceName, *context.scope, syntax.name.range(),
-                                  diag::UnknownInterface)
+    // Config rules choose definitions for instances, and a virtual interface type
+    // isn't one, so they don't apply here (or to the instances inside it).
+    auto def = comp.getDefinitionIgnoringConfig(ifaceName, *context.scope, syntax.name.range(),
+                                                diag::UnknownInterface)
                    .definition;
 
     if (!def || def->kind != SymbolKind::Definition ||

@@ -207,7 +207,7 @@ void Driver::addStandardArgs() {
                 commandFileMetadata[currentCommandFile].defines.emplace_back(value);
             return "";
         },
-        "Define <macro> to <value> (or 1 if <value> ommitted) in all source files",
+        "Define <macro> to <value> (or 1 if <value> omitted) in all source files",
         "<macro>=<value>");
     cmdLine.add("-U,--undefine-macro", options.undefines,
                 "Undefine macro name at the start of all source files", "<macro>",
@@ -361,7 +361,8 @@ void Driver::addStandardArgs() {
                 "Allow top-level modules to have interface ports");
     addCompFlag(CompilationFlags::AllowRecursiveImplicitCall, "--allow-recursive-implicit-call",
                 "Allow implicit call expressions to be recursive function calls");
-    addCompFlag(CompilationFlags::AllowBareValParamAssignment, "--allow-bare-value-param-assigment",
+    addCompFlag(CompilationFlags::AllowBareValParamAssignment,
+                "--allow-bare-value-param-assignment",
                 "Allow module parameter assignments to elide the parentheses");
     addCompFlag(CompilationFlags::AllowSelfDeterminedStreamConcat,
                 "--allow-self-determined-stream-concat",
@@ -374,8 +375,8 @@ void Driver::addStandardArgs() {
                 "(e.g. genblk1)");
     addCompFlag(CompilationFlags::AllowVirtualIfaceWithOverride,
                 "--allow-virtual-iface-with-override",
-                "Allow interface instances that are bind/defparam targets to be assigned "
-                "to virtual interfaces");
+                "Allow interface instances that are bind/defparam targets, or that have "
+                "config rules applied inside them, to be assigned to virtual interfaces");
     addCompFlag(CompilationFlags::AllowArrayConcatAssignPattern,
                 "--allow-array-concat-assign-pattern",
                 "Allow assignment pattern expressions to be used in unpacked array "
@@ -409,6 +410,9 @@ void Driver::addStandardArgs() {
     addCompFlag(CompilationFlags::IgnoreUnknownModules, "--ignore-unknown-modules",
                 "Don't issue an error for instantiations of unknown modules, "
                 "interface, and programs");
+    addCompFlag(CompilationFlags::IgnoreUnusedCode, "--ignore-unused-code",
+                "Don't check modules, interfaces, and programs that are never instantiated, "
+                "or generic classes that are never specialized");
     addCompFlag(CompilationFlags::DisallowRefsToUnknownInstances,
                 "--disallow-refs-to-unknown-instances",
                 "When using --ignore-unknown-modules, explicitly disallow references to ignored "

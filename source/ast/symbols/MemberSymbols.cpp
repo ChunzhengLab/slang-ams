@@ -1224,23 +1224,39 @@ static void createTableRow(const Scope& scope, const UdpEntrySyntax& syntax,
     if (!outputChar)
         return;
 
-    auto matchOutput = [](char state1, char output1, char output2) -> bool {
-        if (output1 != '-')
-            return false;
-
-        switch (state1) {
+    // Checks whether the given state char covers the given concrete state value.
+    auto stateCovers = [](char state, char value) -> bool {
+        switch (state) {
             case '0':
             case '1':
             case 'x':
-                return output2 == state1;
+                return state == value;
             case 'b':
-                return output2 == '0' || output2 == '1';
+                return value == '0' || value == '1';
             case '?':
-                return output2 == '0' || output2 == '1' || output2 == 'x';
+                return true;
             default:
-                // Can happen if e.g. the UDP doesn't have a state char (combinational).
                 return false;
         }
+    };
+
+    // Two rows with overlapping inputs conflict if, for any current state value
+    // that both rows cover, they produce a different next state. A '-' output
+    // means the next state is the same as the current state.
+    auto outputsConflict = [&](char state1, char output1, char state2, char output2) -> bool {
+        if (!state1 || !state2)
+            return output1 != output2;
+
+        for (char value : {'0', '1', 'x'}) {
+            if (!stateCovers(state1, value) || !stateCovers(state2, value))
+                continue;
+
+            auto next1 = output1 == '-' ? value : output1;
+            auto next2 = output2 == '-' ? value : output2;
+            if (next1 != next2)
+                return true;
+        }
+        return false;
     };
 
     SmallVector<const UdpEntrySyntax*> conflicts;
@@ -1251,16 +1267,15 @@ static void createTableRow(const Scope& scope, const UdpEntrySyntax& syntax,
             // otherwise it's just silently ignored.
             auto existingOutput = getOutputChar(existing->next);
             auto existingState = getStateChar(existing->current);
-            if (existingOutput != outputChar &&
-                !matchOutput(existingState, existingOutput, outputChar) &&
-                !matchOutput(stateChar, outputChar, existingOutput)) {
+            if (outputsConflict(existingState, existingOutput, stateChar, outputChar)) {
                 auto& diag = scope.addDiag(diag::UdpDupDiffOutput, syntax.sourceRange());
                 diag.addNote(diag::NotePreviousDefinition, existing->sourceRange());
                 return;
             }
         }
     }
-    else if (allX && outputChar != 'x') {
+    else if (allX && outputChar != 'x' && !(outputChar == '-' && stateChar == 'x')) {
+        // A '-' output keeps the current state, which is fine if that state is 'x'.
         scope.addDiag(diag::UdpAllX, syntax.sourceRange());
         return;
     }
@@ -1453,6 +1468,26 @@ static void checkTableRowKind(const Scope& scope, const UdpEntrySyntax& entry, b
         if (tok.rawText() == "-")
             scope.addDiag(diag::UdpInvalidMinus, tok.location());
     }
+}
+
+// Checks whether the given expression is written in one of the forms allowed
+// for a UDP initial value: 1'b0, 1'b1, 1'bx (in any case), 1, or 0 [A.5.3].
+static bool isUdpInitValSyntax(const ExpressionSyntax& syntax) {
+    if (syntax.kind == SyntaxKind::IntegerLiteralExpression) {
+        auto text = syntax.as<LiteralExpressionSyntax>().literal.rawText();
+        return text == "0"sv || text == "1"sv;
+    }
+
+    if (syntax.kind == SyntaxKind::IntegerVectorExpression) {
+        auto& ive = syntax.as<IntegerVectorExpressionSyntax>();
+        auto base = ive.base.rawText();
+        auto value = ive.value.rawText();
+        return ive.size.rawText() == "1"sv && (base == "'b"sv || base == "'B"sv) &&
+               value.size() == 1 &&
+               (value[0] == '0' || value[0] == '1' || value[0] == 'x' || value[0] == 'X');
+    }
+
+    return false;
 }
 
 PrimitiveSymbol& PrimitiveSymbol::fromSyntax(const Scope& scope,
@@ -1689,6 +1724,8 @@ PrimitiveSymbol& PrimitiveSymbol::fromSyntax(const Scope& scope,
 
                 if (!prim->initVal)
                     scope.addDiag(diag::PrimitiveInitVal, expr.sourceRange);
+                else if (!isUdpInitValSyntax(*initExpr))
+                    scope.addDiag(diag::PrimitiveInitValForm, expr.sourceRange);
             }
         }
 
@@ -2174,7 +2211,9 @@ void RandSeqProductionSymbol::createRuleVariables(const RsRuleSyntax& syntax, co
     for (auto [symbol, count] : prodMap) {
         auto var = comp.emplace<VariableSymbol>(symbol->name, syntax.getFirstToken().location(),
                                                 VariableLifetime::Automatic);
-        var->flags |= VariableFlags::Const | VariableFlags::CompilerGenerated;
+        // These are implicitly declared variables [18.17.7], and other tools
+        // allow assigning to them, so they aren't const.
+        var->flags |= VariableFlags::CompilerGenerated;
 
         if (count == 1) {
             var->setType(symbol->getReturnType());

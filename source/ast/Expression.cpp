@@ -31,8 +31,12 @@ struct Expression::EvalVisitor {
         if (expr.getConstant())
             return *expr.getConstant();
 
+        // Class handles don't hold their object's bits, and computing a class's
+        // size can depend on the expression being evaluated (e.g. 'this.P' in
+        // the type of a class property), so skip the size check for them.
         if (expr.bad() ||
-            !context.checkBitCount(expr.type->getBitstreamWidth(), expr.sourceRange)) {
+            (!expr.type->isClass() &&
+             !context.checkBitCount(expr.type->getBitstreamWidth(), expr.sourceRange))) {
             if (context.cacheResults()) {
                 SLANG_ASSERT(!context.getCompilation().isFrozen());
                 expr.constant = &ConstantValue::Invalid;
@@ -349,8 +353,11 @@ static bool canConnectToRefArg(const ASTContext& context, const Expression& expr
     if (!sym || !VariableSymbol::isKind(sym->kind))
         return false;
 
+    // Coverage options that can only be set in the covergroup definition [19.7]
+    // can be bound to a 'const ref' but not a 'ref', like const variables.
     auto& var = sym->as<VariableSymbol>();
-    if (!argFlags.has(VariableFlags::Const) && var.flags.has(VariableFlags::Const) &&
+    if (!argFlags.has(VariableFlags::Const) &&
+        var.flags.has(VariableFlags::Const | VariableFlags::ImmutableCoverageOption) &&
         (!allowConstClassHandle || !var.getType().isClass())) {
         return false;
     }
@@ -405,6 +412,13 @@ const Expression& Expression::bindRefArg(const Type& lhs, bitmask<VariableFlags>
 
     const bool isConstRef = argFlags.has(VariableFlags::Const);
     if (!canConnectToRefArg(context, expr, argFlags, allowPackedSelects)) {
+        auto sym = expr.getSymbolReference(allowPackedSelects);
+        if (!isConstRef && sym && VariableSymbol::isKind(sym->kind) &&
+            sym->as<VariableSymbol>().flags.has(VariableFlags::ImmutableCoverageOption)) {
+            context.addDiag(diag::CoverOptionImmutable, expr.sourceRange) << sym->name;
+            return badExpr(comp, &expr);
+        }
+
         DiagCode code = diag::InvalidRefArg;
         if (!isConstRef && canConnectToRefArg(context, expr, argFlags | VariableFlags::Const,
                                               allowPackedSelects)) {
@@ -579,8 +593,9 @@ bool Expression::requireLValue(const ASTContext& context, SourceLocation locatio
             return access.requireLValueImpl(context, location, flags);
         }
         case ExpressionKind::Concatenation: {
+            // An untyped concatenation is made of interconnect nets.
             auto& concat = as<ConcatenationExpression>();
-            if (!concat.type->isIntegral())
+            if (!concat.type->isIntegral() && !concat.type->isUntypedType())
                 break;
 
             for (auto op : concat.operands()) {
@@ -1352,6 +1367,31 @@ Expression& Expression::bindLookupResult(Compilation& comp, LookupResult& result
                 break;
             }
             [[fallthrough]];
+        case SymbolKind::InstanceArray:
+            if (accessViaExpr && symbol->kind == SymbolKind::InstanceArray) {
+                // An array of interface instances selected via a virtual interface
+                // is an array of virtual interfaces, which can then be selected into.
+                SmallVector<ConstantRange, 4> dims;
+                const Symbol* elem = symbol;
+                while (elem && elem->kind == SymbolKind::InstanceArray) {
+                    auto& array = elem->as<InstanceArraySymbol>();
+                    dims.push_back(array.range);
+                    elem = array.elements.empty() ? nullptr : array.elements[0];
+                }
+
+                if (elem && elem->kind == SymbolKind::Instance &&
+                    elem->as<InstanceSymbol>().isInterface()) {
+                    const Type* type = comp.emplace<VirtualInterfaceType>(
+                        elem->as<InstanceSymbol>(), nullptr,
+                        /* isRealIface */ true, result.nameRange.start());
+                    type = &FixedSizeUnpackedArrayType::fromDims(comp, context, *type, dims,
+                                                                 result.nameRange);
+                    expr = comp.emplace<MemberAccessExpression>(*type, *accessViaExpr, *symbol,
+                                                                result.nameRange);
+                    break;
+                }
+            }
+            [[fallthrough]];
         default: {
             const bool constraintAllowed = !result.selectors.empty();
             auto hierRef = HierarchicalReference::fromLookup(comp, result);
@@ -1657,23 +1697,17 @@ Expression* Expression::tryBindInterfaceRef(const ASTContext& context,
         iface = &symbol->as<InstanceSymbol>().body;
     }
 
-    if (!isInterfacePort) {
-        if (iface->hierarchyOverrideNode &&
-            !comp.hasFlag(CompilationFlags::AllowVirtualIfaceWithOverride)) {
+    if (!isInterfacePort && !comp.hasFlag(CompilationFlags::AllowVirtualIfaceWithOverride)) {
+        if (iface->hierarchyOverrideNode) {
             auto& diag = context.addDiag(diag::VirtualIfaceDefparam, sourceRange);
             if (auto source = findOverrideNodeSource(*iface->hierarchyOverrideNode))
                 diag.addNote(diag::NoteDeclarationHere, source->sourceRange());
         }
 
-        if (iface->parentInstance && iface->parentInstance->resolvedConfig) {
-            auto& diag = context.addDiag(diag::VirtualIfaceConfigRule, sourceRange);
-
-            auto rc = iface->parentInstance->resolvedConfig;
-            if (rc->configRule)
-                diag.addNote(diag::NoteConfigRule, rc->configRule->syntax->sourceRange());
-            else
-                diag.addNote(diag::NoteConfigRule, rc->useConfig.location);
-        }
+        // Config rules can change instances inside the interface, but those
+        // instances might not have been created yet, so check this later.
+        if (iface->parentInstance && iface->parentInstance->resolvedConfig)
+            comp.noteConfiguredVirtualIfaceAssignment(*iface, *context.scope, sourceRange);
     }
 
     if (!arrayModportName.empty()) {

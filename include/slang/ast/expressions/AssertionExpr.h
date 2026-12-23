@@ -129,6 +129,9 @@ public:
     /// Reports an error if the assertion expression is not valid in a sequence.
     void requireSequence(const ASTContext& context, DiagCode code) const;
 
+    /// Returns true if the assertion expression is a sequence, as opposed to a property.
+    bool isSequence() const;
+
     /// Indicates whether the expression is invalid.
     bool bad() const { return kind == AssertionExprKind::Invalid; }
 
@@ -345,7 +348,6 @@ public:
         AssertionExpr(AssertionExprKind::Simple), expr(expr), repetition(repetition),
         isNullExpr(isNullExpr) {}
 
-    void requireSequence(const ASTContext& context, DiagCode code) const;
     NondegeneracyCheckResult checkNondegeneracyImpl() const;
     std::optional<SequenceRange> computeSequenceLengthImpl() const;
     bool canSucceedVacuouslyImpl() const;
@@ -500,8 +502,6 @@ public:
                         const AssertionExpr& right, SourceRange opRange) :
         AssertionExpr(AssertionExprKind::Binary), op(op), left(left), right(right),
         opRange(opRange) {}
-
-    void requireSequence(const ASTContext& context, DiagCode code) const;
 
     NondegeneracyCheckResult checkNondegeneracyImpl() const;
     std::optional<SequenceRange> computeSequenceLengthImpl() const;

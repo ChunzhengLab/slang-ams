@@ -117,6 +117,24 @@ endmodule
     CHECK(diags[1].code == diag::ValueMustBeIntegral);
 }
 
+TEST_CASE("Enum initializer exceeds the constant size limit") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef enum int { A = 1 } e;
+endmodule
+)");
+
+    CompilationOptions options;
+    options.maxConstantSize = 16;
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstEvalExceededMaxSize);
+}
+
 TEST_CASE("Enum value errors") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -153,7 +171,7 @@ endmodule
 }
 
 TEST_CASE("Enum signed overflow check") {
-    // Regression test: signed enum with previous value == -1 should not trigger overflow.
+    // A signed enum whose previous value is -1 shouldn't report overflow.
     auto tree = SyntaxTree::fromText(R"(
 module m;
     enum int { A = -1, B, C } e1;
@@ -2076,6 +2094,31 @@ endmodule
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("DPI open array type printing") {
+    auto tree = SyntaxTree::fromText(R"(
+import "DPI-C" function void f1(input logic [] i [][]);
+import "DPI-C" function void f2(input bit [] i);
+import "DPI-C" function void f3(input bit [] i [3]);
+import "DPI-C" function void f4(input logic i [][]);
+import "DPI-C" function void f5(input logic [3:0] i [][2]);
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& unit = *compilation.getRoot().compilationUnits[0];
+    auto argType = [&](std::string_view name) {
+        return unit.find<SubroutineSymbol>(name).getArguments()[0]->getType().toString();
+    };
+
+    CHECK(argType("f1") == "logic[]$[][]");
+    CHECK(argType("f2") == "bit[]");
+    CHECK(argType("f3") == "bit[]$[0:2]");
+    CHECK(argType("f4") == "logic$[][]");
+    CHECK(argType("f5") == "logic[3:0]$[][0:1]");
 }
 
 TEST_CASE("DPI import open array errors") {
@@ -4061,6 +4104,39 @@ endmodule
     CHECK(getNt("r", "n2").getAliasTarget() == &getNt("r", "n1"));
 }
 
+TEST_CASE("Nettype alias with a resolution function") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic logic res(input logic d[]);
+        return d.or();
+    endfunction
+
+    nettype logic nt with res;
+    nettype nt nt2 with res;
+    nettype nt nt3;
+
+    nt2 w2;
+    nt3 w3;
+    assign w2 = 1;
+    assign w3 = 1;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::NetTypeAliasWithFunction);
+
+    // The alias still resolves through the nettype it names.
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("m").body;
+    auto& nt = m.find("nt")->as<NetType>();
+    auto& nt2 = m.find("nt2")->as<NetType>();
+    CHECK(nt2.getAliasTarget() == &nt);
+    CHECK(nt2.getResolutionFunction() == nt.getResolutionFunction());
+}
+
 TEST_CASE("Untagged union containing a tagged union with dynamic members") {
     // Dynamic types and chandles can only be members of tagged unions [7.3.2], and
     // the members of a nested tagged union are members of the outer union too.
@@ -4409,4 +4485,46 @@ endmodule
     REQUIRE(diags.size() == 2);
     CHECK(diags[0].code == diag::BadAssignment);
     CHECK(diags[1].code == diag::NoImplicitConversion);
+}
+
+TEST_CASE("Declarators of one anonymous struct or union declaration share a type") {
+    auto tree = SyntaxTree::fromText(R"(
+module m #(parameter int W = 1)(input struct packed { logic [W-1:0] a; } p1, p2);
+    struct { int a; } s1[2], s2;
+    union packed { int a; } u1, u2;
+    struct { struct { int x; } f1, f2; } n;
+    wire struct packed { logic b; } w1, w2;
+    struct { int a; } s3;
+endmodule
+
+module top;
+    m #(1) m1(.p1('0), .p2('0));
+    m #(4) m2(.p1('0), .p2('0));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    auto type = [&](std::string_view path) -> const Type& {
+        return root.lookupName<ValueSymbol>(path).getType();
+    };
+
+    CHECK(&type("top.m1.p1") == &type("top.m1.p2"));
+    CHECK(&type("top.m1.s1").getArrayElementType()->getCanonicalType() ==
+          &type("top.m1.s2").getCanonicalType());
+    CHECK(&type("top.m1.u1") == &type("top.m1.u2"));
+    CHECK(&type("top.m1.w1") == &type("top.m1.w2"));
+    CHECK(&type("top.m1.s2") != &type("top.m1.s3"));
+    CHECK(&type("top.m1.p1") != &type("top.m2.p1"));
+
+    auto& nested = type("top.m1.n").getCanonicalType().as<Scope>();
+    CHECK(&nested.find("f1")->as<FieldSymbol>().getType() ==
+          &nested.find("f2")->as<FieldSymbol>().getType());
+
+    CHECK(type("top.m1.s1").toString() == "struct{int a;}m.s$2$[0:1]");
+    CHECK(type("top.m1.s2").toString() == "struct{int a;}m.s$2");
+    CHECK(type("top.m1.u2").toString() == "union packed{int a;}m.u$1");
 }

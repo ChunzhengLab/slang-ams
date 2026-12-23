@@ -913,6 +913,31 @@ endmodule
     CHECK(diags[3].code == diag::TimingInFuncNotAllowed);
 }
 
+TEST_CASE("Intra-assignment timing controls not allowed on compound assignments") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int i;
+    event e;
+    initial begin
+        i += #1 1;
+        i -= @(e) 1;
+        i <<= repeat (2) @(e) 1;
+        i = #1 1;
+        i <= @(e) 1;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::TimingControlNotAllowed);
+    CHECK(diags[1].code == diag::TimingControlNotAllowed);
+    CHECK(diags[2].code == diag::TimingControlNotAllowed);
+}
+
 TEST_CASE("Statement labels") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1827,6 +1852,25 @@ endmodule
     CHECK(diags[8].code == diag::TooFewArguments);
 }
 
+TEST_CASE("randsequence production value variables can be assigned") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int res;
+    initial begin
+        randsequence()
+            A : B C C { B = 3; C[2] += 1; res = B + C[1] + C[2]; };
+            int B : { return 1; };
+            int C : { return 2; };
+        endsequence
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("randsequence weight code blocks") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1988,6 +2032,22 @@ endmodule
     CHECK(diags[0].code == diag::InvalidForInitializer);
     CHECK(diags[1].code == diag::InvalidForStepExpression);
     CHECK(diags[2].code == diag::InitializerRequired);
+}
+
+TEST_CASE("for loop initializers mixing declarations and assignments") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int x, z;
+    initial for (x = 0, int y = 0, z = 1; x < 3; x++) begin end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::MixedForInitializer);
 }
 
 TEST_CASE("Additional statement block items") {
@@ -2297,6 +2357,32 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Pattern variables can be assigned") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct { int a, b; } T;
+    function automatic int f(T s);
+        case (s) matches
+            '{.x, .*}: begin
+                x += 5;
+                return x;
+            end
+        endcase
+        return 0;
+    endfunction
+
+    localparam int p = f('{1, 2});
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.p");
+    CHECK(p.getValue().integer() == 6);
+}
+
 TEST_CASE("Non-integral constant expression patterns") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -2484,11 +2570,18 @@ class Packet;
 
 	int incr = 0;
 
+	function integer set_status(output integer s);
+		s = status;
+		return s;
+	endfunction
+
 	function integer update_status();
 		update_status = status;
 		if (incr < 2) begin
 			incr = incr + 1;
 			update_status;
+			void'(update_status);
+			void'(set_status(update_status));
 		end
 
 		if (update_status == 0)

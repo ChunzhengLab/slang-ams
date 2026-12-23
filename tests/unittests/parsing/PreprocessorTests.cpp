@@ -2377,6 +2377,46 @@ TEST_CASE("Single preproc token diag location regress") {
     CHECK(diags[0].code == diag::ExpectedMember);
 }
 
+TEST_CASE("Include file name with missing closing quote keeps its last char") {
+    auto& text = "`include \"no_such_file.svh\n";
+
+    preprocess(text);
+
+    REQUIRE(diagnostics.size() == 2);
+    CHECK(diagnostics[0].code == diag::ExpectedClosingQuote);
+    CHECK(diagnostics[1].code == diag::CouldNotOpenIncludeFile);
+    REQUIRE(!diagnostics[1].args.empty());
+    CHECK(std::get<std::string>(diagnostics[1].args[0]) == "no_such_file.svh");
+}
+
+TEST_CASE("Include and line directive file names that can't be paths") {
+    // The raw bytes reach the include names as written; the `line name gets
+    // its byte through an octal escape.
+    auto& text = "`include \"\xff.svh\"\n"
+                 "`include <a\xc3"
+                 "b.svh>\n"
+                 "`line 5 \"\\377.sv\" 0\n"
+                 "`__LINE__\n";
+
+    auto result = preprocess(text);
+    auto count = [](DiagCode code) {
+        return std::ranges::count_if(diagnostics, [&](auto& d) { return d.code == code; });
+    };
+
+#if defined(_WIN32)
+    // Rejected before any path conversion, and the `line directive is
+    // skipped, so the line after it keeps its own number.
+    CHECK(result.ends_with("\n4\n"));
+    CHECK(count(diag::InvalidFileNameEncoding) == 3);
+    CHECK(count(diag::CouldNotOpenIncludeFile) == 0);
+#else
+    // Paths are plain bytes here, so the names are used as written.
+    CHECK(result.ends_with("\n5\n"));
+    CHECK(count(diag::InvalidFileNameEncoding) == 0);
+    CHECK(count(diag::CouldNotOpenIncludeFile) == 2);
+#endif
+}
+
 TEST_CASE("Preprocessor max include depth regress GH #600") {
     auto& text = R"(
 `include "local.svh"
@@ -3482,9 +3522,8 @@ endmodule
 }
 
 TEST_CASE("Preprocessor: Include inside macro with nested include in included file") {
-    // Regression test: when a macro body contains `include "X", and X itself
-    // contains another `include "Y", the paused macro expansion must not resume
-    // until X is fully processed - not when Y (a nested include inside X) finishes.
+    // When a macro body includes X, and X includes Y, the macro expansion should
+    // resume once X is finished, not when Y is.
     getSourceManager().assignText("macro_nested_body.svh", R"(
 `ifndef _macro_nested_body_svh
 `define _macro_nested_body_svh
@@ -4040,11 +4079,8 @@ TEST_CASE("allowMissingProtectedScopeEnd - no false fabrication when scope is in
 }
 
 TEST_CASE("Nested token paste in parameterized macro GH #1782") {
-    // Token paste forming a macro invocation should be expanded before
-    // being passed as an argument to an inner macro. Without the fix,
-    // `PARAM_NAME_``_sum_var with _sum_var=sum would form `PARAM_NAME_sum
-    // but fail to expand it, then paste _INT/_FRAC onto it in an inner macro
-    // producing `PARAM_NAME_sum_INT which is not a defined macro.
+    // A token paste that forms a macro usage should be expanded before
+    // being passed as an argument to an inner macro.
     auto& text = R"(
 `define DEF(d,v) \
   `ifndef d \
@@ -4181,4 +4217,76 @@ endmodule
     std::string result = preprocess(text);
     CHECK(result == expected);
     CHECK_DIAGNOSTICS_EMPTY;
+}
+
+TEST_CASE("Pragma protect raw data with a byte count that overruns the region") {
+    auto& text = R"(
+module m;
+`pragma protect begin_protected
+`pragma protect encoding=(enctype="raw", bytes=8), data_block
+abc
+def
+`pragma protect end_protected
+logic x;
+endmodule
+)";
+
+    auto result = preprocess(text);
+    CHECK(result == "\nmodule m;\nlogic x;\nendmodule\n");
+
+    REQUIRE(diagnostics.size() == 2);
+    CHECK(diagnostics[0].code == diag::ProtectEncodingBytes);
+    CHECK(diagnostics[1].code == diag::ProtectedEnvelope);
+}
+
+TEST_CASE("Pragma protect data block continues after an included file ends") {
+    SourceManager sm;
+    sm.setDisableProximatePaths(true);
+    auto includePath = (fs::temp_directory_path() / "slang_protect_begin.svh").string();
+    auto rootPath = (fs::temp_directory_path() / "slang_protect_root.sv").string();
+    sm.assignText(includePath,
+                  "`pragma protect begin_protected\n"
+                  "`pragma protect encoding=(enctype=\"base64\", bytes=7), data_block\n");
+
+    auto tree = SyntaxTree::fromFileInMemory(R"(
+module m;
+`include "slang_protect_begin.svh"
+ABCD1234
+FG==
+`pragma protect end_protected
+logic x;
+endmodule
+)",
+                                             sm, "", rootPath);
+
+    auto& diags = tree->diagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ProtectedEnvelope);
+}
+
+TEST_CASE("Pragma protect digest_block outside an envelope") {
+    auto& text = R"(
+module m;
+`pragma protect data_keyname="k1"
+`pragma protect digest_block
+logic a;
+`pragma protect begin
+logic b;
+`pragma protect end
+endmodule
+)";
+
+    auto result = preprocess(text);
+    CHECK(result == "\nmodule m;\nlogic a;\nlogic b;\nendmodule\n");
+    CHECK(diagnostics.empty());
+}
+
+TEST_CASE("Macro arg implicit concat that joins nothing does not loop") {
+    auto& text = R"(
+`define A(n) n
+`A(7a`b)
+)";
+
+    preprocess(text);
+    CHECK(!diagnostics.empty());
 }

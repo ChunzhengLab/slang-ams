@@ -101,7 +101,8 @@ void CommandLine::setGroup(std::string_view name) {
 }
 
 void CommandLine::addInternal(std::string_view name, OptionStorage storage, std::string_view desc,
-                              std::string_view valueName, bitmask<CommandLineFlags> flags) {
+                              std::string_view valueName, bitmask<CommandLineFlags> flags,
+                              bool singleValueCallback) {
     if (name.empty())
         SLANG_THROW(std::invalid_argument("Name cannot be empty"));
 
@@ -112,6 +113,7 @@ void CommandLine::addInternal(std::string_view name, OptionStorage storage, std:
     option->group = currentGroup;
     option->storage = std::move(storage); // NOLINT
     option->flags = flags;
+    option->singleValueCallback = singleValueCallback;
 
     while (true) {
         size_t index = name.find_first_of(',');
@@ -838,28 +840,39 @@ void CommandLine::Option::set(std::string_view name, std::string_view value, boo
     auto savedLoc = std::exchange(parent.currentLocation, loc);
     auto guard = ScopeGuard([&] { parent.currentLocation = savedLoc; });
 
-    std::visit(
+    bool applied = std::visit(
         [&](auto&& arg) {
-            if constexpr (std::is_same_v<OptionStrCallback, std::decay_t<decltype(arg)>>) {
+            using T = std::decay_t<decltype(arg)>;
+            if constexpr (std::is_same_v<OptionStrCallback, T>) {
+                // A lower priority value never replaces an existing one.
+                if (singleValueCallback && ignoreDup && valueSource != ValueSource::None)
+                    return false;
                 set(arg, name, value, loc);
             }
-            else if constexpr (std::is_same_v<OptionBoolCallback, std::decay_t<decltype(arg)>>) {
+            else if constexpr (std::is_same_v<OptionBoolCallback, T>) {
                 set(arg, name, value, loc);
             }
             else {
                 if (!allowValue(*arg)) {
-                    if (!ignoreDup) {
+                    // A lower priority value never replaces an existing one.
+                    if (ignoreDup)
+                        return false;
+
+                    if (valueSource != ValueSource::Overridable) {
                         parent.addError(
                             fmt::format("more than one value provided for argument '{}'", name),
                             loc);
+                        return false;
                     }
                 }
-                else {
-                    set(*arg, name, value, loc);
-                }
+                set(*arg, name, value, loc);
             }
+            return true;
         },
         storage);
+
+    if (applied)
+        valueSource = ignoreDup ? ValueSource::Overridable : ValueSource::Explicit;
 }
 
 std::optional<bool> CommandLine::Option::parseBool(std::string_view name, std::string_view value,

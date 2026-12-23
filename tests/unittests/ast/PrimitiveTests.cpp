@@ -469,7 +469,11 @@ endprimitive
 
     Compilation compilation;
     compilation.addSyntaxTree(tree);
-    NO_COMPILATION_ERRORS;
+    // The edet table has a conflict: for a (0x) transition with a current state
+    // of 0, the (?x) row gives 1 but the (??) row keeps the state at 0.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::UdpDupDiffOutput);
 }
 
 TEST_CASE("UDP table rows with no input fields") {
@@ -578,109 +582,126 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 6);
-    CHECK(diags[0].code == diag::UdpDupDiffOutput);
-    CHECK(diags[1].code == diag::UdpDupDiffOutput);
-    CHECK(diags[2].code == diag::UdpDupDiffOutput);
-    CHECK(diags[3].code == diag::UdpDupDiffOutput);
-    CHECK(diags[4].code == diag::UdpDupDiffOutput);
-    CHECK(diags[5].code == diag::UdpDupDiffOutput);
+    REQUIRE(diags.size() == 7);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::UdpDupDiffOutput);
 }
 
 TEST_CASE("UDP overlapping inputs with compatible outputs") {
     auto tree = SyntaxTree::fromText(R"(
- primitive X1 (q, clk, d);
+primitive X1 (q, clk, d, _c, _s);
+    output reg q;
+    input clk, d, _c, _s;
+    table
+    // clk in  _c  _s  : Qt  : Qt+1
+    r    0    1   1  : ?   :  0;
+    *    0    ?   1  : 0   :  -;
+    endtable
+endprimitive
+primitive X2 (q, a, b);
+    output reg q;
+    input a, b;
+    table
+    1 0 : ? : - ;
+    1 0 : 1 : 1 ;
+    0 1 : b : - ;
+    0 1 : 0 : 0 ;
+    0 0 : 1 : 1 ;
+    0 0 : ? : - ;
+    endtable
+endprimitive
+primitive X3 (q, clk, d);
     output reg q;
     input clk, d;
     table
-    // clk in  : Qt  : Qt+1
     r    0   : ?   :  0;
-    *    0   : 0   :  -;
-    *    ?   : b   :  -;
-    ?    *   : b   :  -;
+    r    1   : ?   :  1;
+    n    ?   : ?   :  -;
+    ?    *   : ?   :  -;
     endtable
- endprimitive
- primitive X2 (q, clk, d);
-    output reg q;
-    input clk, d;
-    table
-    // clk in  : Qt  : Qt+1
-    r    0   : 1   :  -;
-    *    0   : ?   :  1;
-    *    ?   : b   :  -;
-    ?    *   : b   :  -;
-    endtable
- endprimitive
- primitive X3 (q, clk, d);
-    output reg q;
-    input clk, d;
-    table
-    // clk in  : Qt  : Qt+1
-    r    0   : ?   :  -;
-    *    0   : ?   :  0;
-    *    1   : ?   :  0;
-    r    1   : ?   :  -;
-    *    ?   : b   :  -;
-    ?    *   : b   :  -;
-    endtable
- endprimitive
- primitive X4 (q, clk, d);
-    output reg q;
-    input clk, d;
-    table
-    // clk in  : Qt  : Qt+1
-    r    0   : ?   :  -;
-    *    0   : ?   :  1;
-    *    1   : ?   :  1;
-    r    1   : ?   :  -;
-    *    ?   : b   :  -;
-    ?    *   : b   :  -;
-    endtable
- endprimitive
- primitive X5 (q, clk, d);
-    output reg q;
-    input clk, d;
-    table
-    // clk in  : Qt  : Qt+1
-    r    0   : ?   :  -;
-    *    0   : ?   :  x;
-    *    1   : ?   :  x;
-    r    1   : ?   :  -;
-    *    ?   : b   :  x;
-    ?    *   : b   :  -;
-    endtable
- endprimitive
- primitive X6 (q, clk, d);
-    output reg q;
-    input clk, d;
-    table
-    // clk in  : Qt  : Qt+1
-    r    0   : b   :  -;
-    *    0   : ?   :  0;
-    *    1   : ?   :  0;
-    r    1   : b   :  -;
-    *    ?   : b   :  -;
-    ?    *   : b   :  -;
-    endtable
- endprimitive
-primitive X7 (q, clk, d);
-    output reg q;
-    input clk, d;
-    table
-    // clk in  : Qt  : Qt+1
-    r    0   : b   :  -;
-    *    0   : ?   :  1;
-    *    1   : ?   :  1;
-    r    1   : b   :  -;
-    *    ?   : b   :  -;
-    ?    *   : b   :  -;
-    endtable
- endprimitive
+endprimitive
 )");
 
     Compilation compilation;
     compilation.addSyntaxTree(tree);
-    NO_COMPILATION_ERRORS;
+    for (auto& diag : compilation.getAllDiagnostics())
+        CHECK(!diag.isError());
+}
+
+TEST_CASE("UDP overlapping inputs with conflicting outputs via '-'") {
+    auto tree = SyntaxTree::fromText(R"(
+primitive p1(o, a, b);
+    output o; reg o;
+    input a, b;
+    table
+    1 0 : ? : - ;
+    1 0 : 1 : 0 ;
+    endtable
+endprimitive
+primitive p2(o, a, b);
+    output o; reg o;
+    input a, b;
+    table
+    1 0 : 0 : 1 ;
+    1 0 : b : - ;
+    endtable
+endprimitive
+primitive p3(o, a, b);
+    output o; reg o;
+    input a, b;
+    table
+    0 ? : ? : - ;
+    0 1 : 0 : 1 ;
+    endtable
+endprimitive
+primitive p4 (q, clk, d);
+    output reg q;
+    input clk, d;
+    table
+    r    0   : ?   :  0;
+    *    ?   : b   :  -;
+    endtable
+endprimitive
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter({diag::UdpCoverage});
+    REQUIRE(diags.size() == 4);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::UdpDupDiffOutput);
+}
+
+TEST_CASE("UDP all-x rows that keep an 'x' state") {
+    auto tree = SyntaxTree::fromText(R"(
+primitive p1(output reg q, input a, b);
+    table
+        x x : x : - ;
+    endtable
+endprimitive
+
+primitive p2(output reg q, input a, b);
+    table
+        x x : ? : - ;
+    endtable
+endprimitive
+
+primitive p3(output reg q, input a, b);
+    table
+        x x : 0 : - ;
+    endtable
+endprimitive
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    // The first row keeps state 'x' so it's fine; the next two can keep 0 or 1.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::UdpAllX);
+    CHECK(diags[1].code == diag::UdpAllX);
 }
 
 TEST_CASE("More UDP error cases") {
@@ -1004,4 +1025,111 @@ endmodule
     REQUIRE(diags.size() == 2);
     CHECK(diags[0].code == diag::UndeclaredIdentifier);
     CHECK(diags[1].code == diag::UndeclaredIdentifier);
+}
+
+TEST_CASE("Bidirectional switch arrays slice their terminals") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    wire [3:0] v, u;
+    wire [7:0] x;
+    wire a, c;
+
+    rtran g1[3:0](v, u);
+    rtranif1 g2[1:0](v[1:0], u[3:2], c);
+    rtran g3[3:0](a, u);
+    tran g4[3:0](x, u);
+    rtran g5[3:0](v + 1, u);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::PortConnArrayMismatch);
+    CHECK(diags[1].code == diag::PortConnArrayMismatch);
+}
+
+TEST_CASE("Resistive switch terminals must be scalar") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    wire [3:0] v, u;
+    wire a, b, c;
+    wire w[2];
+
+    rtran g1(v, u);
+    rtranif1 g2(v[1:0], u[3:2], c);
+    rtranif0 g3(a, {b}, c);
+
+    rtran g4(a, b);
+    rtranif1 g5(v[0], u[1], c);
+    rtranif0 g6(w[0], a, c);
+    rtran g7[3:0](v, u);
+    tran g8(v, u);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    size_t count = 0;
+    for (auto& diag : compilation.getAllDiagnostics()) {
+        if (diag.isError()) {
+            CHECK(diag.code == diag::RTranTerminalNotScalar);
+            count++;
+        }
+    }
+    CHECK(count == 5);
+}
+
+TEST_CASE("UDP uppercase B in output field") {
+    auto tree = SyntaxTree::fromText(R"(
+primitive p1(o, a, b);
+    output o;
+    input a, b;
+    table
+        0 1 : B ;
+        0 B : 1 ;
+    endtable
+endprimitive
+
+primitive p2(o, a, b);
+    output o;
+    reg o;
+    input a, b;
+    table
+        0 1 : 0 : B ;
+    endtable
+endprimitive
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::UdpInvalidOutput);
+    CHECK(diags[1].code == diag::UdpInvalidOutput);
+}
+
+TEST_CASE("UDP initial values must use init_val forms") {
+    auto tree = SyntaxTree::fromText(R"(
+primitive p1(output reg q, input a); initial q = 1'h1; table 0 : ? : 1; 1 : ? : 0; endtable endprimitive
+primitive p2(output reg q, input a); initial q = 1'd1; table 0 : ? : 1; 1 : ? : 0; endtable endprimitive
+primitive p3(output reg q, input a); initial q = 1'o0; table 0 : ? : 1; 1 : ? : 0; endtable endprimitive
+primitive p4(output reg q, input a); initial q = 'b1; table 0 : ? : 1; 1 : ? : 0; endtable endprimitive
+primitive p5(output reg q, input a); initial q = (1); table 0 : ? : 1; 1 : ? : 0; endtable endprimitive
+primitive p6(output reg q, input a); initial q = 1'b1; table 0 : ? : 1; 1 : ? : 0; endtable endprimitive
+primitive p7(output reg q, input a); initial q = 1'BX; table 0 : ? : 1; 1 : ? : 0; endtable endprimitive
+primitive p8(output reg q, input a); initial q = 0; table 0 : ? : 1; 1 : ? : 0; endtable endprimitive
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 5);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::PrimitiveInitValForm);
 }

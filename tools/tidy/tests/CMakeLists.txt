@@ -8,6 +8,7 @@ add_executable(
   ../../../tests/unittests/main.cpp
   ../../../tests/unittests/Test.cpp
   TidyConfigParserTest.cpp
+  LegacyTidyConfigParserTest.cpp
   OnlyAssignedOnResetTest.cpp
   RegisterHasNoResetTest.cpp
   NoLatchesOnDesignTest.cpp
@@ -42,8 +43,19 @@ add_executable(
   TypedefNameTest.cpp
   StructFieldsInSameProcessTest.cpp
   ConcurrentAssertHasFailActionTest.cpp
+  RoseFellOnMultiBitExpressionTest.cpp
   ConditionalOperatorPrecedenceTest.cpp
-  UserClassDerivesFromUVMBaseTest.cpp)
+  UserClassDerivesFromUVMBaseTest.cpp
+  ArraySumOverflowTest.cpp
+  RandDynamicArrayHasSizeConstraintTest.cpp
+  NoRandomSystemFunctionInConstraintTest.cpp
+  DistItemsOverlapTest.cpp
+  NoVoidCastOfRandomizeTest.cpp
+  DpiCallInClockedBlockTest.cpp
+  CovergroupNotConstructedTest.cpp
+  DpiFourStateToTwoStateArgTest.cpp
+  NoFourStateDpiArgsTest.cpp
+  NoFourStateDpiReturnTest.cpp)
 
 target_link_libraries(tidy_unittests PRIVATE Catch2::Catch2 slang_tidy_obj_lib)
 target_compile_definitions(tidy_unittests PRIVATE UNITTESTS)

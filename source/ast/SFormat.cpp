@@ -465,7 +465,11 @@ struct TypeVisitor {
                 return;
             }
         }
-        buffer.append(arg.toString());
+
+        if (arg.isInteger())
+            appendInt(arg.integer());
+        else
+            buffer.append(arg.toString());
     }
 
     void visit(const PackedStructType& type, const ConstantValue& arg) {
@@ -630,8 +634,20 @@ struct TypeVisitor {
     void visit(const T&, const ConstantValue& arg) {
         if (isStringLiteral)
             buffer.append(arg.convertToStr().toString());
+        else if (arg.isInteger())
+            appendInt(arg.integer());
         else
             buffer.append(arg.toString());
+    }
+
+    // Integral values print the way they would unformatted [21.2.1.6], i.e. in
+    // decimal without a size or base prefix. Other tools don't pad them.
+    void appendInt(const SVInt& value) {
+        std::string str;
+        FormatOptions options;
+        options.width = 0;
+        formatInt(str, value, LiteralBase::Decimal, options);
+        buffer.append(str);
     }
 
     template<typename T>
@@ -661,12 +677,9 @@ void formatPattern(std::string& result, const ConstantValue& arg, const Type& ty
     result += visitor.buffer.str();
 }
 
-// A class handle, a chandle, or the null literal has no integer value:
-// convertToInt() yields an invalid ConstantValue for them. The format-string
-// checker (checkArgType) permits these types for the integer/char specifiers
-// (%h %x %d %o %b %c), so instead of dereferencing the missing value (which does
-// std::get<SVInt> on the wrong variant and aborts with an internal error) format
-// them as their numeric value, which is zero for a null handle.
+// Class handles, chandles, and null don't convert to integers, but checkArgType
+// allows them for the integer and character format specifiers, so format them
+// as zero.
 static SVInt toFormatInt(const ConstantValue& arg) {
     auto cv = arg.convertToInt();
     if (cv.bad())

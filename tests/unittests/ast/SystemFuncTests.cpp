@@ -293,6 +293,23 @@ endmodule
     CHECK(diags[7].code == diag::QueryOnAssociativeNonIntegral);
 }
 
+TEST_CASE("sreadmem with a non-memory first argument") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic [7:0] notmem;
+    initial $sreadmemb(notmem, 0, 3, "01");
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::BadSystemSubroutineArg);
+    CHECK(compilation.getSourceManager()->getColumnNumber(diags[0].location) == 24);
+}
+
 TEST_CASE("Methods allowed in constant context") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1634,7 +1651,7 @@ module m(input logic clk);
     bit w3;
     assign w2 = $random();
     assign w3 = $countdrivers(n);
-    assign w4 = $sscanf(str, "%d");
+    assign w4 = $sscanf(str, "abc");
     a1: assert property (@(posedge clk) $random != 0);
     always @($random) x = 1;
 
@@ -1836,6 +1853,20 @@ endmodule
     CHECK(diags[11].code == diag::ExpressionNotAssignable);
 }
 
+TEST_CASE("PLA system task literal inputs aren't range checked") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic [1:7] mem[1:3];
+    logic [1:3] o;
+    initial $async$and$array(mem, 7'b1010101, o);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("Non-standard system funcs") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -2013,6 +2044,26 @@ endmodule
         errorLines.push_back(int(compilation.getSourceManager()->getLineNumber(diag.location)));
     }
     CHECK(errorLines == std::vector<int>{10});
+}
+
+TEST_CASE("Scope arguments of system tasks in a class in $unit name top-level instances") {
+    // The class isn't inside any instance, so a top-level instance found by
+    // searching upward from it is still an upward match.
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    task t;
+        $printtimescale(top);
+        $dumpvars(0, top);
+    endtask
+endclass
+
+module top;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
 }
 
 TEST_CASE("Weak References") {
@@ -2197,7 +2248,7 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 2);
     CHECK(diags[0].code == diag::AutoFromNonProcedural);
-    CHECK(diags[1].code == diag::AutoFromNonProcedural);
+    CHECK(diags[1].code == diag::AutoInAssertionClock);
 }
 
 TEST_CASE("$isunbounded of non-param name") {
@@ -2368,12 +2419,24 @@ module m;
         $stacktrace;
         s = $stacktrace;
     end
+
+    function automatic void f;
+        $stacktrace;
+        void'($stacktrace);
+    endfunction
 endmodule
 )");
 
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+
+    // A void cast calls a function [13.4.1], so only the bare statement is the task.
+    auto& f = compilation.getRoot().lookupName<SubroutineSymbol>("m.f");
+    auto& stmts = f.getBody().as<StatementList>().list;
+    REQUIRE(stmts.size() == 2);
+    CHECK(stmts[0]->as<ExpressionStatement>().expr.type->isVoid());
+    CHECK(stmts[1]->as<ExpressionStatement>().expr.type->isString());
 }
 
 TEST_CASE("Annex D option system tasks and functions") {
@@ -2383,6 +2446,7 @@ module m;
     initial begin : baz
         bit f;
         int a, b, c, d, e;
+        real r;
         f = $countdrivers(m.n, a, b, c, d, e);
         $list;
         $list(m);
@@ -2397,7 +2461,7 @@ module m;
         $reset("SDF");
         $incsave("SDF");
         $scope(m.baz);
-        c = $scale(m);
+        r = $scale(m.n);
         $showscopes;
         $showscopes(1);
         $showvars;
@@ -2499,9 +2563,8 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 2);
-    CHECK(diags[0].code == diag::UnusedResult);
-    CHECK(diags[1].code == diag::FormatMismatchedType);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::VoidCallValue);
 }
 
 TEST_CASE("Format args with type parameter types are not checked -- GH #2173") {
@@ -2792,13 +2855,15 @@ TEST_CASE("Queue method errors") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
     int q[$];
+    string s;
     initial begin
         q.pop_front(1);    // too many args
         q.push_back();     // too few args
         q.insert();        // too few args (needs 2)
-        q.insert(3.5, 1);  // non-integral index
+        q.insert(3.5, 1);  // real index is converted
         q.delete(1, 2);    // too many args
-        q.delete(3.5);     // non-integral arg
+        q.delete(3.5);     // real index is converted
+        q.delete(s);       // not convertible
     end
 endmodule
 )");
@@ -2807,13 +2872,14 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 6);
+    REQUIRE(diags.size() == 7);
     CHECK(diags[0].code == diag::TooManyArguments);
     CHECK(diags[1].code == diag::TooFewArguments);
     CHECK(diags[2].code == diag::TooFewArguments);
-    CHECK(diags[3].code == diag::BadSystemSubroutineArg);
+    CHECK(diags[3].code == diag::ConstantConversion);
     CHECK(diags[4].code == diag::TooManyArguments);
-    CHECK(diags[5].code == diag::BadSystemSubroutineArg);
+    CHECK(diags[5].code == diag::ConstantConversion);
+    CHECK(diags[6].code == diag::NoImplicitConversion);
 }
 
 TEST_CASE("Queue method out-of-bounds eval") {
@@ -2906,8 +2972,9 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::SysFuncNotConst);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::SignConversion);
+    CHECK(diags[1].code == diag::SysFuncNotConst);
 }
 
 TEST_CASE("Iterator index method errors") {
@@ -3564,7 +3631,6 @@ module k;
         $printtimescale(k);
         $list(k);
         $scope(k);
-        c = $scale(k);
         c = $timeunit(k);
         c = $timeprecision(k);
         $dumpports(k);
@@ -3579,7 +3645,6 @@ module m;
         $printtimescale(m);
         $list(m);
         $scope(m);
-        c = $scale(m);
         c = $timeunit(m);
         c = $timeprecision(m);
         $dumpports(m);
@@ -3593,7 +3658,6 @@ module leaf;
         $printtimescale(b);
         $list(b);
         $scope(b);
-        c = $scale(b);
         c = $timeunit(b);
         c = $timeprecision(b);
         $dumpports(b);
@@ -3618,4 +3682,200 @@ endmodule
     Compilation compilation(options);
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Scanf format string checking") {
+    auto tree = SyntaxTree::fromText(R"(
+typedef struct { int a; } us_t;
+class C #(type T = int);
+    T t;
+    function void f(string s);
+        void'($sscanf(s, "%s", t));
+    endfunction
+endclass
+
+module m;
+    string s, fmt;
+    int i, j, fd;
+    logic [7:0] b;
+    real r;
+    byte ba[4];
+    us_t us;
+    C #(real) c;
+    initial begin
+        // Valid uses.
+        i = $sscanf(s, "%d %h %x %o %b %c", i, b, i, b, i, b);
+        i = $sscanf(s, "%D %H %X %O %B %C %S", i, b, i, b, i, b, s);
+        i = $sscanf(s, "%e %f %g %t", r, r, r, r);
+        i = $sscanf(s, "%d %f", r, i);
+        i = $sscanf(s, "%s %s %s %m", s, b, ba, s);
+        i = $sscanf(s, "%u %z %v", i, b, b);
+        i = $sscanf(s, "%*d %5d %*10s %3s abc%%", i, s);
+        i = $fscanf(fd, "%d:%d", i, j);
+        i = $sscanf(s, fmt, i, j, r);
+        i = $sscanf(s, "no conversions");
+
+        // Invalid uses.
+        i = $sscanf(s, "%d %d", i);
+        i = $sscanf(s, "%d", i, j);
+        i = $sscanf(s, "%q", i);
+        i = $sscanf(s, "%5.2f", r);
+        i = $sscanf(s, "%d", us);
+        i = $sscanf(s, "%s", r);
+        i = $sscanf(s, "%u", r);
+        i = $fscanf(fd, "%f", s);
+        i = $sscanf(s, "abc %");
+        i = $sscanf(s, "%d", );
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 10);
+    CHECK(diags[0].code == diag::FormatNoArgument);
+    CHECK(diags[1].code == diag::FormatTooManyArgs);
+    CHECK(diags[2].code == diag::UnknownFormatSpecifier);
+    CHECK(diags[3].code == diag::UnknownFormatSpecifier);
+    CHECK(diags[4].code == diag::FormatMismatchedType);
+    CHECK(diags[5].code == diag::FormatMismatchedType);
+    CHECK(diags[6].code == diag::FormatMismatchedType);
+    CHECK(diags[7].code == diag::FormatMismatchedType);
+    CHECK(diags[8].code == diag::MissingFormatSpecifier);
+    CHECK(diags[9].code == diag::EmptyArgNotAllowed);
+}
+
+TEST_CASE("Value plusargs format string checking") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    string s, fmt;
+    int i;
+    logic [8*32:1] v;
+    real r;
+    initial begin
+        // Valid uses.
+        i = $value$plusargs("TEST=%d", i);
+        i = $value$plusargs("TEST=%0D", v);
+        i = $value$plusargs("TEST=%h", i);
+        i = $value$plusargs("TEST=%X", i);
+        i = $value$plusargs("TEST=%o", i);
+        i = $value$plusargs("TEST=%b", v);
+        i = $value$plusargs("FREQ=%f", r);
+        i = $value$plusargs("FREQ=%e", r);
+        i = $value$plusargs("FREQ=%G", r);
+        i = $value$plusargs("NAME=%s", s);
+        i = $value$plusargs("NAME=%s", v);
+        i = $value$plusargs("PCT%%=%d", i);
+        i = $value$plusargs(fmt, i);
+
+        // Invalid uses.
+        i = $value$plusargs("TEST=%c", i);
+        i = $value$plusargs("TEST=%m", s);
+        i = $value$plusargs("TEST=%q", i);
+        i = $value$plusargs("TEST=", i);
+        i = $value$plusargs("TEST=%d,%d", i);
+        i = $value$plusargs("NAME=%s", r);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 6);
+    CHECK(diags[0].code == diag::PlusArgsInvalidFormat);
+    CHECK(diags[1].code == diag::PlusArgsInvalidFormat);
+    CHECK(diags[2].code == diag::UnknownFormatSpecifier);
+    CHECK(diags[3].code == diag::PlusArgsFormatCount);
+    CHECK(diags[4].code == diag::PlusArgsFormatCount);
+    CHECK(diags[5].code == diag::FormatMismatchedType);
+}
+
+TEST_CASE("Queue insert and delete index argument conversion") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic int f();
+        int q[$] = {10, 20, 30};
+        real r = 1.5;
+        longint big = 64'h1_0000_0000;
+        q.insert(r, 99);   // index 2: {10, 20, 99, 30}
+        q.insert(big, 5);  // truncated to index 0: {5, 10, 20, 99, 30}
+        q.delete(r);       // index 2: {5, 10, 99, 30}
+        return q[0] * 1000 + q[2] * 10 + q.size();
+    endfunction
+
+    localparam int p = f();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    // The conversions only warn, as they would for any input argument.
+    for (auto& diag : compilation.getAllDiagnostics())
+        CHECK(!diag.isError());
+
+    auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.p");
+    CHECK(p.getValue().integer() == 5000 + 990 + 4);
+}
+
+TEST_CASE("$scale takes a time value from another module") {
+    auto tree = SyntaxTree::fromText(R"(
+`timescale 1ns/1ps
+module sub;
+    time t = 5;
+    parameter P = 10;
+    string s;
+endmodule
+
+`timescale 1us/1ps
+module top;
+    sub u();
+    real r;
+    initial begin
+        r = $scale(u.t);
+        r = $scale(u.P);
+        r = $scale(u);
+        r = $scale(u.s);
+        r = $scale(u.t + 1);
+    end
+    localparam real C = $scale(u.P);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::NotAValue);
+    CHECK(diags[1].code == diag::BadSystemSubroutineArg);
+    CHECK(diags[2].code == diag::BadSystemSubroutineArg);
+    CHECK(diags[3].code == diag::SysFuncNotConst);
+}
+
+TEST_CASE("$getpattern argument must be a memory element") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic [1:0] mem[0:3];
+    logic [1:0] mem2[2][4];
+    logic [1:0] notmem;
+    wire a, b, c, d, e, f, g, h;
+    assign {a, b} = $getpattern(mem[0]);
+    assign {c, d} = $getpattern(mem2[1][2]);
+    assign {e, f} = $getpattern(notmem);
+    assign {g, h} = $getpattern(mem[0] + 1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::ExpectedMemoryElement);
+    CHECK(diags[1].code == diag::ExpectedMemoryElement);
 }

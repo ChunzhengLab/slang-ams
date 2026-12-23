@@ -101,6 +101,7 @@ Expression& ValueExpressionBase::fromSymbol(const ASTContext& context, const Sym
     bool isUnbounded = false;
     auto& comp = context.getCompilation();
     auto flags = context.flags;
+
     if (VariableSymbol::isKind(symbol.kind) &&
         symbol.as<VariableSymbol>().lifetime == VariableLifetime::Automatic) {
 
@@ -128,7 +129,12 @@ Expression& ValueExpressionBase::fromSymbol(const ASTContext& context, const Sym
         else if (!var.flags.has(VariableFlags::RefStatic) && flags.has(DisallowedAutoVarContexts) &&
                  !isExprScopedTemp) {
             if (flags.has(ASTFlags::NonProcedural)) {
-                context.addDiag(diag::AutoFromNonProcedural, sourceRange) << symbol.name;
+                // An automatic variable can only be in scope here in a
+                // procedure, where a non-procedural event expression is the
+                // clocking event of an assertion or sampled value function.
+                auto code = flags.has(ASTFlags::EventExpression) ? diag::AutoInAssertionClock
+                                                                 : diag::AutoFromNonProcedural;
+                context.addDiag(code, sourceRange) << symbol.name;
                 return badExpr(comp, nullptr);
             }
             else if (flags.has(ASTFlags::StaticInitializer)) {
@@ -194,6 +200,15 @@ Expression& ValueExpressionBase::fromSymbol(const ASTContext& context, const Sym
     }
     else if (symbol.kind == SymbolKind::Specparam && symbol.as<SpecparamSymbol>().isPathPulse) {
         context.addDiag(diag::PathPulseInExpr, sourceRange);
+        return badExpr(comp, nullptr);
+    }
+    else if (symbol.kind == SymbolKind::ModportPort &&
+             symbol.as<ModportPortSymbol>().getType().isVoid()) {
+        // A modport port declared with an empty expression doesn't connect to
+        // anything [25.5.4], so there's nothing to reference.
+        auto& diag = context.addDiag(diag::EmptyModportPortRef, sourceRange);
+        diag << symbol.name;
+        diag.addNote(diag::NoteDeclarationHere, symbol.location);
         return badExpr(comp, nullptr);
     }
 
@@ -1025,6 +1040,7 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
 
     // Check for recursive instantiation. This is illegal for sequences, and allowed in
     // some forms for properties.
+    bool isPlaceholder = false;
     auto currInst = context.assertionInstance;
     while (currInst) {
         if (currInst->symbol == &symbol) {
@@ -1037,16 +1053,25 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
                 return badExpr(comp, nullptr);
             }
 
-            // Properties are allowed to be recursive, but we should avoid trying
-            // to expand them because that will continue forever. Instead, we want
-            // to expand one time for each unique invocation of the property and when
-            // we encounter it again we should mark a placeholder and return to stop
-            // the recursion.
-            if (currInst->isRecursive) {
+            // A default argument that instantiates its own property would bind
+            // that same default again, and so on forever. Its arguments aren't
+            // known yet, so stop with a placeholder that has no arguments.
+            if (currInst->isBindingArgs) {
                 auto& body = *comp.emplace<InvalidAssertionExpr>(nullptr);
                 return *comp.emplace<AssertionInstanceExpression>(*type, symbol, body,
                                                                   /* isRecursiveProperty */ true,
                                                                   range);
+            }
+
+            // Properties are allowed to be recursive, but we should avoid trying
+            // to expand them because that will continue forever. Instead, we want
+            // to expand one time for each unique invocation of the property and when
+            // we encounter it again we should mark a placeholder and stop the recursion
+            // once its arguments are bound, since they are what the next step of the
+            // recursion is evaluated with.
+            if (currInst->isRecursive) {
+                isPlaceholder = true;
+                break;
             }
             instance.isRecursive = true;
         }
@@ -1068,6 +1093,7 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
     SourceLocation outputLocalVarArgLoc;
     SmallVector<std::tuple<const AssertionPortSymbol*, ActualArg>, 4> actualArgs;
 
+    instance.isBindingArgs = true;
     for (auto formal : formalPorts) {
         const ASTContext* argCtx = &context;
         const PropertyExprSyntax* expr = nullptr;
@@ -1149,7 +1175,7 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
         // so the only place to detect mismatches is here, but we can't save the bound
         // form because assertion item arguments are replaced as-is for each usage.
         ActualArg arg;
-        if (!checkAssertionArg(*expr, *formal, *argCtx, arg, instance.isRecursive))
+        if (!checkAssertionArg(*expr, *formal, *argCtx, arg, instance.isRecursive || isPlaceholder))
             bad = true;
         else
             actualArgs.push_back({formal, arg});
@@ -1159,6 +1185,7 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
             outputLocalVarArgLoc = formal->location;
         }
     }
+    instance.isBindingArgs = false;
 
     // Make sure there weren't too many ordered arguments provided.
     if (orderedIndex < orderedArgs.size()) {
@@ -1178,6 +1205,17 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
             diag << symbol.name;
             bad = true;
         }
+    }
+
+    if (isPlaceholder) {
+        auto& body = *comp.emplace<InvalidAssertionExpr>(nullptr);
+        auto result = comp.emplace<AssertionInstanceExpression>(*type, symbol, body,
+                                                                /* isRecursiveProperty */ true,
+                                                                range);
+        result->arguments = actualArgs.copy(comp);
+        if (bad)
+            return badExpr(comp, result);
+        return *result;
     }
 
     ASTContext bodyContext(*symbolScope, LookupLocation::max);
@@ -1328,7 +1366,10 @@ struct CheckerArgVisitor : public ASTVisitor<CheckerArgVisitor, VisitFlags::AllG
 
         // Checker arguments that contain references to automatic variables or
         // const cast expressions can only be used in assertion expressions.
+        // Immediate and deferred assertions in checker procedures count too,
+        // matching concurrent assertions there, as other tools allow.
         if (context.flags.has(ASTFlags::AssertionExpr) ||
+            context.flags.has(ASTFlags::ImmediateAssertionCond) ||
             formal.getParentScope()->asSymbol().kind != SymbolKind::CheckerInstanceBody) {
             return;
         }
@@ -1401,8 +1442,9 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
     }
 
     // When looking up an argument reference from within another expanded
-    // argument, use that original location's context.
-    if (inst->argDetails)
+    // argument, use that original location's context. The argument may itself
+    // have been written inside an expanded argument, so keep following.
+    while (inst->argDetails)
         inst = inst->argDetails;
 
     // The only way to reference an assertion port should be from within
@@ -1428,6 +1470,14 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
     auto& formal = symbol.as<AssertionPortSymbol>();
     auto& type = formal.declaredType.getType();
     auto typeKind = type.getCanonicalType().kind;
+
+    // An input checker formal argument shall not be modified by a checker [17.2].
+    if (instanceCtx.flags.has(ASTFlags::LValue) && formal.direction == ArgumentDirection::In &&
+        formal.getParentScope()->asSymbol().kind == SymbolKind::CheckerInstanceBody) {
+        auto& diag = instanceCtx.addDiag(diag::CheckerInputModified, range) << formal.name;
+        diag.addNote(diag::NoteDeclarationHere, formal.location);
+        return badExpr(comp, nullptr);
+    }
 
     if (typeKind != SymbolKind::ErrorType && typeKind != SymbolKind::UntypedType) {
         if (instanceCtx.flags.has(ASTFlags::AssertionDelayOrRepetition)) {

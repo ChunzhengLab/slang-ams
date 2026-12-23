@@ -281,6 +281,11 @@ void ClassType::addBuiltInMethods(const Scope& scope) {
     }
 }
 
+static bool isBuiltInMethod(const Symbol& symbol) {
+    return symbol.kind == SymbolKind::Subroutine &&
+           symbol.as<SubroutineSymbol>().flags.has(MethodFlags::BuiltIn);
+}
+
 void ClassType::inheritMembers(function_ref<void(const Symbol&)> insertCB) const {
     // Check for invalid overrides of the special pre and post randomize methods.
     // Non-public visibility is checked separately since other tools allow it.
@@ -902,7 +907,11 @@ void ClassType::handleImplements(const ImplementsClauseSyntax& implementsClause,
                         else
                             derived.setOverride(parent);
                     }
-                    else if (toWrap->kind == SymbolKind::MethodPrototype) {
+                    else if (toWrap->kind == SymbolKind::MethodPrototype &&
+                             !isBuiltInMethod(*it->second)) {
+                        // Built-in methods like pre_randomize can't be redeclared as
+                        // prototypes; that already got an error in the parent, and the
+                        // built-in method here has no location to report.
                         auto& diag = context.addDiag(diag::IfaceMethodHidden, it->second->location);
                         diag << it->second->name << iface->name;
                         diag.addNote(diag::NoteDeclarationHere, toWrap->location);
@@ -1127,16 +1136,13 @@ const Type* GenericClassDefSymbol::getSpecializationImpl(
         return &comp.getErrorType();
     }
 
-    // The recursionDepth guard above only catches specializations that nest
-    // directly on the call stack. A specialization can also request another
-    // specialization of the same generic class lazily -- for example when
-    // computing the bitstream width of a class property whose type is the
-    // class itself, parameterized by a decrementing value with no base case.
-    // That chain is driven from ClassType::computeSize rather than from a
-    // nested getSpecialization call, so recursionDepth returns to zero between
-    // links and never trips, and the unbounded chain overflows the stack.
-    // Bound it explicitly by tracking, for each specialization, its depth
-    // within a chain of specializations of this same generic class.
+    // The recursionDepth check above only catches specializations that recurse
+    // directly on the call stack. A specialization can also lazily request another
+    // specialization of the same class, e.g. when computing the bitstream width of
+    // a property whose type is the class itself with a decrementing parameter and
+    // no base case. That happens via ClassType::computeSize, so recursionDepth is
+    // back to zero each time. Catch those cases by tracking how deep each
+    // specialization is in a chain of specializations of this class.
     uint32_t specChainDepth = 0;
     for (const Scope* s = context.scope; s;) {
         auto& enclosingSym = s->asSymbol();

@@ -577,6 +577,56 @@ TEST_CASE("Test CommandLine -- ignore duplicates") {
     CHECK(foo == 123);
 }
 
+struct CommandFileResult {
+    bool ok;
+    std::optional<int32_t> num;
+    std::optional<TestMode> mode;
+};
+
+// Parses args where "-f a" and "-f b" simulate driver command files.
+static CommandFileResult parseWithCommandFiles(std::string_view args) {
+    CommandFileResult result;
+    CommandLine cmdLine;
+    cmdLine.add("--num", result.num, "");
+    cmdLine.addEnum<TestMode, TestMode_traits>("--mode", result.mode, "");
+    cmdLine.add(
+        "-f",
+        [&](std::string_view file) {
+            CommandLine::ParseOptions options;
+            options.ignoreProgramName = true;
+            options.ignoreDuplicates = true;
+            cmdLine.parse(file == "a" ? "--num 1 --mode fast"sv : "--num 3 --mode slow"sv, options);
+            return ""s;
+        },
+        "");
+
+    result.ok = cmdLine.parse(args);
+    return result;
+}
+
+TEST_CASE("Test CommandLine -- command line overrides command files") {
+    for (auto args : {"prog -f a --num 2 --mode slow"sv, "prog --num 2 --mode slow -f a"sv}) {
+        auto result = parseWithCommandFiles(args);
+        CHECK(result.ok);
+        CHECK(result.num == 2);
+        CHECK(result.mode == TestMode::Slow);
+    }
+
+    auto fileOnly = parseWithCommandFiles("prog -f a"sv);
+    CHECK(fileOnly.ok);
+    CHECK(fileOnly.num == 1);
+    CHECK(fileOnly.mode == TestMode::Fast);
+
+    // Between two command files the first one wins, for enums as well.
+    auto twoFiles = parseWithCommandFiles("prog -f a -f b"sv);
+    CHECK(twoFiles.ok);
+    CHECK(twoFiles.num == 1);
+    CHECK(twoFiles.mode == TestMode::Fast);
+
+    auto twice = parseWithCommandFiles("prog -f a --num 2 --num 4"sv);
+    CHECK(!twice.ok);
+}
+
 TEST_CASE("Test CommandLine -- check setIgnoreCommand()") {
     std::optional<int32_t> foo;
 

@@ -583,9 +583,11 @@ std::span<const CheckerInstanceSymbol::Connection> CheckerInstanceSymbol::getPor
             }
         }
         else if (auto exprSyntax = argCtx.requireSimpleExpr(*expr)) {
+            // Output actuals behave like the target of a continuous assignment
+            // [17.3], even for checkers instantiated in procedures, so they
+            // can't refer to automatic variables.
             ASTContext context = argCtx;
-            if (!body.isProcedural)
-                context.flags |= ASTFlags::NonProcedural;
+            context.flags |= ASTFlags::NonProcedural;
 
             if (body.flags.has(InstanceFlags::FromBind))
                 context.flags |= ASTFlags::BindInstantiation;
@@ -620,10 +622,17 @@ public:
     CheckerMemberVisitor(const CheckerInstanceBodySymbol& body) : body(body) {}
 
     void handle(const ProceduralBlockSymbol& symbol) {
-        // Everything is allowed in final blocks, and implicit procedures created
-        // for assertions should be ignored.
-        if (symbol.procedureKind == ProceduralBlockKind::Final || symbol.isFromAssertion)
+        // Everything is allowed in final blocks.
+        if (symbol.procedureKind == ProceduralBlockKind::Final)
             return;
+
+        // Implicit procedures created for assertions don't have procedural
+        // restrictions, but their expressions are still subject to the
+        // restrictions on references to the enclosing scope [17.2].
+        if (symbol.isFromAssertion) {
+            visitAssertion(symbol);
+            return;
+        }
 
         if (symbol.procedureKind == ProceduralBlockKind::Always) {
             body.addDiag(diag::AlwaysInChecker, symbol.location);
@@ -660,14 +669,6 @@ public:
         if (inAssignmentRhs && expr.hasOutputArgs())
             body.addDiag(diag::CheckerFuncArg, expr.sourceRange);
 
-        visitDefault(expr);
-    }
-
-    void handle(const NamedValueExpression& expr) {
-        if (currBlock && expr.symbol.getType().isCovergroup()) {
-            auto& diag = body.addDiag(diag::CheckerCovergroupProc, expr.sourceRange);
-            diag.addNote(diag::NoteDeclarationHere, expr.symbol.location);
-        }
         visitDefault(expr);
     }
 
@@ -723,8 +724,11 @@ public:
 
     template<std::derived_from<Statement> T>
     void handle(const T& stmt) {
-        if (!currBlock)
+        if (!currBlock) {
+            if (inAssertion)
+                visitDefault(stmt);
             return;
+        }
 
         auto notAllowed = [&] {
             auto& diag = body.addDiag(diag::InvalidStmtInChecker, stmt.sourceRange);
@@ -762,6 +766,7 @@ public:
                     break;
                 case StatementKind::ImmediateAssertion:
                 case StatementKind::ConcurrentAssertion:
+                    return visitAssertion(stmt);
                 case StatementKind::ProceduralChecker:
                     return;
                 default:
@@ -823,6 +828,7 @@ public:
                     break;
                 case StatementKind::ImmediateAssertion:
                 case StatementKind::ConcurrentAssertion:
+                    return visitAssertion(stmt);
                 case StatementKind::ProceduralChecker:
                     return;
                 default:
@@ -838,6 +844,15 @@ public:
     void handle(const InstanceSymbol&) {}
 
 private:
+    template<typename T>
+    void visitAssertion(const T& node) {
+        auto prevBlock = std::exchange(currBlock, nullptr);
+        auto prevAssertion = std::exchange(inAssertion, true);
+        visitDefault(node);
+        currBlock = prevBlock;
+        inAssertion = prevAssertion;
+    }
+
     bool isFromChecker(const Symbol& symbol) const {
         auto scope = symbol.getParentScope();
         while (scope) {
@@ -856,6 +871,7 @@ private:
     const CheckerInstanceBodySymbol& body;
     const ProceduralBlockSymbol* currBlock = nullptr;
     bool inAssignmentRhs = false;
+    bool inAssertion = false;
 };
 
 void CheckerInstanceSymbol::verifyMembers() const {

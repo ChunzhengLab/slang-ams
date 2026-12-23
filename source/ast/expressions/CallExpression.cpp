@@ -687,8 +687,17 @@ Expression& CallExpression::createSystemCall(
                             }
                         }
                         else if (auto exSyn = context.requireSimpleExpr(*arg.expr)) {
-                            buffer.push_back(
-                                &subroutine.bindArgument(index, argContext, *exSyn, buffer));
+                            auto& argExpr = subroutine.bindArgument(index, argContext, *exSyn,
+                                                                    buffer);
+
+                            // Many system subroutines accept arguments of any type,
+                            // but a call to a void function or task still has no value.
+                            if (argExpr.kind == ExpressionKind::Call && argExpr.type->isVoid()) {
+                                argContext.addDiag(diag::VoidCallValue, argExpr.sourceRange)
+                                    << argExpr.as<CallExpression>().getSubroutineName();
+                                return badExpr(compilation, nullptr);
+                            }
+                            buffer.push_back(&argExpr);
                         }
                         else {
                             return badExpr(compilation, nullptr);
@@ -783,6 +792,15 @@ ConstantValue CallExpression::evalImpl(EvalContext& context) const {
     const SubroutineSymbol& symbol = *std::get<0>(subroutine);
     if (!checkConstant(context, symbol, sourceRange))
         return nullptr;
+
+    // A parameter override in a configuration can't call constant functions
+    // other than built-in system functions [33.4.3].
+    if (context.astCtx.flags.has(ASTFlags::ConfigParam)) {
+        auto& diag = context.addDiag(diag::ConstEvalConfigParamFunction, sourceRange);
+        diag << symbol.name;
+        diag.addNote(diag::NoteDeclarationHere, symbol.location);
+        return nullptr;
+    }
 
     // A constant function call must be to a function declared in the calling
     // design element, a package, or $unit [13.4.3], so calls by hierarchical

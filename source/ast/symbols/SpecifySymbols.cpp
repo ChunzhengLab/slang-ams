@@ -82,9 +82,20 @@ bool SpecifyBlockSymbol::checkPathTerminal(const ValueSymbol& terminal, const Ty
         return false;
     }
 
+    // A ref port cannot be used as a terminal in a specify block [25.6].
+    auto reportRef = [&] {
+        auto& diag = specifyParent.addDiag(diag::SpecifyTerminalRef, sourceRange) << terminal.name;
+        diag.addNote(diag::NoteDeclarationHere, terminal.location);
+    };
+
     if (terminal.kind == SymbolKind::ModportPort) {
         // Check that the modport port has the correct direction.
         auto portDir = terminal.as<ModportPortSymbol>().direction;
+        if (portDir == ArgumentDirection::Ref) {
+            reportRef();
+            return false;
+        }
+
         if (portDir != ArgumentDirection::InOut &&
             ((dir == SpecifyTerminalDir::Input && portDir != ArgumentDirection::In) ||
              (dir == SpecifyTerminalDir::Output && portDir != ArgumentDirection::Out))) {
@@ -102,8 +113,13 @@ bool SpecifyBlockSymbol::checkPathTerminal(const ValueSymbol& terminal, const Ty
         terminalParent.as<InstanceBodySymbol>().getDefinition().definitionKind ==
             DefinitionKind::Interface) {
         // If the signal is part of an interface then the only way we could have accessed
-        // it is through an interface port, in which case the direction is "inout" and
-        // therefore fine no matter whether this is an input or output terminal.
+        // it is through an interface port without a modport. Nets in such an interface
+        // have inout access, which is fine no matter whether this is an input or output
+        // terminal, but variables have ref access, which is not allowed [25.3.2].
+        if (terminal.kind == SymbolKind::Variable) {
+            reportRef();
+            return false;
+        }
         return true;
     }
 
@@ -112,6 +128,14 @@ bool SpecifyBlockSymbol::checkPathTerminal(const ValueSymbol& terminal, const Ty
     if (&terminalParent != &specifyParent.asSymbol()) {
         specifyParent.addDiag(diag::InvalidSpecifyPath, sourceRange);
         return false;
+    }
+
+    for (auto portRef = terminal.getFirstPortBackref(); portRef;
+         portRef = portRef->getNextBackreference()) {
+        if (portRef->port->direction == ArgumentDirection::Ref) {
+            reportRef();
+            return false;
+        }
     }
 
     if (dir == SpecifyTerminalDir::Both)
@@ -210,14 +234,23 @@ static const Expression* bindTerminal(const ExpressionSyntax& syntax,
     if (expr->bad())
         return nullptr;
 
+    // Selects of path terminals must have constant indices [30.4.2].
     const Expression* valueExpr;
     switch (expr->kind) {
-        case ExpressionKind::ElementSelect:
-            valueExpr = &expr->as<ElementSelectExpression>().value();
+        case ExpressionKind::ElementSelect: {
+            auto& select = expr->as<ElementSelectExpression>();
+            valueExpr = &select.value();
+            if (!context.eval(select.selector()))
+                return nullptr;
             break;
-        case ExpressionKind::RangeSelect:
-            valueExpr = &expr->as<RangeSelectExpression>().value();
+        }
+        case ExpressionKind::RangeSelect: {
+            auto& select = expr->as<RangeSelectExpression>();
+            valueExpr = &select.value();
+            if (!context.eval(select.left()) || !context.eval(select.right()))
+                return nullptr;
             break;
+        }
         default:
             valueExpr = expr;
             break;
@@ -274,8 +307,11 @@ struct SpecifyConditionVisitor {
             switch (expr.kind) {
                 case ExpressionKind::NamedValue:
                     if (auto sym = expr.getSymbolReference()) {
-                        // Specparams are always allowed.
-                        if (sym->kind == SymbolKind::Specparam)
+                        // Specparams are always allowed. Module parameters are
+                        // constants too; using them in a specify block already
+                        // gets the specify-param warning.
+                        if (sym->kind == SymbolKind::Specparam ||
+                            sym->kind == SymbolKind::Parameter)
                             break;
 
                         // Other references must be locally defined nets or variables.
@@ -433,15 +469,68 @@ void TimingPathSymbol::checkDuplicatePaths(TimingPathMap& timingPathMap) const {
 
     EvalContext evalCtx(ASTContext(*parent, LookupLocation::max), EvalFlags::CacheResults);
 
-    auto terminalOverlaps = [&](const Symbol& ourTerminal,
-                                const std::optional<ConstantRange>& ourRange,
-                                const Expression& otherExpr, bool& identicalRanges) {
-        if (otherExpr.getSymbolReference() != &ourTerminal)
+    // Gets the range of bits selected by a terminal expression, normalized
+    // so that the LSB is zero. If there's no selector, it's the whole range.
+    auto bitRange =
+        [&](const Expression& expr,
+            const std::optional<ConstantRange>& selected) -> std::optional<ConstantRange> {
+        if (selected)
+            return selected;
+        if (expr.kind != ExpressionKind::ElementSelect &&
+            expr.kind != ExpressionKind::RangeSelect && expr.type->isIntegral()) {
+            return ConstantRange{int32_t(expr.type->getBitWidth()) - 1, 0};
+        }
+        return std::nullopt;
+    };
+
+    // In a parallel path each source bit connects only to the destination
+    // bit at the same position [30.4.5], so a path's (input, output) pair
+    // is either the full cross product of the two ranges or its diagonal.
+    struct PathBits {
+        std::optional<ConstantRange> in;
+        std::optional<ConstantRange> out;
+        bool diagonal;
+
+        PathBits(std::optional<ConstantRange> in, std::optional<ConstantRange> out, bool parallel) :
+            in(in), out(out),
+            diagonal(parallel && in && out && in->width() == out->width() && in->width() > 1) {}
+
+        // The output bits connected to input bit `b`, as [lower, upper].
+        std::pair<int32_t, int32_t> outputsFor(int32_t b) const {
+            if (!diagonal)
+                return {out->lower(), out->upper()};
+
+            auto o = b - in->lower() + out->lower();
+            return {o, o};
+        }
+    };
+
+    auto pathsOverlap = [](const PathBits& ours, const PathBits& other) {
+        auto overlaps = [](const std::optional<ConstantRange>& a,
+                           const std::optional<ConstantRange>& b) {
+            return !a || !b || a->overlaps(*b);
+        };
+
+        if (!overlaps(ours.in, other.in) || !overlaps(ours.out, other.out))
             return false;
 
-        auto otherRange = otherExpr.evalSelector(evalCtx, /* enforceBounds */ false);
-        identicalRanges = ourRange == otherRange;
-        return !ourRange || !otherRange || ourRange->overlaps(*otherRange);
+        if (!ours.diagonal && !other.diagonal)
+            return true;
+
+        // At least one side is a parallel path with known ranges; look for
+        // an input bit whose connected output bits coincide.
+        if (!ours.in || !other.in || !ours.out || !other.out)
+            return true;
+
+        auto lo = std::max(ours.in->lower(), other.in->lower());
+        auto hi = std::min(ours.in->upper(), other.in->upper());
+        for (auto b = lo; b <= hi; b++) {
+            auto [l1, u1] = ours.outputsFor(b);
+            auto [l2, u2] = other.outputsFor(b);
+            if (l1 <= u2 && l2 <= u1)
+                return true;
+        }
+        return false;
     };
 
     auto checkDup = [&](const TimingPathSymbol& otherPath, bool identicalRanges,
@@ -505,24 +594,38 @@ void TimingPathSymbol::checkDuplicatePaths(TimingPathMap& timingPathMap) const {
                     auto& vec = inputMap[input];
                     auto inputRange = inputExpr->evalSelector(evalCtx, /* enforceBounds */ false);
 
+                    PathBits ourBits(bitRange(*inputExpr, inputRange),
+                                     bitRange(*outputExpr, outputRange),
+                                     connectionKind == ConnectionKind::Parallel);
+
                     // Look at each existing path and determine whether it's a duplicate.
                     bool alreadyAdded = false;
                     for (auto path : vec) {
                         for (auto otherOutputExpr : path->getOutputs()) {
-                            // Only a dup if the output terminals overlap.
-                            bool outputRangeIdentical;
-                            if (terminalOverlaps(*output, outputRange, *otherOutputExpr,
-                                                 outputRangeIdentical)) {
-                                for (auto otherInputExpr : path->getInputs()) {
-                                    // Only a dup if the input terminals overlap.
-                                    bool inputRangeIdentical;
-                                    if (terminalOverlaps(*input, inputRange, *otherInputExpr,
-                                                         inputRangeIdentical)) {
-                                        checkDup(*path, outputRangeIdentical && inputRangeIdentical,
-                                                 *inputExpr, *outputExpr, *otherInputExpr,
-                                                 *otherOutputExpr);
-                                    }
-                                }
+                            if (otherOutputExpr->getSymbolReference() != output)
+                                continue;
+
+                            auto otherOutputRange =
+                                otherOutputExpr->evalSelector(evalCtx, /* enforceBounds */ false);
+
+                            for (auto otherInputExpr : path->getInputs()) {
+                                if (otherInputExpr->getSymbolReference() != input)
+                                    continue;
+
+                                // Only a dup if the connected bits overlap.
+                                auto otherInputRange = otherInputExpr->evalSelector(
+                                    evalCtx, /* enforceBounds */ false);
+                                PathBits otherBits(bitRange(*otherInputExpr, otherInputRange),
+                                                   bitRange(*otherOutputExpr, otherOutputRange),
+                                                   path->connectionKind ==
+                                                       ConnectionKind::Parallel);
+                                if (!pathsOverlap(ourBits, otherBits))
+                                    continue;
+
+                                bool identicalRanges = outputRange == otherOutputRange &&
+                                                       inputRange == otherInputRange;
+                                checkDup(*path, identicalRanges, *inputExpr, *outputExpr,
+                                         *otherInputExpr, *otherOutputExpr);
                             }
                         }
 
@@ -919,12 +1022,48 @@ void SystemTimingCheckSymbol::resolve() const {
                     break;
                 }
 
+                // A net can't be a notifier; say so directly instead of
+                // letting the binding below complain about a procedural context.
+                auto notifierName = exprSyntax.as<IdentifierNameSyntax>().identifier;
+                if (auto sym = Lookup::unqualified(*context.scope, notifierName.valueText());
+                    sym && sym->kind == SymbolKind::Net) {
+                    auto& diag = context.addDiag(diag::NotifierType, exprSyntax.sourceRange());
+                    diag << sym->name << "a net"sv;
+                    diag.addNote(diag::NoteDeclarationHere, sym->location);
+                    argBuf.emplace_back();
+                    break;
+                }
+
                 ASTContext nonContinuous = context;
                 nonContinuous.flags &= ~ASTFlags::NonProcedural;
 
                 auto& expr = Expression::bindArgument(comp.getLogicType(), ArgumentDirection::Out,
                                                       {}, exprSyntax, nonContinuous);
                 argBuf.emplace_back(expr);
+
+                // The notifier is a variable declared in the module where the timing
+                // check is invoked, and is toggled between 0, 1, x, and z [31.6].
+                auto& lval = expr.kind == ExpressionKind::Assignment
+                                 ? expr.as<AssignmentExpression>().left()
+                                 : expr;
+                if (auto sym = lval.getSymbolReference(); sym && !lval.bad()) {
+                    auto& type = lval.type->getCanonicalType();
+                    if (!type.isIntegral()) {
+                        auto& diag = context.addDiag(diag::NotifierType, lval.sourceRange);
+                        diag << sym->name << *lval.type;
+                        diag.addNote(diag::NoteDeclarationHere, sym->location);
+                    }
+                    else if (sym->getParentScope() != parentParent) {
+                        auto& diag = context.addDiag(diag::NotifierNotLocal, lval.sourceRange);
+                        diag << sym->name;
+                        diag.addNote(diag::NoteDeclarationHere, sym->location);
+                    }
+                    else if (type.getBitWidth() > 1) {
+                        auto& diag = context.addDiag(diag::NotifierWidth, lval.sourceRange);
+                        diag << sym->name << *lval.type;
+                        diag.addNote(diag::NoteDeclarationHere, sym->location);
+                    }
+                }
                 break;
             }
             case SystemTimingCheckArgDef::Event:
@@ -968,7 +1107,10 @@ void SystemTimingCheckSymbol::resolve() const {
                         }
                     }
 
-                    argBuf.emplace_back(*expr, condition, edge, edgeDescriptors.copy(comp));
+                    if (!expr)
+                        argBuf.emplace_back();
+                    else
+                        argBuf.emplace_back(*expr, condition, edge, edgeDescriptors.copy(comp));
                 }
 
                 if (formal.requireEdge && argBuf.back().expr) {

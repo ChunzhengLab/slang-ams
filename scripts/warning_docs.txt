@@ -1891,6 +1891,82 @@ A DPI import task is marked 'pure', which is disallowed by SystemVerilog.
 import "DPI-C" pure task func(logic [3:0] a);
 ```
 
+-Wifnone-edge-sensitive
+The LRM only allows simple module paths to be described with an ifnone
+condition, but some tools accept edge-sensitive paths there as well.
+```
+module m(input clk, d, output q);
+    specify
+        ifnone (posedge clk => (q : d)) = 1;
+    endspecify
+endmodule
+```
+
+-Wedge-path-no-data-source
+An edge identifier (posedge, negedge, or edge) on a specify path is only allowed
+on edge-sensitive paths, which the LRM grammar requires to have a data source
+expression. Some tools accept edge identifiers on simple paths anyway.
+```
+module m(input clk, d, output q);
+    specify
+        (posedge clk => q) = 1;
+    endspecify
+endmodule
+```
+
+-Wtimescale-repeat-adds
+A time units declaration that repeats a previous one must match it exactly, so it
+cannot add a time unit or precision that wasn't previously declared. Some tools
+accept such declarations and use the newly added value.
+```
+module m;
+    timeunit 1ns;
+    timeunit 1ns/1ps;
+endmodule
+```
+
+-Wnotifier-width
+A timing check notifier is toggled between 0, 1, x, and z when a violation
+occurs, so it is expected to be a single-bit variable. This warning is issued
+for notifiers that are wider than one bit.
+```
+module m(input d, clk);
+    reg [3:0] n;
+    specify
+        $setup(d, posedge clk, 10, n);
+    endspecify
+endmodule
+```
+
+-Wudp-init-val-form
+The initial value of a sequential primitive's output must be written as one of
+1'b0, 1'b1, 1'bx, 1, or 0. Some tools accept other spellings of the same value,
+such as a different base, an unsized based literal, or a parenthesized value.
+```
+primitive p(output reg q, input a);
+    initial q = 1'h1;
+    table
+        0 : ? : 1;
+        1 : ? : 0;
+    endtable
+endprimitive
+```
+
+-Wudp-row-conflict
+Two rows in a primitive table match the same combination of inputs (including
+edges and the current state) but specify different output values. A '-' output
+means the next state is the same as the current state, so it conflicts with an
+overlapping row whenever that row specifies a different value for one of the
+current states they share. Some tools accept such tables anyway.
+```
+primitive p(output reg o, input a, b);
+    table
+        1 0 : ? : - ;
+        1 0 : 1 : 0 ;
+    endtable
+endprimitive
+```
+
 -Wspecify-condition-expr
 State-dependent path conditions in specify blocks are restricted to a subset of expression
 types and operators (see Table 30-1 in the LRM for the list of valid operators).
@@ -2098,6 +2174,17 @@ module m;
    function void f();
        s = {0: "sv1", 1: "sv2"};
    endfunction
+endmodule
+```
+
+-Wnonstandard-empty-assoc-pattern
+The LRM requires assignment patterns for associative arrays to use key:value pairs, so an
+empty `'{}` pattern is not allowed. Some tools accept it anyway and treat it as an empty
+associative array.
+```
+module m;
+   int values[int];
+   initial values = '{};
 endmodule
 ```
 
@@ -2522,6 +2609,20 @@ function automatic int get_value();
 endfunction
 ```
 
+-Wiface-method-default-not-const
+The default value for an argument of an interface class method is not a constant expression.
+The LRM requires these defaults to be constant, but some tools accept other expressions,
+such as references to static const class properties.
+```
+class constants;
+    const static int ZERO = 0;
+endclass
+
+interface class configuration;
+    pure virtual function void set_value(int value = constants::ZERO);
+endclass
+```
+
 -Wnonstandard-null-edge
 Using 'null' as the expression of an edge event is non-standard, since edge expressions must
 be integral. Some tools accept it and treat it as a constant that never triggers.
@@ -2540,6 +2641,33 @@ a packed vector of the given width, so the stream is left justified and zero fil
 ```
 module m(input [3:0] x, output [15:0] y);
     assign y = 16'({>>{x}});
+endmodule
+```
+
+-Wvirtual-iface-hier-ref
+An interface used as the type of a virtual interface contains a hierarchical reference to
+an object outside its body. The LRM forbids this, because the same virtual interface type
+can refer to different instances, and the reference cannot be resolved to a single
+object. Some tools accept it anyway.
+
+Suppressing this diagnostic is not recommended. It lets designs through that break the
+type system, and tools that accept them can silently miscompile or crash. slang does not
+resolve such references inside the virtual interface type, so expressions that depend on
+them are not checked.
+```
+module dut;
+  logic active;
+endmodule
+
+interface monitor_if;
+  wire observed = u_dut.active;
+endinterface
+
+bind dut monitor_if monitor_i();
+
+module top;
+  dut u_dut();
+  virtual monitor_if vif = u_dut.monitor_i;
 endmodule
 ```
 
@@ -3416,6 +3544,17 @@ module m;
     string s;
     int x = 5;
     initial s = $sformatf("value=%0d", x, x);
+endmodule
+```
+
+-Wplusargs-format
+The format string passed to $value$plusargs does not contain exactly one format
+specifier. The user string is expected to be a plusarg name followed by a single
+format specifier that describes how to convert the remainder of the plusarg.
+```
+module m;
+    int i;
+    initial if ($value$plusargs("TEST=", i)) $display(i);
 endmodule
 ```
 

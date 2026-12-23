@@ -154,7 +154,7 @@ angle brackets to specify the path.
 +define+<macro>=<value>[+<macro>=<value>...]
 ```
 
-Define \<macro\> to \<value\> (or `1` if \<value\> is ommitted) at the start of all source files.
+Define \<macro\> to \<value\> (or `1` if \<value\> is omitted) at the start of all source files.
 Example:
 
 @code{.ansi}
@@ -456,6 +456,10 @@ Controls the level of detail included in the CST JSON output. The available mode
 
 The default mode is `full` if this option is not specified.
 
+`--cst-json-source-info`
+
+When dumping CST to JSON, include source file, line, and column information on each syntax node.
+
 @section depfiles Dependency Files
 
 These options output various dependency files as filelists in addition to other actions.
@@ -723,7 +727,7 @@ Allow implicit call expressions (ones that lack parentheses) to be recursive fun
 The LRM states that directly recursive function calls require parentheses but many other tools
 allow this anyway so this flag can be used for compatibility purposes.
 
-`--allow-bare-value-param-assigment`
+`--allow-bare-value-param-assignment`
 
 Allow module instantiations to provide a single parameter value assignment without enclosing it
 in parentheses. SystemVerilog doesn't permit this, but some tools allow it anyway so this flag
@@ -772,7 +776,8 @@ allows hierarchical references to unnamed generate blocks via those external nam
 
 `--allow-virtual-iface-with-override`
 
-Allow interface instances that are bind/defparam targets to be assigned to virtual interfaces.
+Allow interface instances that are bind/defparam targets, or that have config rules
+applied to instances inside them, to be assigned to virtual interfaces.
 SystemVerilog doesn't permit this, but some tools allow it anyway so this flag can be used
 for compatibility purposes.
 
@@ -945,6 +950,14 @@ disable the limit. The default is 64.
 
 Don't issue an error for instantiations of unknown modules, interface, and programs.
 Alternatively, selected instantiations of unknown modules can be ignored with the `(* maybe_unknown *)` attribute.
+
+`--ignore-unused-code`
+
+Don't perform semantic checking of code that is never used by the elaborated design:
+modules, interfaces, and programs that are never instantiated, and generic classes that
+are never specialized. By default slang creates a default instance (or specialization)
+of each of these so that errors in them are reported even when they aren't used. Some
+other tools only report parse errors for such code; this option matches that behavior.
 
 `--disallow-refs-to-unknown-instances`
 

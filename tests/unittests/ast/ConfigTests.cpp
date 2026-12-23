@@ -560,9 +560,51 @@ endmodule
     CHECK(diags[4].code == diag::UnusedConfigInstance);
     CHECK(diags[5].code == diag::DupConfigRule);
     CHECK(diags[6].code == diag::ConfigInstanceWrongTop);
-    CHECK(diags[7].code == diag::ConfigParamsIgnored);
+    CHECK(diags[7].code == diag::ParameterDoesNotExist);
     CHECK(diags[8].code == diag::WarnUnknownLibrary);
     CHECK(diags[9].code == diag::NestedConfigMultipleTops);
+}
+
+TEST_CASE("Config param overrides applied to nested configs") {
+    auto tree = SyntaxTree::fromText(R"(
+module sub #(parameter P = 1, Q = 2) ();
+endmodule
+
+module top;
+    sub x();
+    sub y();
+endmodule
+
+config cs;
+    design sub;
+endconfig
+
+config cs2;
+    design sub;
+    instance sub use #(.Q(7));
+endconfig
+
+config ct;
+    design top;
+    instance top.x use cs #(.P(5)) : config;
+    instance top.y use cs2 #(.P(6)) : config;
+endconfig
+)");
+    CompilationOptions options;
+    options.topModules.emplace("ct");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    // The nested config's own overrides win over the parent's.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConfigParamsIgnored);
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("top.x.P").getValue().integer() == 5);
+    CHECK(root.lookupName<ParameterSymbol>("top.y.P").getValue().integer() == 1);
+    CHECK(root.lookupName<ParameterSymbol>("top.y.Q").getValue().integer() == 7);
 }
 
 TEST_CASE("Config rules with param overrides") {
@@ -1303,12 +1345,140 @@ endmodule : cmp
 }
 
 TEST_CASE("Configs with virtual interfaces") {
+    // None of these configs change anything inside the interface instances,
+    // so all of the virtual interface assignments are fine.
+    auto tree = SyntaxTree::fromText(R"(
+interface inner #(parameter int W = 1);
+    logic [W-1:0] b;
+endinterface
+
+interface ifc #(parameter int P = 1);
+    inner n();
+endinterface
+
+module sib #(parameter int X = 1);
+endmodule
+
+module sub #(parameter int X = 1);
+    ifc i();
+    virtual ifc v = i;
+endmodule
+
+module top;
+    ifc i1();
+    ifc i2();
+    virtual ifc v1 = i1;
+    virtual ifc #(4) v2 = i2;
+    sib s();
+    sub u();
+endmodule
+
+config cfg;
+    design top;
+    default liblist work;
+    instance top.i2 use #(.P(4));
+    instance top.s use #(.X(2));
+    instance top.u use #(.X(3));
+endconfig
+)");
+    CompilationOptions options;
+    options.topModules.emplace("cfg");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Configs that change instances inside virtual interfaces") {
+    auto tree = SyntaxTree::fromText(R"(
+interface inner #(parameter int W = 1);
+    logic [W-1:0] b;
+endinterface
+
+interface inner2;
+    logic [7:0] b;
+endinterface
+
+interface leaf;
+endinterface
+
+interface leaf2;
+endinterface
+
+interface ifc;
+    inner n();
+endinterface
+
+interface deep;
+    ifc f();
+endinterface
+
+interface other;
+    leaf l();
+endinterface
+
+module sub;
+    ifc i();
+    virtual ifc v = i;
+endmodule
+
+module top;
+    ifc i1();
+    ifc i2();
+    ifc i3();
+    deep d();
+    other o();
+    sub u();
+    virtual ifc v1 = i1;
+    virtual ifc v2 = i2;
+    virtual ifc v3 = i3;
+    virtual deep v4 = d;
+    virtual other v5 = o;
+endmodule
+
+config cfg_sub;
+    design sub;
+    instance sub.i.n use #(.W(2));
+endconfig
+
+config cfg;
+    design top;
+    default liblist work;
+    instance top.i2.n use #(.W(4));
+    instance top.i3.n use inner2;
+    instance top.d.f.n use #(.W(8));
+    instance top.u use cfg_sub;
+    cell leaf use leaf2;
+endconfig
+)");
+    CompilationOptions options;
+    options.topModules.emplace("cfg");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 5);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::VirtualIfaceConfigRule);
+
+    // The flag that allows defparam targets also allows these.
+    options.flags |= CompilationFlags::AllowVirtualIfaceWithOverride;
+    Compilation compilation2(options);
+    compilation2.addSyntaxTree(tree);
+    CHECK(compilation2.getAllDiagnostics().empty());
+}
+
+TEST_CASE("Config cell rules don't apply to virtual interface types") {
     auto tree = SyntaxTree::fromText(R"(
 config cfg1;
     design top;
     instance top.i use J;
     cell I use J;
 endconfig
+
+interface I;
+endinterface
 
 interface J;
 endinterface
@@ -1325,8 +1495,9 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::VirtualIfaceConfigRule);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::UnusedConfigCell);
+    CHECK(diags[1].code == diag::BadAssignment);
 }
 
 TEST_CASE("Configs with instance caching") {
@@ -1598,4 +1769,50 @@ endmodule
     CHECK(getValue("top.m2.V") == 3);
     CHECK(getValue("top.m2.W") == 3);
     CHECK(getValue("top.V") == 1);
+}
+
+TEST_CASE("Config parameter overrides cannot call user functions") {
+    auto tree = SyntaxTree::fromText(R"(
+package pk;
+    function automatic int f(int x);
+        return x + 1;
+    endfunction
+endpackage
+
+module adder #(parameter W = 8) ();
+endmodule
+
+module top;
+    function automatic int tf(int x);
+        return x * 2;
+    endfunction
+    adder a1 ();
+    adder a2 ();
+    adder a3 ();
+    adder a4 ();
+endmodule
+
+config cfg;
+    localparam int L = 5;
+    design top;
+    instance top.a1 use #(.W(pk::f(3)));
+    instance top.a2 use #(.W(top.tf(3)));
+    instance top.a3 use #(.W($clog2(300)));
+    instance top.a4 use #(.W(L));
+endconfig
+)");
+    CompilationOptions options;
+    options.topModules.emplace("cfg");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 2);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::ConstEvalConfigParamFunction);
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("top.a3.W").getValue().integer() == 9);
+    CHECK(root.lookupName<ParameterSymbol>("top.a4.W").getValue().integer() == 5);
 }

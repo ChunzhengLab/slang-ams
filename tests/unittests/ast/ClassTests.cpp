@@ -833,6 +833,35 @@ endmodule
     CHECK(protos.begin()->getArguments().size() == 2);
 }
 
+TEST_CASE("Defaulted super arg name clash is reported at the derived arg") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+class Base;
+    function new(int name); endfunction
+endclass
+class N1 extends Base;
+    function new(int name, default); endfunction
+endclass
+
+module m;
+    N1 n = new(1, 2);
+endmodule
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::Redefinition);
+
+    auto& sm = *compilation.getSourceManager();
+    CHECK(sm.getLineNumber(diags[0].location) == 6);
+    REQUIRE(diags[0].notes.size() == 1);
+    CHECK(sm.getLineNumber(diags[0].notes[0].location) == 3);
+}
+
 TEST_CASE("This handle in extern method default arg") {
     auto tree = SyntaxTree::fromText(R"(
 class A;
@@ -1079,6 +1108,43 @@ endmodule
     CHECK(diags[4].code == diag::LocalMemberAccess);
     CHECK(diags[5].code == diag::ProtectedMemberAccess);
     CHECK(diags[6].code == diag::ProtectedMemberAccess);
+}
+
+TEST_CASE("Local member access through a scoped name reported once") {
+    auto tree = SyntaxTree::fromText(R"(
+class Base;
+    static local int sl;
+    local typedef int T;
+endclass
+module m;
+    int x;
+    initial x = Base::sl;
+    Base::T t;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::LocalMemberAccess);
+    CHECK(diags[1].code == diag::LocalMemberAccess);
+}
+
+TEST_CASE("Process objects cannot be created with new") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    process p = new;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::NewProcessClass);
 }
 
 TEST_CASE("Constructor access visibility") {
@@ -1702,6 +1768,27 @@ endclass
     CHECK(diags[1].code == diag::IfaceNameConflict);
     CHECK(std::get<std::string>(diags[1].args[2]) == "IntfBase");
     CHECK(diags[2].code == diag::VirtualReturnMismatch);
+}
+
+TEST_CASE("Interface class redeclaring pre_randomize") {
+    auto tree = SyntaxTree::fromText(R"(
+interface class A;
+    pure virtual function void pre_randomize();
+endclass
+
+interface class B extends A;
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    // Only the bad override is reported, not a follow-on error in B
+    // against its built-in method.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::InvalidRandomizeOverride);
+    CHECK(diags[0].location.valid());
 }
 
 TEST_CASE("Interface class diamond with generics") {
@@ -2402,7 +2489,7 @@ endclass
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 21);
+    REQUIRE(diags.size() == 20);
     CHECK(diags[0].code == diag::UnknownConstraintLiteral);
     CHECK(diags[1].code == diag::UnknownConstraintLiteral);
     CHECK(diags[2].code == diag::InvalidConstraintExpr);
@@ -2412,18 +2499,40 @@ endclass
     CHECK(diags[6].code == diag::RandCInDist);
     CHECK(diags[7].code == diag::InvalidUniquenessExpr);
     CHECK(diags[8].code == diag::RandCInUnique);
-    CHECK(diags[9].code == diag::InvalidUniquenessExpr);
-    CHECK(diags[10].code == diag::InequivalentUniquenessTypes);
-    CHECK(diags[11].code == diag::TaskInConstraint);
-    CHECK(diags[12].code == diag::OutRefFuncConstraint);
-    CHECK(diags[13].code == diag::BadDisableSoft);
+    CHECK(diags[9].code == diag::InequivalentUniquenessTypes);
+    CHECK(diags[10].code == diag::TaskInConstraint);
+    CHECK(diags[11].code == diag::OutRefFuncConstraint);
+    CHECK(diags[12].code == diag::BadDisableSoft);
+    CHECK(diags[13].code == diag::BadSolveBeforeType);
     CHECK(diags[14].code == diag::BadSolveBeforeType);
-    CHECK(diags[15].code == diag::BadSolveBeforeType);
-    CHECK(diags[16].code == diag::BadSolveBefore);
-    CHECK(diags[17].code == diag::RandCInSolveBefore);
-    CHECK(diags[18].code == diag::SolveBeforeDisallowed);
-    CHECK(diags[19].code == diag::BadSolveBeforeType);
-    CHECK(diags[20].code == diag::RandCInSoft);
+    CHECK(diags[15].code == diag::BadSolveBefore);
+    CHECK(diags[16].code == diag::RandCInSolveBefore);
+    CHECK(diags[17].code == diag::SolveBeforeDisallowed);
+    CHECK(diags[18].code == diag::BadSolveBeforeType);
+    CHECK(diags[19].code == diag::RandCInSoft);
+}
+
+TEST_CASE("State variables in uniqueness constraints") {
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    localparam int P = 1;
+    rand int a;
+    int s1 = 5;
+    int arr[2];
+    byte b;
+    constraint c1 { unique {a, s1, arr}; }
+    constraint c2 { unique {a, P}; }
+    constraint c3 { unique {a, b}; }
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InvalidUniquenessExpr);
+    CHECK(diags[1].code == diag::InequivalentUniquenessTypes);
 }
 
 TEST_CASE("Range items in uniqueness constraints") {
@@ -3335,8 +3444,8 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 3);
     CHECK(diags[0].code == diag::InvalidThisHandle);
-    CHECK(diags[1].code == diag::NonStaticClassProperty);
-    CHECK(diags[2].code == diag::NonStaticClassProperty);
+    CHECK(diags[1].code == diag::InvalidSuperHandle);
+    CHECK(diags[2].code == diag::InvalidSuperHandle);
 }
 
 TEST_CASE("Super handle and class randomize used from static contexts") {
@@ -3361,7 +3470,7 @@ endclass
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 3);
     CHECK(diags[0].code == diag::NonStaticClassMethod);
-    CHECK(diags[1].code == diag::NonStaticClassProperty);
+    CHECK(diags[1].code == diag::InvalidSuperHandle);
     CHECK(diags[2].code == diag::NonStaticClassMethod);
 }
 
@@ -3422,10 +3531,8 @@ endmodule
 }
 
 TEST_CASE("Recursive generic class specialization via property") {
-    // Regression test: a generic class with a property whose type is the
-    // class itself parameterized by a decrementing value with no base case
-    // used to recurse infinitely while computing its bitstream width and
-    // overflow the stack. It should be diagnosed instead.
+    // A property whose type is the class itself with a decrementing parameter
+    // and no base case recurses when computing the bitstream width.
     auto tree = SyntaxTree::fromText(R"(
 class Tree #(int DEPTH = 3);
     Tree #(DEPTH-1) child;
@@ -6339,9 +6446,9 @@ endmodule
 
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 3);
-    CHECK(diags[0].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
-    CHECK(diags[1].code == diag::ConstEvalNonConstVariable);
-    CHECK(diags[2].code == diag::ConstEvalNonConstVariable);
+    CHECK(diags[0].code == diag::IfaceMethodDefaultNotConst);
+    CHECK(diags[1].code == diag::IfaceMethodDefaultNotConst);
+    CHECK(diags[2].code == diag::IfaceMethodDefaultNotConst);
 }
 
 TEST_CASE("Associative array size is not a random variable") {
@@ -6677,8 +6784,10 @@ class C;
     typedef struct { int first; int second; bit [3:0][1:0] ids; rand int r; } data_t;
     rand data_t data;
     constraint c1 { solve data.first before data.r; }
-    constraint c2 { unique {data.ids[0], data.ids[1]}; }
-    constraint c3 { disable soft data.second; disable soft data.r; }
+    constraint c2 { disable soft data.second; disable soft data.r; }
+
+    // Uniqueness items can be state variables, so no warning here.
+    constraint c3 { unique {data.ids[0], data.ids[1]}; }
 endclass
 )");
 
@@ -6686,11 +6795,9 @@ endclass
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 4);
+    REQUIRE(diags.size() == 2);
     CHECK(diags[0].code == diag::NonRandStructMember);
     CHECK(diags[1].code == diag::NonRandStructMember);
-    CHECK(diags[2].code == diag::NonRandStructMember);
-    CHECK(diags[3].code == diag::NonRandStructMember);
 }
 
 TEST_CASE("Uniqueness constraint item types come from the item expression") {
@@ -6712,4 +6819,27 @@ endclass
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::InequivalentUniquenessTypes);
+}
+
+TEST_CASE("this handle in the type of a class property is not a constant") {
+    auto tree = SyntaxTree::fromText(R"(
+class B0 #(int P = 3);
+endclass
+
+class C #(int Q = 1);
+endclass
+
+class B1 extends B0#(5);
+    bit [this.P-1:0] v;
+    C#(this.P) h;
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::ConstEvalClassType);
+    CHECK(diags[1].code == diag::ConstEvalClassType);
 }

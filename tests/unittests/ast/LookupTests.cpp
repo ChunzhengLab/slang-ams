@@ -239,6 +239,46 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Scoped name with a non-class type prefix") {
+    auto tree = SyntaxTree::fromText(R"(
+typedef int TI;
+module m #(type T = int);
+    int a = TI::x;
+    int b = T::x;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::NotAClass);
+    CHECK(diags[1].code == diag::NotAClass);
+}
+
+TEST_CASE("Import collision on a dotted name reported once") {
+    auto tree = SyntaxTree::fromText(R"(
+package p;
+    struct { logic [10:0] x; } s2;
+endpackage
+module m;
+    import p::*;
+    if (1) begin : s1
+        initial s2.x = 1;
+    end
+    logic s2;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ImportNameCollision);
+}
+
 TEST_CASE("Package references") {
     auto tree = SyntaxTree::fromText(R"(
 package ComplexPkg;
@@ -2497,14 +2537,10 @@ TEST_CASE("Mutually re-exporting packages resolve without crashing") {
     // a and b each import a symbol from the other and re-export it, forming a cycle
     // in the package dependency graph. Such a cycle has no valid separate-compilation
     // order and other tools reject it; slang doesn't currently diagnose it because it
-    // elaborates the whole design at once. This is a guard that export resolution stays
-    // lazy so we handle this input gracefully (no crash, infinite recursion, or
-    // spurious diagnostics) rather than a statement that cycles are legal -- resolving
-    // exports eagerly at the top of findForImport regresses to bogus errors here.
+    // elaborates the whole design at once. This test checks that we handle it without
+    // crashing or reporting spurious errors, not that such cycles are legal.
     //
-    // TODO: slang should detect package import/export cycles and report an error. When
-    // that lands, this test must be updated to expect that diagnostic instead of clean
-    // resolution.
+    // TODO: slang should detect package import/export cycles and report an error.
     auto tree = SyntaxTree::fromText(R"(
 package a;
     import b::y;
@@ -2764,6 +2800,60 @@ endmodule
     CHECK(diags[1].code == diag::CompilationUnitFromPackage);
     CHECK(diags[2].code == diag::StaticInitOrder);
     CHECK(diags[3].code == diag::HierarchicalFromPackage);
+}
+
+TEST_CASE("Package cannot refer to names imported into $unit") {
+    auto tree = SyntaxTree::fromText(R"(
+package q;
+    int y, z;
+    function int g; return 1; endfunction
+endpackage
+
+import q::*;
+import q::y;
+
+package p;
+    function int f();
+        return z + y + g();
+    endfunction
+endpackage
+
+package p2;
+    import q::*;
+    function int f();
+        return z + y + g();
+    endfunction
+endpackage
+
+module top;
+    initial $display(p::f(), p2::f(), z);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::CompilationUnitFromPackage);
+    CHECK(diags[1].code == diag::CompilationUnitFromPackage);
+    CHECK(diags[2].code == diag::CompilationUnitFromPackage);
+}
+
+TEST_CASE("Package can refer to std package items") {
+    auto tree = SyntaxTree::fromText(R"(
+package p;
+    function automatic void f();
+        process proc = process::self();
+        semaphore s = new;
+        mailbox #(int) m = new;
+    endfunction
+endpackage
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
 }
 
 TEST_CASE("Virtual interface access is not necessarily hierarchical") {

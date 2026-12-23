@@ -78,7 +78,10 @@ bool Expression::bindMembershipExpressions(const ASTContext& context, TokenKind 
     bool bad = valueRes.bad();
     bool canBeStrings = valueRes.isImplicitString();
 
-    if ((!requireIntegral && type->isAggregate()) || (requireIntegral && !type->isIntegral())) {
+    // Void values are otherwise only caught when compared against an item,
+    // which never happens for a case statement with just a default item.
+    if ((!requireIntegral && (type->isAggregate() || type->isVoid())) ||
+        (requireIntegral && !type->isIntegral())) {
         if (!bad) {
             context.addDiag(diag::BadSetMembershipType, valueRes.sourceRange)
                 << *type << keywordStr;
@@ -2112,6 +2115,7 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
     bool errored = false;
     bool unsizedWarned = false;
     bool anyStrings = false;
+    size_t numInterconnects = 0;
     bitmask<IntegralFlags> flags;
     bitwidth_t totalWidth = 0;
     SmallVector<Expression*> buffer;
@@ -2141,6 +2145,13 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
             continue;
         }
 
+        // Interconnect nets can be concatenated in a net port connection, as long as
+        // everything in the concatenation is an interconnect [6.6.8].
+        if (type.isUntypedType() && context.flags.has(ASTFlags::AllowInterconnect)) {
+            numInterconnects++;
+            continue;
+        }
+
         if (!type.isIntegral()) {
             errored = true;
             if (!context.flags.has(ASTFlags::UnknownPortConn))
@@ -2163,6 +2174,25 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
 
         if (type.isFourState())
             flags |= IntegralFlags::FourState;
+    }
+
+    if (!errored && numInterconnects) {
+        if (numInterconnects == buffer.size()) {
+            for (auto arg : buffer)
+                selfDetermined(context, arg);
+
+            // The result is untyped too; its type comes from what it connects to.
+            return *comp.emplace<ConcatenationExpression>(*buffer[0]->type, buffer.copy(comp),
+                                                          syntax.sourceRange());
+        }
+
+        for (auto arg : buffer) {
+            if (arg->type->isUntypedType()) {
+                context.addDiag(diag::BadConcatExpression, arg->sourceRange) << *arg->type;
+                break;
+            }
+        }
+        errored = true;
     }
 
     if (!errored) {
@@ -2420,14 +2450,13 @@ Expression& ReplicationExpression::fromSyntax(Compilation& compilation,
     // If the multiplier isn't constant this must be a string replication.
     EvalContext evalCtx(context, EvalFlags::CacheResults | EvalFlags::RequireConstant);
     if (ConstantValue leftVal = left.eval(evalCtx); !leftVal) {
-        // Parameters in an uninstantiated body have no values (they are forced
-        // invalid), so a multiplier that names one cannot be evaluated, and an
-        // operand that names one counts as an implicit string. Neither says
-        // the replication is a string one: `{N{E}}` with integral parameters is
-        // an ordinary vector. Typing it `string` would make every integral use
-        // of it (`~{N{E}}`, `{N{E}} + 1`) report a spurious error in a body
-        // that is never elaborated, so give up on it quietly instead. A real
-        // string operand keeps the string replication.
+        // Parameters in an uninstantiated body don't have values, so a multiplier
+        // that refers to one can't be evaluated and an operand that refers to one
+        // looks like an implicit string. That doesn't mean this is really a string
+        // replication though; `{N{E}}` with integral parameters is a normal vector,
+        // and giving it a string type would cause spurious errors in any integral
+        // use of it (e.g. `{N{E}} + 1`). Just return an invalid expression instead,
+        // unless the operand actually has a string type.
         if (context.scope->isUninstantiated() && !right->type->isString())
             return badExpr(compilation, result);
 

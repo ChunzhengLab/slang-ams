@@ -786,6 +786,92 @@ endmodule
     CHECK(diags[2].code == diag::RecursiveSequence);
 }
 
+TEST_CASE("Recursive property instance binds its arguments") {
+    auto tree = SyntaxTree::fromText(R"(
+module top(input logic clk, a, input int in);
+    property p_down(local input int n);
+        (n == 0) or (1 |=> p_down(n - 1));
+    endproperty
+
+    a1: assert property (@(posedge clk) a |-> p_down(in));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    SmallVector<const AssertionInstanceExpression*> expansions;
+    const AssertionInstanceExpression* placeholder = nullptr;
+    compilation.getRoot().visit(
+        makeVisitor([&](auto& visitor, const AssertionInstanceExpression& expr) {
+            if (expr.isRecursiveProperty)
+                placeholder = &expr;
+            else
+                expansions.push_back(&expr);
+            visitor.visitDefault(expr);
+        }));
+
+    // The instance written in the assertion is expanded, then the one in its
+    // body once, and the one in that expansion is the placeholder.
+    REQUIRE(expansions.size() == 2);
+    REQUIRE(placeholder);
+    REQUIRE(placeholder->arguments.size() == 1);
+
+    // The placeholder's actual reads the local variable of the expansion it
+    // appears in, as that expansion's actual reads the one before it.
+    auto actualReads = [](const AssertionInstanceExpression& inst) {
+        auto& actual = *std::get<const Expression*>(std::get<1>(inst.arguments[0]));
+        return actual.as<BinaryExpression>().left().getSymbolReference();
+    };
+    auto& inner = *expansions[1];
+    REQUIRE(inner.localVars.size() == 1);
+    CHECK(actualReads(*placeholder) == inner.localVars[0]);
+    CHECK(actualReads(inner) == expansions[0]->localVars[0]);
+}
+
+TEST_CASE("Recursive property instance in a default value") {
+    auto tree = SyntaxTree::fromText(R"(
+module top(input logic clk, x, y);
+    property f(property b = nexttime f()); x and b; endproperty
+    property g(a, property b = nexttime g(a)); a and b; endproperty
+    property h(property b = nexttime h()); y or b; endproperty
+
+    a1: assert property (@(posedge clk) f());
+    a2: assert property (@(posedge clk) g(x));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Assertion argument forwarded through nested argument expansions") {
+    auto tree = SyntaxTree::fromText(R"(
+module top(input logic clk, a);
+    property q(property r); r; endproperty
+    property u(z); z; endproperty
+    property t(y); q(u(y)); endproperty
+
+    a1: assert property (@(posedge clk) t(a));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    // u's argument is y, written in t's body and expanded within q's argument r.
+    bool sawInvalid = false;
+    std::string reads;
+    compilation.getRoot().visit(
+        makeVisitor([&](auto&, const InvalidExpression&) { sawInvalid = true; },
+                    [&](auto&, const NamedValueExpression& expr) { reads += expr.symbol.name; }));
+    CHECK(!sawInvalid);
+    CHECK(reads == "clka");
+}
+
 TEST_CASE("Event argument to sequence instance") {
     auto tree = SyntaxTree::fromText(R"(
 logic x,y;
@@ -1536,7 +1622,7 @@ endmodule
 
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::AutoFromNonProcedural);
+    CHECK(diags[0].code == diag::AutoInAssertionClock);
 }
 
 TEST_CASE("Assertion repetition error checking regress -- GH #1004") {
@@ -1605,6 +1691,9 @@ endmodule
     test("(a[->1:$] intersect b[*5]) within 1", diag::SeqNoMatch);
     test("(a[->1:4] intersect b[->5:$]) within 1", diag::SeqNoMatch);
     test("(a[->1:4] intersect b[->5:7]) within 1", diag::SeqNoMatch);
+    test("(1 ##4 1) intersect c[=2]");
+    test("(1 ##4 1) intersect c[->1:2]");
+    test("(1 ##4 1) within c[->2]");
 }
 
 TEST_CASE("Sequence nondegeneracy tests 2") {
@@ -2271,6 +2360,35 @@ endmodule
 
     REQUIRE(add);
     CHECK(add->type->getBitWidth() == 2);
+}
+
+TEST_CASE("AssertionExpr::isSequence") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic clk, a, b;
+    sequence s; a; endsequence
+    property p; a; endproperty
+    a1: assert property (@(posedge clk) a[*0:1] and b);
+    a2: assert property (@(posedge clk) (@(posedge clk) a[*0:1]) and b);
+    a3: assert property (@(posedge clk) s and b);
+    a4: assert property (@(posedge clk) p and b);
+    a5: assert property (@(posedge clk) (a |-> b) and b);
+    a6: assert property (@(posedge clk) (s and p) and b);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    std::vector<bool> isSequence;
+    compilation.getRoot().visit(makeVisitor([&](auto& v, const BinaryAssertionExpr& expr) {
+        if (expr.op == BinaryAssertionOperator::And)
+            isSequence.push_back(expr.isSequence());
+        v.visitDefault(expr);
+    }));
+
+    CHECK(isSequence == std::vector<bool>{true, true, true, false, false, false, false});
 }
 
 TEST_CASE("let must be declared before use with call syntax") {

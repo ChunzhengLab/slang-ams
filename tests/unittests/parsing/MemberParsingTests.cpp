@@ -6,6 +6,7 @@
 #include "slang/parsing/Parser.h"
 #include "slang/parsing/Preprocessor.h"
 #include "slang/syntax/SyntaxPrinter.h"
+#include "slang/syntax/SyntaxVisitor.h"
 
 TEST_CASE("Simple module") {
     auto& text = "module foo(); endmodule";
@@ -679,6 +680,24 @@ endmodule
     CHECK(diagnostics[4].code == diag::DriveStrengthHighZ);
 }
 
+TEST_CASE("Net type followed by reg in port declarations") {
+    auto& text = R"(
+module m(inout wire reg p, input tri logic q);
+endmodule
+
+module n(a, b);
+    inout wire reg a;
+    output wire logic b;
+endmodule
+)";
+
+    parseCompilationUnit(text);
+
+    REQUIRE(diagnostics.size() == 2);
+    CHECK(diagnostics[0].code == diag::RegAfterNettype);
+    CHECK(diagnostics[1].code == diag::RegAfterNettype);
+}
+
 TEST_CASE("Gate strength errors") {
     auto& text = R"(
 module m;
@@ -701,6 +720,24 @@ endmodule
     CHECK(diagnostics[3].code == diag::DriveStrengthNotAllowed);
     CHECK(diagnostics[4].code == diag::DelaysNotAllowed);
     CHECK(diagnostics[5].code == diag::Delay3NotAllowed);
+}
+
+TEST_CASE("Gate misplaced strength and extra delay recovery") {
+    auto& text = R"(
+module m;
+    and #1 (strong0, strong1) g1(a, b, c);
+    nmos #(1, 2, 3, (4)) g2(a, b, c);
+    wire #(1, 2, 3, 4) w;
+endmodule
+)";
+
+    auto& unit = parseCompilationUnit(text);
+    CHECK(SyntaxPrinter().setIncludeTrivia(true).setIncludeSkipped(true).print(unit).str() == text);
+
+    REQUIRE(diagnostics.size() == 3);
+    CHECK(diagnostics[0].code == diag::StrengthAfterDelay);
+    CHECK(diagnostics[1].code == diag::TooManyDelayValues);
+    CHECK(diagnostics[2].code == diag::TooManyDelayValues);
 }
 
 TEST_CASE("Subroutine prototype errors") {
@@ -794,7 +831,7 @@ endmodule
 
     parseCompilationUnit(text);
 
-    REQUIRE(diagnostics.size() == 14);
+    REQUIRE(diagnostics.size() == 15);
     CHECK(diagnostics[0].code == diag::InvalidEdgeDescriptor);
     CHECK(diagnostics[1].code == diag::ExpectedToken);
     CHECK(diagnostics[2].code == diag::InvalidEdgeDescriptor);
@@ -803,12 +840,37 @@ endmodule
     CHECK(diagnostics[5].code == diag::ExpectedPathOp);
     CHECK(diagnostics[6].code == diag::ExpectedPathOp);
     CHECK(diagnostics[7].code == diag::ExpectedPathOp);
-    CHECK(diagnostics[8].code == diag::MultipleParallelTerminals);
+    CHECK(diagnostics[8].code == diag::EdgePathNoDataSource);
     CHECK(diagnostics[9].code == diag::MultipleParallelTerminals);
-    CHECK(diagnostics[10].code == diag::WrongSpecifyDelayCount);
-    CHECK(diagnostics[11].code == diag::IfNoneEdgeSensitive);
-    CHECK(diagnostics[12].code == diag::TooManyEdgeDescriptors);
-    CHECK(diagnostics[13].code == diag::EdgeDescWrongKeyword);
+    CHECK(diagnostics[10].code == diag::MultipleParallelTerminals);
+    CHECK(diagnostics[11].code == diag::WrongSpecifyDelayCount);
+    CHECK(diagnostics[12].code == diag::IfNoneEdgeSensitive);
+    CHECK(diagnostics[13].code == diag::TooManyEdgeDescriptors);
+    CHECK(diagnostics[14].code == diag::EdgeDescWrongKeyword);
+}
+
+TEST_CASE("Specify edge identifiers require a data source") {
+    auto& text = R"(
+module m(input clk, d, output out);
+    specify
+        (posedge clk => out) = 1;
+        (negedge clk *> out) = 1;
+        ifnone (edge clk => out) = 1;
+        ifnone (posedge clk => (out : d)) = 1;
+        (posedge clk => (out : d)) = 1;
+        if (d) (clk => out) = 2;
+        ifnone (clk => out) = 1;
+    endspecify
+endmodule
+)";
+
+    parseCompilationUnit(text);
+
+    REQUIRE(diagnostics.size() == 4);
+    CHECK(diagnostics[0].code == diag::EdgePathNoDataSource);
+    CHECK(diagnostics[1].code == diag::EdgePathNoDataSource);
+    CHECK(diagnostics[2].code == diag::EdgePathNoDataSource);
+    CHECK(diagnostics[3].code == diag::IfNoneEdgeSensitive);
 }
 
 TEST_CASE("PATHPULSE$ specparams") {
@@ -1188,6 +1250,26 @@ endmodule
     CHECK(diagnostics[3].code == diag::InterconnectInitializer);
 }
 
+TEST_CASE("Interconnect strength and expansion hint errors") {
+    auto& text = R"(
+module m;
+    interconnect vectored [3:0] a;
+    interconnect scalared b;
+    interconnect (strong0, strong1) c;
+    interconnect (small) d;
+    interconnect [3:0] e;
+endmodule
+)";
+
+    parseCompilationUnit(text);
+
+    REQUIRE(diagnostics.size() == 4);
+    CHECK(diagnostics[0].code == diag::InterconnectExpansionHint);
+    CHECK(diagnostics[1].code == diag::InterconnectExpansionHint);
+    CHECK(diagnostics[2].code == diag::InterconnectStrength);
+    CHECK(diagnostics[3].code == diag::InterconnectStrength);
+}
+
 TEST_CASE("UDP ANSI ports with attributes") {
     auto& text = R"(
 primitive p1((* a *) output o, (* b, c = 1 *) input i, input j);
@@ -1395,6 +1477,22 @@ TEST_CASE("Library map path with glob wildcard containing /*") {
           std::string_view::npos);
     CHECK(libDecl.filePaths[1]->path.valueText().find("$PRJ/top/stubs/*.v") !=
           std::string_view::npos);
+}
+
+TEST_CASE("Library map missing file paths") {
+    auto tree = SyntaxTree::fromLibraryMapText(R"(
+library x ;
+library y a/*.sv -incdir ;
+library z a/*.sv,;
+)",
+                                               getSourceManager());
+
+    REQUIRE(tree);
+    auto& diags = tree->diagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::ExpectedFilePath);
+    CHECK(diags[1].code == diag::ExpectedFilePath);
+    CHECK(diags[2].code == diag::ExpectedFilePath);
 }
 
 TEST_CASE("Genblock parsing regress") {
@@ -2098,4 +2196,40 @@ endmodule
     CHECK(diags[0].code == diag::DirectionOnInterfacePort);
     CHECK(diags[1].code == diag::DirectionOnInterfacePort);
     CHECK(diags[2].code == diag::DirectionOnInterfacePort);
+}
+
+TEST_CASE("Bins select expressions give && higher precedence than ||") {
+    auto& text = R"(
+module m;
+    int a, b;
+    covergroup cg;
+        ca: coverpoint a;
+        cb: coverpoint b;
+        cross ca, cb {
+            bins s1 = binsof(ca) intersect {0} || binsof(cb) intersect {0} && binsof(ca) intersect {1};
+            bins s2 = binsof(ca) && binsof(cb) || binsof(ca) && binsof(cb);
+        }
+    endgroup
+endmodule
+)";
+    auto tree = SyntaxTree::fromText(text);
+    CHECK(tree->diagnostics().empty());
+
+    // Collect the outermost binary select expression of each bins.
+    struct Collector : public SyntaxVisitor<Collector> {
+        SmallVector<const BinaryBinsSelectExprSyntax*> exprs;
+        void handle(const BinaryBinsSelectExprSyntax& syntax) { exprs.push_back(&syntax); }
+    };
+
+    Collector collector;
+    tree->root().visit(collector);
+    REQUIRE(collector.exprs.size() == 2);
+
+    for (auto expr : collector.exprs) {
+        CHECK(expr->op.kind == TokenKind::DoubleOr);
+        CHECK(expr->right->kind == SyntaxKind::BinaryBinsSelectExpr);
+        CHECK(expr->right->as<BinaryBinsSelectExprSyntax>().op.kind == TokenKind::DoubleAnd);
+    }
+    CHECK(collector.exprs[1]->left->as<BinaryBinsSelectExprSyntax>().op.kind ==
+          TokenKind::DoubleAnd);
 }

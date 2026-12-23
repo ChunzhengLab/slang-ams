@@ -1068,7 +1068,32 @@ endmodule
     CHECK(diags[2].code == diag::CheckerConstCast);
 }
 
-TEST_CASE("Covergroups in procedural block in checker") {
+TEST_CASE("Checker args with automatic vars, const casts in procedural assertions") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input clk);
+    checker c(a, b, event ev);
+        always_comb begin
+            q1: assert #0 (a);
+            q2: assert final (b);
+        end
+        initial q3: assert (a && b);
+        always_ff @ev q4: assert property (a);
+    endchecker
+
+    logic v;
+    initial begin
+        automatic bit x;
+        c c1(const'(v), x, posedge clk);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Covergroup instances can be used in checker procedures") {
     auto tree = SyntaxTree::fromText(R"(
 module m(input clk);
     checker c;
@@ -1076,8 +1101,10 @@ module m(input clk);
         endgroup
 
         cg cg1 = new;
+        cg cg2;
         always_comb begin
             cg1.sample();
+            cg2 = cg1;
         end
     endchecker
 
@@ -1089,10 +1116,7 @@ endmodule
 
     Compilation compilation;
     compilation.addSyntaxTree(tree);
-
-    auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::CheckerCovergroupProc);
+    NO_COMPILATION_ERRORS;
 }
 
 TEST_CASE("Checker timing control must use event control") {
@@ -1235,4 +1259,103 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::MaxInstanceArrayExceeded);
+}
+
+TEST_CASE("Checker input formals cannot be modified") {
+    auto tree = SyntaxTree::fromText(R"(
+checker c(logic a, input logic b, untyped u, output logic o, input logic clk);
+    always_comb a = 1;
+    assign b = 1;
+    always_ff @(posedge clk) u <= 1;
+    always_comb o = a;
+
+    logic v;
+    always_comb v = a & b;
+endchecker
+
+module top;
+    logic l, m, n, p, clk;
+    c i(l, m, n, p, clk);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::CheckerInputModified);
+    CHECK(diags[1].code == diag::CheckerInputModified);
+    CHECK(diags[2].code == diag::CheckerInputModified);
+}
+
+TEST_CASE("Checker assertions cannot reference dynamic elements or fork-join members") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic clk = 0;
+    int dyn[] = '{0};
+    int sv;
+    initial begin : blk
+        fork : fj
+            begin : fb
+                static int fv;
+            end
+        join
+    end
+
+    checker chk;
+        int local_dyn[];
+        a1: assert property (@(posedge clk) dyn[0] == 0);
+        a2: assert #0 (dyn[0] == 0);
+        a3: assert property (@(posedge clk) blk.fj.fb.fv == 0);
+        a4: assert property (@(posedge clk) sv == 0);
+        a5: assert property (@(posedge clk) local_dyn[0] == 0);
+
+        always_comb begin
+            a6: assert final (dyn[0] == 0);
+            a7: assert (sv == 0);
+        end
+    endchecker
+
+    chk i();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::DynamicFromChecker);
+    CHECK(diags[1].code == diag::DynamicFromChecker);
+    CHECK(diags[2].code == diag::CheckerForkJoinRef);
+    CHECK(diags[3].code == diag::DynamicFromChecker);
+}
+
+TEST_CASE("Procedural checker outputs can't connect to automatic variables") {
+    auto tree = SyntaxTree::fromText(R"(
+checker co(logic a, output bit o);
+    always_comb o = a;
+endchecker
+
+module top;
+    logic v, clk;
+    bit sb, sd[2];
+    always @(posedge clk) begin
+        automatic bit ab;
+        automatic int k = 1;
+        co i1(v, sb);
+        co i2(v, ab);
+        co i3(v, sd[k]);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::AutoFromNonProcedural);
+    CHECK(diags[1].code == diag::AutoFromNonProcedural);
 }

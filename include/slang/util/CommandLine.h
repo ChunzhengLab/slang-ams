@@ -361,8 +361,11 @@ public:
         /// with the supported forms $VAR, $(VAR), and ${VAR}.
         bool expandEnvVars = false;
 
-        /// If set to true, don't issue an error if a duplicate
-        /// argument setter is found.
+        /// If set to true, values from this parse have lower priority:
+        /// they never replace a value set by a normal parse, they are
+        /// replaced by one regardless of order, and duplicates don't
+        /// issue errors. Used for command files, so that the command
+        /// line always wins.
         bool ignoreDuplicates = false;
 
         /// If set, the command line string is associated with this source buffer,
@@ -427,6 +430,15 @@ private:
         std::string allArgNames;
         std::string group;
         bitmask<CommandLineFlags> flags;
+
+        // Where the option's current value came from: a normal parse (Explicit)
+        // or one that ignores duplicates (Overridable).
+        enum class ValueSource : uint8_t { None, Overridable, Explicit };
+        ValueSource valueSource = ValueSource::None;
+
+        // Set for string callbacks that store a single value (i.e. from addEnum)
+        // rather than accumulating them.
+        bool singleValueCallback = false;
 
         explicit Option(CommandLine& parent) : parent(parent) {}
 
@@ -522,7 +534,8 @@ private:
     };
 
     void addInternal(std::string_view name, OptionStorage storage, std::string_view desc,
-                     std::string_view valueName, bitmask<CommandLineFlags> flags);
+                     std::string_view valueName, bitmask<CommandLineFlags> flags,
+                     bool singleValueCallback = false);
 
     void tokenize(std::string_view argList, const ParseOptions& options, TokenBuilder& builder);
 
@@ -608,7 +621,8 @@ void CommandLine::addEnum(std::string_view name, std::optional<T>& value, std::s
         fullDesc += "Valid options: " + validOptions;
     }
 
-    add(name, parseValue, fullDesc, valueName, flags);
+    addInternal(name, OptionStrCallback(parseValue), fullDesc, valueName, flags,
+                /* singleValueCallback */ true);
 }
 
 } // namespace slang

@@ -2054,10 +2054,20 @@ BinsSelectExpressionSyntax& Parser::parseBinsSelectPrimary() {
 }
 
 BinsSelectExpressionSyntax& Parser::parseBinsSelectExpression() {
-    auto curr = &parseBinsSelectPrimary();
-    while (peek(TokenKind::DoubleAnd) || peek(TokenKind::DoubleOr)) {
+    // '&&' binds tighter than '||', as with the normal logical operators.
+    auto parseAnd = [&]() -> BinsSelectExpressionSyntax& {
+        auto curr = &parseBinsSelectPrimary();
+        while (peek(TokenKind::DoubleAnd)) {
+            auto op = consume();
+            curr = &factory.binaryBinsSelectExpr(*curr, op, parseBinsSelectPrimary());
+        }
+        return *curr;
+    };
+
+    auto curr = &parseAnd();
+    while (peek(TokenKind::DoubleOr)) {
         auto op = consume();
-        curr = &factory.binaryBinsSelectExpr(*curr, op, parseBinsSelectPrimary());
+        curr = &factory.binaryBinsSelectExpr(*curr, op, parseAnd());
     }
     return *curr;
 }
@@ -2923,6 +2933,12 @@ PrimitiveInstantiationSyntax& Parser::parsePrimitiveInstantiation(AttrList attri
     }
 
     auto delay = parseDelay3();
+
+    // A strength that follows the delay is in the wrong place [28.3.2];
+    // skip it as a unit rather than parsing it as the instance's ports.
+    if (delay && peek(TokenKind::OpenParenthesis) && isDriveStrength(peek(1).kind))
+        skipToken(diag::StrengthAfterDelay);
+
     if (delay) {
         switch (type.kind) {
             case TokenKind::PullDownKeyword:
@@ -3287,6 +3303,7 @@ UdpEntrySyntax& Parser::parseUdpEntry() {
             switch (raw[0]) {
                 case '?':
                 case 'b':
+                case 'B':
                     if (isOutput)
                         addDiag(diag::UdpInvalidOutput, tok.location()) << raw[0];
                     break;
@@ -3528,6 +3545,11 @@ PathDeclarationSyntax& Parser::parsePathDeclaration() {
         auto outputs = parsePathTerminals();
         suffix = &factory.simplePathSuffix(outputs);
         checkTerminals(outputs, isFull);
+
+        // Edge identifiers are only allowed on edge-sensitive paths,
+        // which require a data source expression [A.7.2].
+        if (edge)
+            addDiag(diag::EdgePathNoDataSource, edge.range()) << suffix->sourceRange();
     }
 
     auto closeParen = expect(TokenKind::CloseParenthesis);
@@ -4071,8 +4093,12 @@ FilePathSpecSyntax& Parser::parseFilePathSpec() {
         }
     };
 
-    if (!nextIsValidPathToken())
-        return factory.filePathSpec(expect(TokenKind::IncludeFileName));
+    if (!nextIsValidPathToken()) {
+        auto last = getLastConsumed();
+        auto loc = last ? last.location() + last.rawText().length() : peek().location();
+        addDiag(diag::ExpectedFilePath, loc);
+        return factory.filePathSpec(Token::createMissing(alloc, TokenKind::IncludeFileName, loc));
+    }
 
     SmallVector<char> text;
     text.push_back('"');

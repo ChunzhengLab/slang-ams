@@ -5,6 +5,7 @@
 // SPDX-FileCopyrightText: Michael Popoloski
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
+#include "../FmtHelpers.h"
 #include "Builtins.h"
 
 #include "slang/ast/Compilation.h"
@@ -138,7 +139,9 @@ public:
             return comp.getErrorType();
         }
 
-        // TODO: add some compile-time checking of the format string here
+        if (!FmtHelpers::checkScanfArgs(context, args.subspan(1)))
+            return comp.getErrorType();
+
         return comp.getIntegerType();
     }
 
@@ -493,8 +496,12 @@ public:
         if (!checkArgCount(context, false, args, range, 0, 0))
             return comp.getErrorType();
 
-        return context.flags.has(ASTFlags::TopLevelStatement) ? comp.getVoidType()
-                                                              : comp.getStringType();
+        // Only a plain expression statement calls this as a task. A void-casted call
+        // statement is also bound as a top-level statement, but it calls a function
+        // [13.4.1] and doesn't allow assignments.
+        const bool isTask = context.flags.has(ASTFlags::TopLevelStatement) &&
+                            context.flags.has(ASTFlags::AssignmentAllowed);
+        return isTask ? comp.getVoidType() : comp.getStringType();
     }
 
     ConstantValue eval(EvalContext& context, const Args&, SourceRange range,
@@ -574,10 +581,18 @@ public:
         if (!checkArgCount(context, false, args, range, 1, 1))
             return comp.getErrorType();
 
-        if (!args[0]->type->isIntegral())
-            return badArg(context, *args[0]);
+        // The argument is an element of a memory [D.3].
+        auto& arg = *args[0];
+        if (arg.kind != ExpressionKind::ElementSelect ||
+            !arg.as<ElementSelectExpression>().value().type->isUnpackedArray()) {
+            context.addDiag(diag::ExpectedMemoryElement, arg.sourceRange);
+            return comp.getErrorType();
+        }
 
-        return comp.getType(args[0]->type->getBitWidth(), {});
+        if (!arg.type->isIntegral())
+            return badArg(context, arg);
+
+        return comp.getType(arg.type->getBitWidth(), {});
     }
 
     ConstantValue eval(EvalContext& context, const Args&, SourceRange range,

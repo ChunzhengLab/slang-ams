@@ -803,9 +803,8 @@ endfunction
 }
 
 TEST_CASE("Queue read at the append index") {
-    // Reading a queue at index == size() (the append slot) is out of bounds; it
-    // must warn and return the element default rather than crash. Writing that
-    // slot is still allowed and appends.
+    // Reading a queue at index == size() is out of bounds and returns the default
+    // value with a warning. Writing at that index appends.
     ScriptSession session;
     session.eval("int q[$] = '{10, 20, 30};");
     CHECK(session.eval("q[3]").integer() == 0);
@@ -983,6 +982,36 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::BadAssignment);
+}
+
+TEST_CASE("Empty assignment pattern for associative array") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic int f();
+        int a[int];
+        a[1] = 1;
+        a[2] = 2;
+        a = '{};
+        return a.num();
+    endfunction
+
+    localparam int p = f();
+    string s[string] = '{};
+    int bad[int] = '{1, 2};
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter({diag::EmptyAssignmentPattern});
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::EmptyAssociativePattern);
+    CHECK(diags[1].code == diag::EmptyAssociativePattern);
+    CHECK(diags[2].code == diag::AssignmentPatternAssociativeType);
+
+    auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.p");
+    CHECK(p.getValue().integer() == 0);
 }
 
 TEST_CASE("Constant evaluation of x/z indices into dynamic arrays") {
@@ -1650,7 +1679,11 @@ endfunction
     CHECK(sformatf("%p", "va") == "'{10:'{sw:OFF, s:\"switch10\"}, 20:'{sw:ON, s:\"switch20\"}}");
     CHECK(sformatf("%p", "\"Hello World\"") == "\"Hello World\"");
     CHECK(sformatf("%0p", "va") == "'{10:'{OFF,\"switch10\"},20:'{ON,\"switch20\"}}");
-    CHECK(sformatf("%p", "up") == "'{a:4'b1111}");
+    CHECK(sformatf("%p", "up") == "'{a:15}");
+    CHECK(sformatf("%p", "8'd5") == "5");
+    CHECK(sformatf("%p", "-8'sd7") == "-7");
+    CHECK(sformatf("%p", "4'bx01z") == "X");
+    CHECK(sformatf("%p", "4'bxxxx") == "x");
     CHECK(sformatf("%p", "da") == "'{3, 0, 0, 1}");
     CHECK(sformatf("%0p", "fa") == "'{1,1,4,1,1,1,1,1}");
     CHECK(sformatf("%0p", "qa") == "'{1,2,3}");
@@ -1691,9 +1724,7 @@ TEST_CASE("sformatf with unpacked arrays of byte") {
 }
 
 TEST_CASE("Raw format specifiers (%u/%z) on an unpacked union") {
-    // Regression: %u and %z on an unpacked union previously aborted with an internal
-    // error (std::get on the wrong ConstantValue variant). The active member's raw
-    // representation must be emitted -- identical to formatting that member directly.
+    // %u and %z on an unpacked union print the raw value of the active member.
     ScriptSession session;
     session.eval(R"(
 typedef union { byte a; byte b; } u_t;
@@ -1724,10 +1755,7 @@ endfunction
 }
 
 TEST_CASE("Integer format specifiers on null literal or chandle") {
-    // Regression: %d/%h/%x/%o/%b/%c on the null literal or a chandle previously aborted
-    // with an internal error (std::get on an invalid ConstantValue variant). The
-    // format-string checker permits these types for the integer specifiers, so they
-    // must format as their numeric value (zero for a null handle).
+    // Integer format specifiers are allowed on null and chandles, and print zero.
     ScriptSession session;
     CHECK(session.eval("$sformatf(\"%0d\", null)"s).str() == "0");
     CHECK(session.eval("$sformatf(\"%0x\", null)"s).str() == "0");
@@ -2943,10 +2971,8 @@ localparam logic[7:0] value6 = {<<4{ {<<2{value5}} }};
 }
 
 TEST_CASE("Streaming concat with irregular packed slice boundary") {
-    // Regression: a right-to-left streaming concatenation whose packed layout
-    // makes a slice land exactly on an element boundary used to crash reOrder
-    // (the packing iterator ran past the end of the packed list). Streaming is
-    // a bit permutation, so the population count must be preserved.
+    // A right-to-left stream where a slice ends exactly on an element boundary.
+    // Streaming only reorders bits, so the population count must be preserved.
     ScriptSession session;
     session.eval("localparam logic [2:0] a = 3'h5;");
     session.eval("localparam logic b = 1'b1;");
@@ -3119,10 +3145,8 @@ endfunction
 }
 
 TEST_CASE("Streaming 'with' range starting past the array extent") {
-    // Regression: a source-side streaming 'with' range may begin beyond the current
-    // queue/dynamic-array size; the nonexistent elements are streamed as the default
-    // value (IEEE 1800-2017 11.4.14.3). Previously this crashed with an internal error
-    // because the range's lower bound was not clamped to the array size.
+    // A streaming 'with' range can start past the end of a queue or dynamic array,
+    // in which case the missing elements are streamed as the default value [11.4.14.3].
     ScriptSession session;
     session.eval(R"(
     function automatic bit [63:0] f_empty_queue();
@@ -3377,9 +3401,8 @@ TEST_CASE("Tagged union eval") {
 }
 
 TEST_CASE("Tagged union eval with unknown tag") {
-    // Accessing a member of a 4-state packed tagged union whose tag bits are
-    // unknown must report a tagged-union access error, not crash: the tag slice
-    // has no known value, so it can never match a member's tag.
+    // A packed tagged union whose tag bits are unknown can't match any member's
+    // tag, so accessing a member is an error.
     ScriptSession session;
     session.eval("union tagged packed { logic [7:0] a; logic [7:0] b; } v;");
     session.eval("v = 'x;");
@@ -3726,8 +3749,8 @@ endfunction
 }
 
 TEST_CASE("Void system functions in constant functions") {
-    // Regression test: void-returning system methods (push_back, sort, etc.)
-    // should not cause constant function evaluation to fail.
+    // Void system methods (push_back, sort, etc.) shouldn't cause
+    // constant function evaluation to fail.
     ScriptSession session;
     session.eval(R"(
 function automatic int foo;
