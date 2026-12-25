@@ -7,7 +7,6 @@
 //------------------------------------------------------------------------------
 #include "VamsElaboration.h"
 
-#include <filesystem>
 #include <fmt/format.h>
 #include <limits>
 
@@ -225,11 +224,13 @@ bool isSameDeclaration(const Compilation& compilation, const Symbol& first, cons
     if (a.offset() != b.offset())
         return false;
 
-    auto& pathA = sourceManager->getFullPath(a.buffer());
-    auto& pathB = sourceManager->getFullPath(b.buffer());
-    std::error_code ec;
-    return pathA == pathB ||
-           (!pathA.empty() && !pathB.empty() && std::filesystem::equivalent(pathA, pathB, ec));
+    auto entryA = sourceManager->getFileEntryRefForID(a.buffer());
+    auto entryB = sourceManager->getFileEntryRefForID(b.buffer());
+    if (entryA && entryB && !entryA.isVirtualFile() && !entryB.isVirtualFile())
+        return entryA.getFileEntry() == entryB.getFileEntry();
+
+    return sourceManager->getCanonicalPath(a.buffer()) ==
+           sourceManager->getCanonicalPath(b.buffer());
 }
 
 bool isAnalogFunction(const SyntaxNode& function) {
